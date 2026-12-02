@@ -1204,6 +1204,7 @@ void TimelineView::setPlayheadPosition(double seconds)
 
 void TimelineView::refresh()
 {
+    pruneStaleClipSelections();
     const int totalH = juce::jmax(400, trackManager.getTotalHeight() + 200);
     vScrollBar.setRangeLimits(0.0, (double)totalH);
     vScrollBar.setCurrentRange(scrollY, getHeight() - rulerHeight() - scrollLaneSize);

@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include "../Localisation.h"
 #include <vector>
+#include <map>
 #include <limits>
 #include "../Tracks/TrackManager.h"
 #include "../AppSettings.h"
@@ -424,6 +425,10 @@ public:
                           double semitones = std::numeric_limits<double>::quiet_NaN());
     // クリップのファイルを Undo 対応で差し替える (キー変更の非ストレッチ経路)
     void setClipFileUndoable(AudioClip* clip, const juce::File& f);
+    // 参照ファイル (再生ファイル / 伸縮の元ファイル) を対応表どおりに一括で差し替え、1 つの
+    // Undo にまとめる (サンプリングレート変換用)。キーは getFullPathName()。差し替えた数を返す
+    int replaceClipFilesUndoable(const std::map<juce::String, juce::File>& fileMap,
+                                 const juce::String& transactionName);
     // <stem>_pitch±N.<ext> から元ファイルとキー変更量を求める (見つからなければ f 自身・0)
     static juce::File findPitchOriginal(const juce::File& f, double& semitonesOut);
     // 現在の BPM / 拍子から 1 小節の秒数を返す (N/B の小節移動などで使う)
@@ -548,6 +553,10 @@ private:
     // 構造編集 (分割/削除/Undo) 後、selectedMidiClip が実在しなくなっていたら選択を解除する
     // (作り直しや破棄で生ポインタがダングリングするのを防ぐ)
     void   clearMidiSelectionIfStale();
+    // 波形クリップの選択 (selectedClip / extraSelections) を実在するクリップだけに絞り、
+    // track/lane/index を現在の位置で引き直す。Undo/Redo 等でクリップが作り直された後の
+    // ダングリング参照でコピー/カット/削除が落ちるのを防ぐ (クラッシュ id174)
+    void   pruneStaleClipSelections();
     // 範囲選択の対象行にある MIDI クリップを選択へ同期する (範囲ドラッグで MIDI も選ばれる)
     void   syncMidiSelectionToRange();
     // MIDI クリップの差し替え (分割/削除/作成) を Undo 対応で実行する。

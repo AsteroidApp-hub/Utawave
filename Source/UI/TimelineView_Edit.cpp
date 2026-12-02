@@ -40,6 +40,7 @@ namespace
 
 void TimelineView::deleteSelectedClips()
 {
+    pruneStaleClipSelections();
     if (!selectedClip.valid() && extraSelections.empty()) return;
 
     // 全選択クリップを集約
@@ -219,6 +220,48 @@ bool TimelineView::clipStillExists(AudioClip* target) const
     return false;
 }
 
+void TimelineView::pruneStaleClipSelections()
+{
+    if (!selectedClip.valid() && extraSelections.empty()) return;
+
+    // 生ポインタは解放済みメモリを指しうるので参照外しせず、現在のレーン内容とアドレス比較で
+    // 探し直す。見つかれば track/lane/index を今の位置で引き直す
+    auto relocate = [this](ClipRef& r) -> bool
+    {
+        if (!r.valid()) return false;
+        for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
+        {
+            auto* track = trackManager.getTrack(ti);
+            if (!track) continue;
+            for (int li = 0; li < track->getLaneCount(); ++li)
+            {
+                auto* lane = track->getLane(li);
+                if (!lane) continue;
+                for (auto& cp : lane->clips)
+                    if (cp.get() == r.clip)
+                    {
+                        r.track = track; r.lane = lane; r.trackIdx = ti; r.laneIdx = li;
+                        return true;
+                    }
+            }
+        }
+        return false;
+    };
+
+    extraSelections.erase(std::remove_if(extraSelections.begin(), extraSelections.end(),
+        [&](ClipRef& r) { return !relocate(r); }), extraSelections.end());
+
+    if (selectedClip.valid() && !relocate(selectedClip))
+    {
+        selectedClip.clear();
+        if (!extraSelections.empty())
+        {
+            selectedClip = extraSelections.front();
+            extraSelections.erase(extraSelections.begin());
+        }
+    }
+}
+
 bool TimelineView::midiClipStillExists(MidiClip* target, Track* owner) const
 {
     if (!target || !owner) return false;
@@ -280,6 +323,7 @@ void TimelineView::deleteSelectedCrossfade()
 
 void TimelineView::copySelectedClips()
 {
+    pruneStaleClipSelections();
     clipboard.clear();
     clipboardSelectionStart = -1.0;
 
@@ -410,6 +454,7 @@ void TimelineView::copySelectedClips()
 
 void TimelineView::cutSelectedClips()
 {
+    pruneStaleClipSelections();
     if (!selectedClip.valid() && extraSelections.empty()) return;
     copySelectedClips();
     deleteSelectedClips();
