@@ -16,6 +16,7 @@
 #include "MIDI/MidiImporter.h"
 #include "MIDI/MidiImportDialog.h"
 #include "Edit/TrackActions.h"   // フォルダ所属変更の Undo (FolderAssignAction)
+#include "Audio/SampleRateCheck.h"
 #include <algorithm>
 
 void MainComponent::applyTooltipVisibility()
@@ -2604,7 +2605,11 @@ void MainComponent::applyProjectSampleRateToDevice()
 {
     auto& dm = audioEngine.getDeviceManager();
     auto setup = dm.getAudioDeviceSetup();
-    const double targetSr = appSettings.projectSampleRate;
+    // 録音/取り込み済みの音声があれば、そのレートを優先して機器へ要求する。保存されている
+    // projectSampleRate は、過去に機器が別レートで動いていた時に下で機器側へ書き換えられて
+    // いることがあり、それを信じると機器が音声と違うレートへ切り替わってしまう
+    const double audioSr = SampleRateCheck::dominantRate(scanProjectAudioRates());
+    const double targetSr = audioSr > 0.0 ? audioSr : appSettings.projectSampleRate;
 
     // プロジェクト SR をデバイスへ要求する (既に一致していれば触らない)。デバイスを再設定すると
     // 一瞬途切れるため、不要な設定変更は避ける。失敗しても続行 — 下でデバイスが実際に動いている

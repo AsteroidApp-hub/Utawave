@@ -394,6 +394,17 @@ private:
     // （プロジェクト作成 / 読み込み時に呼び、デバイスをプロジェクトに追従させる）
     void applyProjectSampleRateToDevice();
 
+    // プロジェクト内の音声ファイルのレートを調べる (クリップごと・欠損/読めないものは 0)。
+    // fileRatesOut にはファイルパス → レートを入れる
+    std::vector<double> scanProjectAudioRates(std::map<juce::String, double>* fileRatesOut = nullptr);
+    // 音声ファイルと機器のレートが合わなければ警告し、ユーザーが選んだ時だけ変換する。
+    // 音声ファイルは勝手に変換しない (依頼されたレートの素材を作る用途があるため)
+    void checkAudioSampleRateMismatch();
+    void convertProjectAudioToSampleRate(double targetSr);
+    void openOsSoundSettings();   // Windows: サウンド (mmsys.cpl) / Mac: Audio MIDI 設定
+    bool   srMismatchPromptOpen { false };
+    double srMismatchDismissedFor { 0.0 };   // 「変換しない」を選んだ機器レート (読み込みでリセット)
+
 
     // トラックを複製 (右クリックメニュー「トラックを複製」から呼ばれる)。
     // TrackManager::duplicateTrack でクリップ/設定をコピーし、

@@ -536,7 +536,12 @@ void MainComponent::showAudioSettings()
     auto* holder = new Holder(std::move(sel));
     holder->onDestroy = [safe = juce::Component::SafePointer<MainComponent>(this)]
     {
-        if (auto* self = safe.getComponent()) self->applyProjectSampleRateToDevice();
+        if (auto* self = safe.getComponent())
+        {
+            self->applyProjectSampleRateToDevice();
+            // 機器を替えた結果、音声ファイルとレートが合わなくなっていれば警告する
+            self->checkAudioSampleRateMismatch();
+        }
     };
 
     if (appSettings.projectSampleRate > 0.0)

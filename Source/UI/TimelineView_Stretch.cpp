@@ -97,6 +97,49 @@ void TimelineView::setClipFileUndoable(AudioClip* clip, const juce::File& f)
     repaint();
 }
 
+int TimelineView::replaceClipFilesUndoable(const std::map<juce::String, juce::File>& fileMap,
+                                           const juce::String& transactionName)
+{
+    if (fileMap.empty()) return 0;
+    std::vector<EditActions::ClipState> before, after;
+    trackManager.forEachAudioClip([&](AudioClip& c)
+    {
+        auto it = fileMap.find(c.getFile().getFullPathName());
+        auto st = c.getStretch();
+        auto sit = st.isActive() ? fileMap.find(st.source.getFullPathName()) : fileMap.end();
+        if (it == fileMap.end() && sit == fileMap.end()) return true;
+
+        EditActions::ClipState b; b.capture(&c);
+        before.push_back(b);
+        if (it != fileMap.end())
+        {
+            c.setFile(it->second);
+            c.invalidateWaveformCache();
+            c.refreshThumbnail();
+        }
+        if (sit != fileMap.end())
+        {
+            st.source = sit->second;
+            c.setStretch(st);
+        }
+        EditActions::ClipState a; a.capture(&c);
+        after.push_back(a);
+        return true;
+    });
+    if (before.empty()) return 0;
+
+    if (undoManager)
+    {
+        undoManager->beginNewTransaction(transactionName);
+        undoManager->perform(new EditActions::ClipsPropertyAction(
+            before, after, editChangeCb, clipAliveValidator()));
+    }
+    else if (editChangeCb) editChangeCb();
+    if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
+    repaint();
+    return (int) before.size();
+}
+
 bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio, bool anchorEnd,
                                     double semitones)
 {

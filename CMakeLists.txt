@@ -445,6 +445,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/ClipInsertGeometryTests.cpp
         Tests/RulerRangeMathTests.cpp
         Tests/GridSnapMathTests.cpp
+        Tests/SampleRateCheckTests.cpp
         Tests/ClipStretchMathTests.cpp
         Tests/EditActionsTests.cpp
         Tests/PluginActionsTests.cpp

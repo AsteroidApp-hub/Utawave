@@ -9,6 +9,7 @@
 #include "Project/RecentProjects.h"
 #include "Project/BackupManager.h"
 #include "VST/PluginChain.h"
+#include "Audio/SampleRateCheck.h"
 
 // ── 自動保存 / 世代バックアップ ──────────────────────────────────────
 juce::File MainComponent::getBackupDir() const
@@ -404,7 +405,251 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
                          + list)
             .withButton("OK", 0), nullptr);
     }
+
+    // 音声ファイルと機器のサンプリングレートが合わなければ警告 (変換はユーザーが選んだ時のみ)
+    srMismatchDismissedFor = 0.0;
+    checkAudioSampleRateMismatch();
     return true;
+}
+
+// ── 音声ファイルと機器のサンプリングレートの照合 ─────────────────────────
+// 再生/書き出しは音声ファイルを機器のレートでそのまま読むため、レートが違うと音程が変わり
+// ブロックごとの不連続 (バリバリ音) が出る。機器を音声に合わせられなかった時 (機器の設定が
+// 変わった・別の機器に替えた等) に警告し、変換はユーザーが選んだ時だけ行う。
+
+std::vector<double> MainComponent::scanProjectAudioRates(std::map<juce::String, double>* fileRatesOut)
+{
+    std::map<juce::String, double> cache;
+    std::vector<double> rates;
+    auto& fmt = trackManager.getFormatManager();
+    trackManager.forEachAudioClip([&](AudioClip& c)
+    {
+        const auto path = c.getFile().getFullPathName();
+        auto it = cache.find(path);
+        if (it == cache.end())
+        {
+            double sr = 0.0;
+            if (c.getFile().existsAsFile())
+                if (std::unique_ptr<juce::AudioFormatReader> r { fmt.createReaderFor(c.getFile()) })
+                    sr = r->sampleRate;
+            it = cache.emplace(path, sr).first;
+        }
+        rates.push_back(it->second);
+        return true;
+    });
+    if (fileRatesOut) *fileRatesOut = std::move(cache);
+    return rates;
+}
+
+void MainComponent::checkAudioSampleRateMismatch()
+{
+    if (srMismatchPromptOpen) return;
+    const double deviceSr = appSettings.projectSampleRate;   // applyProjectSampleRateToDevice で実機器レートに確定済み
+    if (deviceSr <= 0.0) return;
+    if (srMismatchDismissedFor > 0.0 && ! SampleRateCheck::differs(srMismatchDismissedFor, deviceSr)) return;
+
+    const auto rates = scanProjectAudioRates();
+    const auto bad = SampleRateCheck::mismatchedRates(rates, deviceSr);
+    if (bad.empty()) return;
+    const double fileSr = SampleRateCheck::dominantRate(rates);   // 機器を合わせる先 (手順に出す値)
+
+    auto hz = [](double r) { return juce::String((int) std::llround(r)) + " Hz"; };
+    juce::StringArray badList;
+    for (double r : bad) badList.add(hz(r));
+
+    // 直し方は OS と接続方式で操作場所が違うので出し分け、設定画面を開くボタンを付ける
+    enum class Fix { WindowsSound, AsioPanel, MacAudioMidi, Manual };
+    Fix fix = Fix::Manual;
+   #if JUCE_WINDOWS
+    {
+        auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice();
+        if (audioEngine.getDeviceManager().getCurrentAudioDeviceType() == "ASIO")
+            fix = (dev != nullptr && dev->hasControlPanel()) ? Fix::AsioPanel : Fix::Manual;
+        else
+            fix = Fix::WindowsSound;
+    }
+   #elif JUCE_MAC
+    fix = Fix::MacAudioMidi;
+   #endif
+
+    juce::String steps, openLabel;
+    switch (fix)
+    {
+        case Fix::WindowsSound:
+            steps = tr(u8"直し方 (おすすめ・音声ファイルはそのまま使えます)\n"
+                       u8"1. 「サウンド設定を開く」を押す\n"
+                       u8"2. 「再生」タブでお使いの機器を選び、「プロパティ」→「詳細」→「既定の形式」を {TARGET} にする\n"
+                       u8"3. 「録音」タブのマイク (オーディオインターフェース) も同じように {TARGET} にする\n"
+                       u8"4. Utawave を再起動して、このプロジェクトを開き直す\n\n");
+            openLabel = tr(u8"サウンド設定を開く");
+            break;
+        case Fix::AsioPanel:
+            steps = tr(u8"直し方 (おすすめ・音声ファイルはそのまま使えます)\n"
+                       u8"1. 「機器の設定を開く」を押す (機器付属の設定画面が開きます)\n"
+                       u8"2. サンプリングレートを {TARGET} にして、設定画面を閉じる\n"
+                       u8"3. まだこの案内が出る場合は、Utawave を再起動して、このプロジェクトを開き直す\n\n");
+            openLabel = tr(u8"機器の設定を開く");
+            break;
+        case Fix::MacAudioMidi:
+            steps = tr(u8"直し方 (おすすめ・音声ファイルはそのまま使えます)\n"
+                       u8"1. 「Audio MIDI 設定を開く」を押す\n"
+                       u8"2. 左の一覧でお使いの機器を選び、「フォーマット」を {TARGET} にする (マイクとスピーカー/ヘッドホンの両方)\n"
+                       u8"3. Utawave を再起動して、このプロジェクトを開き直す\n\n");
+            openLabel = tr(u8"Audio MIDI 設定を開く");
+            break;
+        case Fix::Manual:
+            steps = tr(u8"直し方 (おすすめ・音声ファイルはそのまま使えます)\n"
+                       u8"1. 機器付属の設定画面で、サンプリングレートを {TARGET} にする\n"
+                       u8"2. Utawave を再起動して、このプロジェクトを開き直す\n\n");
+            break;
+    }
+
+    const juce::String msg = (tr(u8"このプロジェクトの音声ファイル ({FILE}) と、オーディオ機器の設定 ({DEV}) のサンプリングレートが一致していません。"
+                                 u8"このまま再生・書き出しすると、音程が変わり「バリバリ」というノイズが出ます。\n\n")
+                              + steps
+                              + tr(u8"「{DEV} に変換」を選ぶと、音声ファイルを {DEV} に変換したコピーを作り、プロジェクトをそちらに切り替えます。"
+                                   u8"元のファイルは削除されず、取り消し (Undo) もできます。"))
+                                 .replace("{FILE}", badList.joinIntoString(", "))
+                                 .replace("{TARGET}", hz(fileSr))
+                                 .replace("{DEV}", hz(deviceSr));
+
+    auto opts = juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon)
+        .withTitle(tr(u8"サンプリングレートが一致していません"))
+        .withMessage(msg);
+    if (openLabel.isNotEmpty()) opts = opts.withButton(openLabel, 2);
+    opts = opts.withButton(tr(u8"{DEV} に変換").replace("{DEV}", hz(deviceSr)), 1)
+               .withButton(tr(u8"変換しない"), 0);
+
+    srMismatchPromptOpen = true;
+    juce::AlertWindow::showAsync(opts,
+        [safe = juce::Component::SafePointer<MainComponent>(this), deviceSr, fix](int result)
+        {
+            auto* self = safe.getComponent();
+            if (self == nullptr) return;
+            self->srMismatchPromptOpen = false;
+            if (result == 2)
+            {
+                if (fix == Fix::AsioPanel)
+                {
+                    // ASIO は設定画面を閉じた時点でレートが変わっていることが多いので、その場で照合し直す
+                    if (auto* dev = self->audioEngine.getDeviceManager().getCurrentAudioDevice())
+                        dev->showControlPanel();
+                    if (auto* again = safe.getComponent())
+                    {
+                        again->applyProjectSampleRateToDevice();
+                        again->checkAudioSampleRateMismatch();
+                    }
+                }
+                else
+                {
+                    self->openOsSoundSettings();
+                }
+                return;
+            }
+            // 機器のレートが待っている間に変わっていたら変換しない (次の照合でまた聞く)
+            if (result == 1 && ! SampleRateCheck::differs(deviceSr, self->appSettings.projectSampleRate))
+                self->convertProjectAudioToSampleRate(deviceSr);
+            else
+                self->srMismatchDismissedFor = deviceSr;
+        });
+}
+
+void MainComponent::openOsSoundSettings()
+{
+   #if JUCE_WINDOWS
+    // 「再生」「録音」タブから既定の形式 (サンプリングレート) を変えられる従来のサウンド画面
+    juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
+        .getChildFile("control.exe").startAsProcess("mmsys.cpl");
+   #elif JUCE_MAC
+    for (auto path : { "/System/Applications/Utilities/Audio MIDI Setup.app",
+                       "/Applications/Utilities/Audio MIDI Setup.app" })
+    {
+        juce::File app(path);
+        if (app.exists()) { app.startAsProcess(); return; }
+    }
+   #endif
+}
+
+void MainComponent::convertProjectAudioToSampleRate(double targetSr)
+{
+    if (targetSr <= 0.0) return;
+    if (isRecording) return;
+    if (isPlaying) stopTransport();
+
+    std::map<juce::String, double> fileRates;
+    scanProjectAudioRates(&fileRates);
+    juce::Array<juce::File> sources;
+    for (auto& [path, sr] : fileRates)
+        if (sr > 0.0 && SampleRateCheck::differs(sr, targetSr))
+            sources.add(juce::File(path));
+    if (sources.isEmpty()) return;
+
+    // 変換 (I/O のみ) はバックグラウンド。クリップの差し替えはメッセージスレッドで 1 Undo にまとめる
+    struct ConvertTask : juce::ThreadWithProgressWindow
+    {
+        MainComponent& mc;
+        juce::Array<juce::File> srcs;
+        double target;
+        std::map<juce::String, juce::File> done;   // 元パス → 変換後
+        juce::StringArray failed;
+        ConvertTask(MainComponent& m, juce::Array<juce::File> s, double t)
+            : juce::ThreadWithProgressWindow(tr(u8"サンプリングレートを変換中..."), true, true),
+              mc(m), srcs(std::move(s)), target(t) {}
+        void run() override
+        {
+            const auto audioDir = mc.getProjectAudioFolder();
+            const int n = srcs.size();
+            for (int i = 0; i < n && ! threadShouldExit(); ++i)
+            {
+                const auto& src = srcs.getReference(i);
+                setStatusMessage(tr(u8"変換中: ") + src.getFileName()
+                                 + " (" + juce::String(i + 1) + "/" + juce::String(n) + ")");
+                auto r = mc.fileImporter.importFile(src, target, mc.appSettings.resampleOutputBits,
+                    [this, i, n](double p)
+                    {
+                        setProgress((i + juce::jlimit(0.0, 1.0, p)) / (double) n);
+                        return ! threadShouldExit();
+                    });
+                if (! r.success || ! r.wasResampled || ! r.file.existsAsFile())
+                {
+                    if (! r.cancelled) failed.add(src.getFileName());
+                    continue;
+                }
+                const auto name = src.getFileNameWithoutExtension()
+                                  + "_" + juce::String((int) std::llround(target)) + "Hz.wav";
+                auto dest = audioDir.getChildFile(juce::File::createLegalFileName(name));
+                if (dest.existsAsFile()) dest = dest.getNonexistentSibling();
+                if (r.file.moveFileTo(dest) || (r.file.copyFileTo(dest) && r.file.deleteFile()))
+                    done[src.getFullPathName()] = dest;
+                else
+                    failed.add(src.getFileName());
+            }
+        }
+    };
+
+    ConvertTask task(*this, sources, targetSr);
+    const bool completed = task.runThread();
+    if (! completed)
+    {
+        // キャンセル: 途中まで作ったファイルは使わずに片付け、プロジェクトは変えない
+        for (auto& [path, f] : task.done) f.deleteFile();
+        return;
+    }
+
+    const int changed = timelineView.replaceClipFilesUndoable(task.done, tr(u8"サンプリングレートを変換"));
+    audioEngine.invalidatePlayback();
+    scheduleWaveformRefresh();
+    if (changed > 0)
+        statusBar.setMessage(tr(u8"音声を {DEV} に変換しました (元のファイルは残っています)")
+                                 .replace("{DEV}", juce::String((int) std::llround(targetSr)) + " Hz"), 6000);
+
+    if (! task.failed.isEmpty())
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"変換できなかったファイル"))
+            .withMessage(tr(u8"以下のファイルは変換できませんでした。\n\n") + task.failed.joinIntoString("\n"))
+            .withButton("OK", 0), nullptr);
 }
 
 // ── プラグインの遅延復元 ─────────────────────────────────────────────
