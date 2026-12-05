@@ -407,8 +407,10 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     }
 
     // 音声ファイルと機器のサンプリングレートが合わなければ警告 (変換はユーザーが選んだ時のみ)
+    fileRateCache.clear();   // 別プロジェクトの同名パスや差し替えられたファイルを持ち越さない
     srMismatchDismissedFor = 0.0;
     checkAudioSampleRateMismatch();
+    updateSampleRateStatus();
     return true;
 }
 
@@ -419,6 +421,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
 
 std::vector<double> MainComponent::scanProjectAudioRates(std::map<juce::String, double>* fileRatesOut)
 {
+    // ステータスバー表示のため毎秒呼ばれるので、存在するファイルのレートは fileRateCache に覚える
+    // (存在しないファイルは覚えない = 後から Audio/ に戻されたら次の照合で拾う)
     std::map<juce::String, double> cache;
     std::vector<double> rates;
     auto& fmt = trackManager.getFormatManager();
@@ -429,9 +433,14 @@ std::vector<double> MainComponent::scanProjectAudioRates(std::map<juce::String, 
         if (it == cache.end())
         {
             double sr = 0.0;
-            if (c.getFile().existsAsFile())
+            if (auto known = fileRateCache.find(path); known != fileRateCache.end())
+                sr = known->second;
+            else if (c.getFile().existsAsFile())
+            {
                 if (std::unique_ptr<juce::AudioFormatReader> r { fmt.createReaderFor(c.getFile()) })
-                    sr = r->sampleRate;
+                    sr = juce::jmax(0.0, r->sampleRate);
+                fileRateCache[path] = sr;   // 読めない形式も 0 で覚えて毎秒開き直さない
+            }
             it = cache.emplace(path, sr).first;
         }
         rates.push_back(it->second);
@@ -553,6 +562,15 @@ void MainComponent::checkAudioSampleRateMismatch()
             else
                 self->srMismatchDismissedFor = deviceSr;
         });
+}
+
+void MainComponent::updateSampleRateStatus()
+{
+    double deviceSr = 0.0;
+    if (auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice())
+        deviceSr = dev->getCurrentSampleRate();
+    if (deviceSr <= 0.0) deviceSr = appSettings.projectSampleRate;
+    statusBar.setSampleRates(deviceSr, SampleRateCheck::mismatchedRates(scanProjectAudioRates(), deviceSr));
 }
 
 void MainComponent::openOsSoundSettings()
@@ -794,6 +812,7 @@ bool MainComponent::createNewProject(const juce::File& projectFile,
     appSettings.projectBitDepth   = bitDepth;
     audioEngine.setAppSettings(appSettings);
     recordingMgr.setBitDepth(bitDepth);
+    statusBar.setBitDepth(bitDepth);
     // オーディオデバイスをプロジェクトのサンプリングレートに追従させる
     // (デバイスが要求 SR を出せない場合は appSettings.projectSampleRate が実デバイス SR に確定する)
     applyProjectSampleRateToDevice();

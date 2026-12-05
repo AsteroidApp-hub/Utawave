@@ -74,6 +74,16 @@ MainComponent::MainComponent()
     };
     statusBar.onHelpClicked = [this] { showShortcutsDialog(); };
     statusBar.onLyricsClicked = [this] { toggleLyricsWindow(); };
+    statusBar.onSampleRateClicked = [this]
+    {
+        srMismatchDismissedFor = 0.0;   // 「変換しない」を選んだ後でも、クリックすれば案内を出し直す
+        // 機器の設定を後から直した場合はここで合わせ直す (合えば案内は出ない)。
+        // 録音中は機器を再設定しない
+        if (! isRecording)
+            applyProjectSampleRateToDevice();
+        checkAudioSampleRateMismatch();
+        updateSampleRateStatus();
+    };
     fileImporter.getCacheFolderCb = [this] { return getProjectCacheFolder(); };
 
     addAndMakeVisible(toolbar);
@@ -1102,6 +1112,14 @@ void MainComponent::timerCallback()
     // ライブ MIDI の出力先トラックを選択/構成に追従させる (トラック走査のみで軽量。
     // 選択変更・追加/削除/並べ替え・プロジェクト遷移の全経路を個別フックせずここで吸収)
     updateLiveMidiTarget();
+
+    // サンプリングレート表示は 1 秒ごと (機器の設定変更・変換・Undo・取り込みを個別フックせず吸収。
+    // ファイルのレートはキャッシュ済みなのでクリップ走査のみ)
+    if (++srStatusTick >= 20)
+    {
+        srStatusTick = 0;
+        updateSampleRateStatus();
+    }
 
     // アプリケーショントラック ↔ キャプチャ実体の同期 (同じく毎 tick で全経路を吸収。
     // 構造が不変なら voice の atomic 更新のみで軽量)

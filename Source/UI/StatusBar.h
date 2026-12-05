@@ -4,7 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 
-class StatusBar : public juce::Component, private juce::Timer
+class StatusBar : public juce::Component, public juce::TooltipClient, private juce::Timer
 {
 public:
     StatusBar();
@@ -16,9 +16,16 @@ public:
     void mouseMove(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
 
-    // 旧表示項目 (SR / bit / Tracks / Duration) は廃止。呼び出し側互換のため no-op で残す。
+    // 旧表示項目 (bit / Tracks / Duration) は廃止。呼び出し側互換のため no-op で残す。
+    // SR は setSampleRates (機器のレート + 音声ファイルとのずれ) で表示する
     void setSampleRate(int)    {}
-    void setBitDepth(int)      {}
+    // プロジェクトのビット深度 (録音で書くファイルの形式。32 = 32bit 浮動小数)
+    void setBitDepth(int bits) { if (bits != bitDepth) { bitDepth = bits; repaint(); } }
+    // deviceSr: 機器が動いているレート / mismatched: 機器と違うレートの音声ファイル (空なら一致)
+    void setSampleRates(double deviceSr, std::vector<double> mismatched);
+    juce::String getTooltip() override;
+    // レート表示が「ずれ」の時のクリック (直し方の案内を出し直す)
+    std::function<void()> onSampleRateClicked;
     void setTrackCount(int)    {}
     void setDuration(double)   {}
     void setMessage(const juce::String& text, int durationMs);
@@ -45,6 +52,13 @@ private:
     // その左の「歌詞パッド」ヒント領域
     juce::Rectangle<int> lyricsHintBounds;
     bool lyricsHover { false };
+    // サンプリングレート表示の領域 (ずれている時だけクリック可)
+    juce::Rectangle<int> srBounds;
+    bool srHover { false };
+    double deviceRate { 0.0 };
+    int bitDepth { 0 };
+    std::vector<double> mismatchedRates;
+    bool srMismatch() const { return ! mismatchedRates.empty(); }
 
     double cpuUsage   { 0.0 };
     double memoryMB   { 0.0 };

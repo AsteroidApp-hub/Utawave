@@ -404,6 +404,10 @@ private:
     void openOsSoundSettings();   // Windows: サウンド (mmsys.cpl) / Mac: Audio MIDI 設定
     bool   srMismatchPromptOpen { false };
     double srMismatchDismissedFor { 0.0 };   // 「変換しない」を選んだ機器レート (読み込みでリセット)
+    // ステータスバーのサンプリングレート表示 (機器のレート + 音声ファイルとのずれ) を更新する
+    void updateSampleRateStatus();
+    std::map<juce::String, double> fileRateCache;   // 音声ファイルのパス → レート (読めたものだけ)
+    int srStatusTick { 0 };
 
 
     // トラックを複製 (右クリックメニュー「トラックを複製」から呼ばれる)。
