@@ -23,6 +23,10 @@ public:
     // +18dBFS を超えることは実用上無く、ゴミは桁違い (1e10 等) なので誤クランプは起きない。
     static constexpr float kMaxPluginSample = 8.0f;
 
+    // insertPluginAt が受け付けるスロット位置の上限 (UI はトラック 8 / マスター 6 枠)。
+    // 壊れた .uta の巨大な slotIndex で空スロットを何十億も作らないための安全網。
+    static constexpr int kMaxSlots = 64;
+
     // ─── プラグイン管理（メッセージスレッドから呼び出す） ───
     void   addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin);
     // 指定スロット index にプラグインを挿入。

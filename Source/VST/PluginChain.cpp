@@ -70,7 +70,7 @@ void PluginChain::addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin)
 
 void PluginChain::insertPluginAt(int slotIdx, std::unique_ptr<juce::AudioPluginInstance> plugin)
 {
-    if (plugin == nullptr || slotIdx < 0) return;
+    if (plugin == nullptr || slotIdx < 0 || slotIdx >= kMaxSlots) return;
 
     plugin->releaseResources();
     plugin->disableNonMainBuses();

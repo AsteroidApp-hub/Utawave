@@ -49,6 +49,13 @@ double timeAttr(const juce::XmlElement* e, const char* name, double def)
     return num(e, name, def, 0.0, kMaxTimeSecs);
 }
 
+// プラグインのスロット位置。範囲外 (負・巨大値) は欠落と同じく fallback (= 末尾) に回す
+int slotAttr(const juce::XmlElement* e, int fallback)
+{
+    const int v = e->getIntAttribute("slotIndex", fallback);
+    return (v >= 0 && v < PluginChain::kMaxSlots) ? v : fallback;
+}
+
 // enum へ int をそのまま cast すると範囲外で未定義動作になるため、件数で検証する
 template <typename E>
 E enumAttr(const juce::XmlElement* e, const char* name, E def, int count)
@@ -91,7 +98,7 @@ bool restoreBuiltInPlugin(const juce::XmlElement* pEl, PluginChain& chain)
         if (mb.fromBase64Encoding(b64) && mb.getSize() > 0)
             inst->setStateInformation(mb.getData(), (int) mb.getSize());
     }
-    const int slotIdx = pEl->getIntAttribute("slotIndex", chain.getNumPlugins());
+    const int slotIdx = slotAttr(pEl, chain.getNumPlugins());
     chain.insertPluginAt(slotIdx, std::move(inst));
     if (pEl->getIntAttribute("bypassed", 0) != 0)
         chain.setBypassed(slotIdx, true);
@@ -666,7 +673,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         d.id        = pEl->getStringAttribute("id");
                         d.name      = pEl->getStringAttribute("name");
                         d.stateB64  = pEl->getStringAttribute("state");
-                        d.slotIndex = pEl->getIntAttribute("slotIndex", simulatedSlots);
+                        d.slotIndex = slotAttr(pEl, simulatedSlots);
                         d.bypassed  = pEl->getIntAttribute("bypassed", 0) != 0;
                         simulatedSlots = juce::jmax(simulatedSlots, d.slotIndex + 1);
                         s.deferredPlugins->push_back(std::move(d));
@@ -714,8 +721,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         }
 
                         // 保存時のスロット位置に復元（古いファイルで未保存なら末尾）
-                        const int slotIdx = pEl->getIntAttribute("slotIndex",
-                                                tr->getPluginChain().getNumPlugins());
+                        const int slotIdx = slotAttr(pEl, tr->getPluginChain().getNumPlugins());
                         tr->getPluginChain().insertPluginAt(slotIdx, std::move(instance));
                         if (pEl->getIntAttribute("bypassed", 0) != 0)
                             tr->getPluginChain().setBypassed(slotIdx, true);
@@ -829,7 +835,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         d.id        = pEl->getStringAttribute("id");
                         d.name      = pEl->getStringAttribute("name");
                         d.stateB64  = pEl->getStringAttribute("state");
-                        d.slotIndex = pEl->getIntAttribute("slotIndex", simulatedSlots);
+                        d.slotIndex = slotAttr(pEl, simulatedSlots);
                         d.bypassed  = pEl->getIntAttribute("bypassed", 0) != 0;
                         simulatedSlots = juce::jmax(simulatedSlots, d.slotIndex + 1);
                         s.deferredPlugins->push_back(std::move(d));
@@ -871,8 +877,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                             instance->setStateInformation(mb.getData(), (int)mb.getSize());
                     }
 
-                    const int slotIdx = pEl->getIntAttribute("slotIndex",
-                                            s.masterChain->getNumPlugins());
+                    const int slotIdx = slotAttr(pEl, s.masterChain->getNumPlugins());
                     s.masterChain->insertPluginAt(slotIdx, std::move(instance));
                     if (pEl->getIntAttribute("bypassed", 0) != 0)
                         s.masterChain->setBypassed(slotIdx, true);

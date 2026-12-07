@@ -67,6 +67,7 @@ public:
         testAtomicAndGuards();
         testLyrics();
         testDeferredPluginRestore();
+        testOutOfRangeSlotIndex();
 
         dir.deleteRecursively();
     }
@@ -650,6 +651,78 @@ public:
         expectEquals(deferred[2].slotIndex, 1,              "master entry slot");
         // マスターチェーンにも VST3 は入っていない (内蔵なしなので空のまま)
         expectEquals(master.getNumPlugins(), 0, "master chain untouched by deferral");
+    }
+    // 壊れた .uta の巨大/負の slotIndex で空スロットを何十億も作って固まらないこと
+    // (ファジングの timeout-uta で見つかった回帰)。範囲外は欠落と同じく末尾へ置く
+    void testOutOfRangeSlotIndex()
+    {
+        beginTest("load: out-of-range plugin slotIndex falls back to append (no huge slot array)");
+        auto projDir = dir.getChildFile("ProjBadSlot");
+        projDir.createDirectory();
+        auto projFile = projDir.getChildFile("ProjBadSlot.uta");
+
+        juce::String eqId, compId;
+        {
+            auto eq = BuiltInFactory::create("utawave.eq");
+            auto comp = BuiltInFactory::create("utawave.comp");
+            if (eq)   eqId   = eq->getPluginDescription().createIdentifierString();
+            if (comp) compId = comp->getPluginDescription().createIdentifierString();
+        }
+
+        const int badSlots[] = { 2147483647, -5, PluginChain::kMaxSlots };
+        for (int bad : badSlots)
+        {
+            {
+                juce::XmlElement root("UtawaveProject");
+                root.setAttribute("version", "1.0");
+                auto* pl = root.createNewChildElement("Tracks")
+                               ->createNewChildElement("Track")
+                               ->createNewChildElement("Plugins");
+                auto* p0 = pl->createNewChildElement("Plugin");
+                p0->setAttribute("slotIndex", bad);
+                p0->setAttribute("id", eqId);
+                p0->setAttribute("format", "Utawave");
+                p0->setAttribute("bypassed", 1);
+                auto* p1 = pl->createNewChildElement("Plugin");
+                p1->setAttribute("slotIndex", 1);
+                p1->setAttribute("id", compId);
+                p1->setAttribute("format", "Utawave");
+                auto* mp = root.createNewChildElement("Master")->createNewChildElement("Plugins")
+                               ->createNewChildElement("Plugin");
+                mp->setAttribute("slotIndex", bad);
+                mp->setAttribute("id", eqId);
+                mp->setAttribute("format", "Utawave");
+                expect(root.writeTo(projFile), "test project XML written");
+            }
+
+            juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+            TrackManager tm(fmt);
+            AppSettings as;
+            PluginChain master;
+            ProjectManager::State s;
+            s.trackManager  = &tm;
+            s.appSettings   = &as;
+            s.masterChain   = &master;
+            s.pluginManager = nullptr;
+
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            expect(ProjectManager::load(projFile, s), "load succeeds");
+            expect(juce::Time::getMillisecondCounterHiRes() - t0 < 5000.0, "load does not hang");
+
+            auto* tr = tm.getTrack(0);
+            expect(tr != nullptr, "track exists");
+            if (tr == nullptr) continue;
+            auto& ch = tr->getPluginChain();
+            expectEquals(ch.getNumPlugins(), 2, "bad slot appended at 0, explicit slot 1 kept");
+            expect(ch.getPlugin(0) != nullptr && ch.getPlugin(1) != nullptr, "both plugins restored");
+            expect(ch.isBypassed(0), "bypass applied to the appended slot");
+            expectEquals(master.getNumPlugins(), 1, "master bad slot appended at 0");
+        }
+
+        // チェーン自体も上限外の位置指定を拒否する (他経路からの安全網)
+        PluginChain chain;
+        chain.insertPluginAt(PluginChain::kMaxSlots, BuiltInFactory::create("utawave.eq"));
+        expectEquals(chain.getNumPlugins(), 0, "insertPluginAt rejects slot >= kMaxSlots");
     }
 };
 
