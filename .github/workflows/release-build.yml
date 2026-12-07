@@ -21,11 +21,11 @@ jobs:
       # secrets は if 条件で直接参照できないため job env 経由で真偽を持つ
       HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # JUCE は FetchContent で取得される (build/_deps)。毎回の clone を避けるためキャッシュする。
       - name: Cache JUCE (FetchContent)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/_deps
           key: juce-9.0.7-${{ runner.os }}-universal
@@ -91,7 +91,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent Utawave-macOS "Utawave-${{ inputs.version }}-macOS-universal.zip"
 
       - name: Upload macOS zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Utawave-${{ inputs.version }}-macOS-universal
           path: Utawave-${{ inputs.version }}-macOS-universal.zip
@@ -114,11 +114,11 @@ jobs:
       # ASIO SDK の deploy key 未登録なら取得をスキップ (= WASAPI/DirectSound のみ・fork 安全)
       HAS_ASIO: ${{ secrets.ASIOSDK_DEPLOY_KEY != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # JUCE は FetchContent で取得される (build/_deps)。毎回の clone を避けるためキャッシュする。
       - name: Cache JUCE (FetchContent)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/_deps
           key: juce-9.0.7-${{ runner.os }}
@@ -158,7 +158,7 @@ jobs:
 
       - name: Upload unsigned exe (signing input)
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: utawave-unsigned
           path: artifact/Utawave.exe
@@ -177,7 +177,7 @@ jobs:
           Copy-Item artifact/Utawave.exe symbols/   # exe + PDB をペアで (RVA 解決用)
 
       - name: Upload PDB (symbols, not distributed)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Utawave-${{ inputs.version }}-Windows-x64-pdb
           path: symbols/
@@ -206,7 +206,7 @@ jobs:
           Compress-Archive -Path Utawave-Windows -DestinationPath "Utawave-${{ inputs.version }}-Windows-x64.zip" -Force
 
       - name: Upload Windows zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Utawave-${{ inputs.version }}-Windows-x64
           path: Utawave-${{ inputs.version }}-Windows-x64.zip
@@ -232,7 +232,7 @@ jobs:
           Write-Host "built installer: $($setup.Name) ($([math]::Round($setup.Length/1MB,1)) MB)"
 
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Utawave-${{ inputs.version }}-Windows-Setup
           path: installer_out/*.exe
