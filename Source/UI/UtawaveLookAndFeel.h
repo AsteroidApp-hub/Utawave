@@ -130,7 +130,7 @@ private:
         juce::AttributedString s;
         s.setJustification(juce::Justification::topLeft);
         s.setLineSpacing(2.0f);
-        s.append(text, juce::Font(13.5f, juce::Font::plain), colour);
+        s.append(text, juce::FontOptions(13.5f, juce::Font::plain), colour);
         juce::TextLayout tl;
         tl.createLayout(s, kTipMaxWidth);
         return tl;

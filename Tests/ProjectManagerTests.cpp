@@ -41,12 +41,11 @@ public:
     {
         f.getParentDirectory().createDirectory();
         f.deleteFile();
-        std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+        std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
         if (os == nullptr) return {};
         juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.get(), sr, 1, 16, {}, 0));
+        auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(sr).withNumChannels(1).withBitsPerSample(16));
         if (w == nullptr) return {};
-        os.release();
         const int n = (int) (sr * secs);
         juce::AudioBuffer<float> buf(1, n);
         buf.clear();

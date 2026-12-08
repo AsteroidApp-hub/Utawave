@@ -58,7 +58,7 @@ MainComponent::PluginEditorWindow::PluginEditorWindow(
     setUsingNativeTitleBar(true);
     setAlwaysOnTop(true);   // 閉じるまで常に最前面
 
-    if (auto* ed = plugin.createEditorIfNeeded())
+    if (auto* ed = plugin.createEditorAndMakeActive())
     {
         editor = ed;
         setContentNonOwned(editor, true);

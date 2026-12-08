@@ -81,7 +81,7 @@ BuiltInEffectEditor::BuiltInEffectEditor(BuiltInEffect& effect)
         lbl->setText(tr(pi.label), juce::dontSendNotification);
         lbl->setJustificationType(juce::Justification::centred);
         lbl->setColour(juce::Label::textColourId, AppColours::text);
-        lbl->setFont(juce::Font(12.0f));
+        lbl->setFont(juce::FontOptions(12.0f));
         addAndMakeVisible(lbl);
         knobLabels.add(lbl);
     }

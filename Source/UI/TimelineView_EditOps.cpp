@@ -56,12 +56,13 @@ void TimelineView::consolidateSelectedClips()
         if (rd) outNumChannels = juce::jmax(outNumChannels, (int)rd->numChannels);
     }
 
-    auto outStream = std::unique_ptr<juce::FileOutputStream>(outFile.createOutputStream());
+    std::unique_ptr<juce::OutputStream> outStream(outFile.createOutputStream());
     if (!outStream) return;
-    std::unique_ptr<juce::AudioFormatWriter> writer(
-        wavFormat.createWriterFor(outStream.get(), outSampleRate, outNumChannels, 24, {}, 0));
+    auto writer = wavFormat.createWriterFor(outStream,
+        juce::AudioFormatWriterOptions{}.withSampleRate(outSampleRate)
+                                        .withNumChannels(outNumChannels)
+                                        .withBitsPerSample(24));
     if (!writer) return;
-    outStream.release();
 
     // 全クリップを順に読み込んでミックス、書き出し
     juce::AudioBuffer<float> mixBuf(outNumChannels, (int)(durationSecs * outSampleRate) + 1);

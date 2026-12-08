@@ -25,11 +25,11 @@ namespace
             if (numCh > 1) buf.setSample(1, (int) i, -std::cos((float) i * 0.013f) * 0.5f);
         }
         juce::WavAudioFormat wav;
-        auto os = std::make_unique<juce::FileOutputStream>(f);
-        os->setPosition(0); os->truncate();
-        std::unique_ptr<juce::AudioFormatWriter> w(
-            wav.createWriterFor(os.get(), kSr, (unsigned) numCh, 24, {}, 0));
-        if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer(buf, 0, (int) n); }
+        auto fos = std::make_unique<juce::FileOutputStream>(f);
+        fos->setPosition(0); fos->truncate();
+        std::unique_ptr<juce::OutputStream> os = std::move(fos);
+        auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(kSr).withNumChannels(numCh).withBitsPerSample(24));
+        if (w != nullptr) w->writeFromAudioSampleBuffer(buf, 0, (int) n);
         return f;
     }
 }

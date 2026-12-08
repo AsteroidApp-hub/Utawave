@@ -239,7 +239,7 @@ void BuiltInEQEditor::paint(juce::Graphics& g)
     g.restoreState();
 
     // ── バンドノード (番号付き・バンド色) ──
-    g.setFont(juce::Font(11.0f, juce::Font::bold));
+    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
     for (int i = 0; i < (int) nodes.size(); ++i)
     {
         const auto p = nodePos(nodes[(size_t) i]);

@@ -26,12 +26,10 @@ public:
     std::unique_ptr<juce::AudioFormatWriter> makeWriter(const juce::File& f, double sr)
     {
         f.deleteFile();
-        auto* os = f.createOutputStream().release();
+        std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
         if (os == nullptr) return nullptr;
         juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os, sr, 1, 24, {}, 0));
-        if (w == nullptr) { delete os; return nullptr; }
-        return w;
+        return wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(sr).withNumChannels(1).withBitsPerSample(24));
     }
 
     // 各拍に 25ms の減衰トーンバーストを置いたクリック列

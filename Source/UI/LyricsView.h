@@ -159,7 +159,7 @@ private:
 
     void applyFont()
     {
-        editor.applyFontToAllText(juce::Font((float) fontSize_));
+        editor.applyFontToAllText(juce::FontOptions((float) fontSize_));
     }
 
     void openFileToLoad()

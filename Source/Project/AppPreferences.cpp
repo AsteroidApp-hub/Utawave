@@ -17,7 +17,7 @@ int AppPreferences::autoScaleDisplayWidth()
     // 接続中の全ディスプレイのうち最も広い論理幅を採用する。ノート内蔵 (狭い) が主で
     // 外部の大画面 (広い) がある構成でも、大画面基準で倍率を決められるようにする。
     //
-    // 重要: JUCE は全プラットフォームで totalArea を現在の globalScaleFactor で割って報告する
+    // 重要: JUCE は全プラットフォームで logicalBounds を現在の globalScaleFactor で割って報告する
     // (macOS: frame/masterScale、Windows: updateToLogical / masterScale)。そのため
     // setGlobalScaleFactor で拡大した後にそのまま読むと幅が縮んで見え (1920→1536)、自動判定が
     // 崩れる (適用はされるのに設定画面が 100% に戻る等)。globalScaleFactor を掛け戻して、
@@ -25,13 +25,13 @@ int AppPreferences::autoScaleDisplayWidth()
     const double g = juce::Desktop::getInstance().getGlobalScaleFactor();
     int widest = 0;
     for (auto& d : juce::Desktop::getInstance().getDisplays().displays)
-        widest = juce::jmax(widest, d.totalArea.getWidth());
+        widest = juce::jmax(widest, d.logicalBounds.toNearestInt().getWidth());
     return (int) std::round(widest * g);
 }
 
 double AppPreferences::autoUiScaleForMainDisplay()
 {
-    // totalArea は論理幅 (physical / display.scale)。Retina の Mac (物理 2940 / scale 2 = 1470) は
+    // logicalBounds は論理幅 (physical / display.scale)。Retina の Mac (物理 2940 / scale 2 = 1470) は
     // 1.0、Windows 100% スケールの 1920 幅モニタは 1.25 になる。しきい値は「見た目のサイズ感」基準。
     const int w = autoScaleDisplayWidth();
     if (w >= 3200) return 2.0;    // 4K を等倍表示している等 (非常に細かい)

@@ -77,7 +77,7 @@ ModernEffectEditor::ModernEffectEditor(BuiltInEffect& f, std::vector<int> knobPa
         lbl->setText(tr(pi.label), juce::dontSendNotification);
         lbl->setJustificationType(juce::Justification::centred);
         lbl->setColour(juce::Label::textColourId, AppColours::text);
-        lbl->setFont(juce::Font(11.5f));
+        lbl->setFont(juce::FontOptions(11.5f));
         addAndMakeVisible(lbl);
         knobLabels.add(lbl);
     }

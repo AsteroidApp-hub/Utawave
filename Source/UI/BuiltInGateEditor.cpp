@@ -174,7 +174,7 @@ private:
         g.drawRoundedRectangle(pr, 11.0f, 1.5f);
         g.fillEllipse(pr.getX() + 8, pr.getCentreY() - 4, 8, 8);
         g.setColour(juce::Colours::white.withAlpha(0.92f));
-        g.setFont(juce::Font(12.0f, juce::Font::bold));
+        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
         g.drawText(label, pr.withTrimmedLeft(20), juce::Justification::centredLeft);
     }
 

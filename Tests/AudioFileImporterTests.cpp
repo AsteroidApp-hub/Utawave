@@ -78,12 +78,14 @@ public:
     {
         auto f = dir.getChildFile(name);
         f.deleteFile();
-        auto* os = f.createOutputStream().release();
+        std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
         if (os == nullptr) return {};
         juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> w(
-            wav.createWriterFor(os, sr, (unsigned int) ch, bits, meta, 0));
-        if (w == nullptr) { delete os; return {}; }
+        auto opts = juce::AudioFormatWriterOptions{}.withSampleRate(sr).withNumChannels(ch).withBitsPerSample(bits);
+        for (const auto& key : meta.getAllKeys())
+            opts = opts.withMetadata(key, meta[key]);
+        auto w = wav.createWriterFor(os, opts);
+        if (w == nullptr) return {};
         const int n = (int) (sr * secs);
         juce::AudioBuffer<float> buf(ch, n);
         for (int c = 0; c < ch; ++c)
@@ -159,12 +161,11 @@ public:
     {
         auto f = dir.getChildFile(name);
         f.deleteFile();
-        auto* os = f.createOutputStream().release();
+        std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
         if (os == nullptr) return {};
         juce::FlacAudioFormat flac;
-        std::unique_ptr<juce::AudioFormatWriter> w(
-            flac.createWriterFor(os, sr, (unsigned int) ch, 24, {}, 0));
-        if (w == nullptr) { delete os; return {}; }
+        auto w = flac.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(sr).withNumChannels(ch).withBitsPerSample(24));
+        if (w == nullptr) return {};
         const int n = (int) (sr * secs);
         juce::AudioBuffer<float> buf(ch, n);
         for (int c = 0; c < ch; ++c)

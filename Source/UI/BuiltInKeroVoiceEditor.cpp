@@ -114,7 +114,7 @@ private:
             g.setColour(cyan.withAlpha(0.14f));
             g.fillRoundedRectangle(nc.getX(), nc.getCentreY() - 26.0f, nc.getWidth(), 52.0f, 6.0f);
             g.setColour(cyan);
-            g.setFont(juce::Font(26.0f, juce::Font::bold));
+            g.setFont(juce::FontOptions(26.0f, juce::Font::bold));
             g.drawText(noteNameFor(outMidi), nc.toNearestInt().withHeight((int) nc.getHeight() - 20),
                        juce::Justification::centred);
             g.setColour(AppColours::textDim);
@@ -126,7 +126,7 @@ private:
         else
         {
             g.setColour(AppColours::textDim.withAlpha(0.6f));
-            g.setFont(juce::Font(22.0f, juce::Font::bold));
+            g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
             g.drawText("--", nc.toNearestInt(), juce::Justification::centred);
         }
     }

@@ -159,7 +159,7 @@ private:
         g.setColour(kAmber);
         g.fillRoundedRectangle(c.getRight() - 30.0f, cy - 7.0f, 28.0f, 14.0f, 3.0f);
         g.setColour(juce::Colours::black);
-        g.setFont(juce::Font(9.5f, juce::Font::bold));
+        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
         g.drawText(juce::String(ceilDb, 1), (int) (c.getRight() - 30.0f), (int) (cy - 7.0f), 28, 14, juce::Justification::centred);
 
         // LOUD バッジ + GR 値 (左下・GR に応じて発光)
@@ -170,7 +170,7 @@ private:
             g.setColour(kAmber.withAlpha(0.25f + 0.55f * loudGlow));
             g.fillRoundedRectangle(badge.expanded(2.0f * loudGlow), 4.0f);
             g.setColour(juce::Colours::white.withAlpha(0.6f + 0.4f * loudGlow));
-            g.setFont(juce::Font(11.0f, juce::Font::bold));
+            g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
             g.drawText("LOUD", badge, juce::Justification::centred);
         }
         g.setColour(AppColours::textDim);

@@ -106,7 +106,7 @@ private:
         juce::String readout = (sync ? juce::String(BuiltInDelay::divisionLabel(sel)) + "  ·  " : juce::String())
                              + juce::String(dly.getDelaySeconds() * 1000.0, 0) + " ms";
         g.setColour(kCyan);
-        g.setFont(juce::Font(12.5f, juce::Font::bold));
+        g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
         g.drawText(readout, (int) (area.getRight() - kMeterW - 190), (int) (area.getY() + 8), 184, 18, juce::Justification::right);
 
         // ── メーター域 (右) ──
