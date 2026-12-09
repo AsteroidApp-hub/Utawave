@@ -42,11 +42,14 @@ public:
     void setPreRollSecs(double secs); // ボタンのラベル更新
 
     void setPlaying(bool isPlaying);
+    void setPauseStyle(bool stopKeepsPosition);
     void setRecording(bool isRecording);
     void setBpm(double bpm);
     void setTimePosition(double seconds, int bars, int beats);
 
 private:
+    void updatePlayButton();
+
     juce::TextButton rewindBtn;
     juce::TextButton stopBtn;
     juce::TextButton playBtn;
@@ -73,6 +76,7 @@ private:
     double currentBpm    { 120.0 };
     bool   playing       { false };
     bool   recording     { false };
+    bool   pauseStyle    { false };
     int    transportRight  { 0 };
     int    bpmBlockRight   { 0 };
     int    audioBlockWidth { 64 };

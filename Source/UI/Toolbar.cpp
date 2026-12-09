@@ -39,7 +39,6 @@ TransportBar::TransportBar()
     // アイコンのみのボタンは機能が分かりにくいのでツールチップで補足
     rewindBtn.setTooltip(tr(u8"先頭に戻る"));
     stopBtn  .setTooltip(tr(u8"停止 (S)"));
-    playBtn  .setTooltip(tr(u8"再生 / 停止 (Space)"));
     recBtn   .setTooltip(tr(u8"録音開始 / 停止 (R)"));
 
     static struct TransportIconLF : public juce::LookAndFeel_V4 {
@@ -85,12 +84,33 @@ TransportBar::TransportBar()
             }
             else if (id == "play")
             {
-                // ▶ 右向き三角形
-                juce::Path p;
-                p.addTriangle(bounds.getX(),     bounds.getY(),
-                              bounds.getX(),     bounds.getBottom(),
-                              bounds.getRight(), bounds.getCentreY());
-                g.fillPath(p);
+                const bool isPlaying = (bool) b.getProperties()["playing"];
+                const bool isPause   = (bool) b.getProperties()["pauseStyle"];
+                if (isPlaying && isPause)
+                {
+                    // ⏸ 縦棒 2 本
+                    float side = juce::jmin(bounds.getWidth(), bounds.getHeight());
+                    auto sq = juce::Rectangle<float>(side, side)
+                                  .withCentre(bounds.getCentre());
+                    float barW = side * 0.34f;
+                    g.fillRoundedRectangle(sq.withWidth(barW), 1.0f);
+                    g.fillRoundedRectangle(sq.withTrimmedLeft(side - barW), 1.0f);
+                }
+                else
+                {
+                    // ▶ 右向き三角形
+                    juce::Path p;
+                    p.addTriangle(bounds.getX(),     bounds.getY(),
+                                  bounds.getX(),     bounds.getBottom(),
+                                  bounds.getRight(), bounds.getCentreY());
+                    g.fillPath(p);
+                }
+                if (isPlaying)
+                {
+                    // 再生中は枠を光らせて点灯を分かりやすくする
+                    g.setColour(juce::Colours::white.withAlpha(0.75f));
+                    g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(1.5f), 4.0f, 1.5f);
+                }
             }
             else if (id == "rec")
             {
@@ -106,6 +126,7 @@ TransportBar::TransportBar()
     stopBtn  .setLookAndFeel(&transportIconLF);
     playBtn  .setLookAndFeel(&transportIconLF);
     recBtn   .setLookAndFeel(&transportIconLF);
+    updatePlayButton();
 
     // LOOP ボタン: ∞ シンボルを描く
     class LoopBtnLF : public juce::LookAndFeel_V4
@@ -618,9 +639,26 @@ void TransportBar::setSnapLabel(const juce::String& label, bool active)
 void TransportBar::setPlaying(bool p)
 {
     playing = p;
+    updatePlayButton();
+}
+
+void TransportBar::setPauseStyle(bool stopKeepsPosition)
+{
+    if (pauseStyle == stopKeepsPosition) return;
+    pauseStyle = stopKeepsPosition;
+    updatePlayButton();
+}
+
+void TransportBar::updatePlayButton()
+{
+    playBtn.getProperties().set("playing", playing);
+    playBtn.getProperties().set("pauseStyle", pauseStyle);
     playBtn.setColour(juce::TextButton::buttonColourId,
-                      p ? AppColours::playGreen.brighter(0.3f) : AppColours::playGreen);
-    repaint();
+                      playing ? AppColours::playGreen.brighter(0.3f) : AppColours::playGreen);
+    playBtn.setTooltip(! playing  ? tr(u8"再生 (Space)")
+                     : pauseStyle ? tr(u8"一時停止 (Space)")
+                                  : tr(u8"停止して再生開始位置へ戻る (Space)"));
+    playBtn.repaint();
 }
 
 void TransportBar::setRecording(bool r)

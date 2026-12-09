@@ -1113,6 +1113,10 @@ void MainComponent::timerCallback()
     // 選択変更・追加/削除/並べ替え・プロジェクト遷移の全経路を個別フックせずここで吸収)
     updateLiveMidiTarget();
 
+    // 停止時に開始位置へ戻らない設定のときだけ、再生中の再生ボタンを一時停止マークにする
+    // (プロジェクト設定なので読み込み/新規/環境設定の全経路を毎 tick で吸収。変化時のみ再描画)
+    toolbar.setPauseStyle(! appSettings.returnToStartOnStop);
+
     // サンプリングレート表示は 1 秒ごと (機器の設定変更・変換・Undo・取り込みを個別フックせず吸収。
     // ファイルのレートはキャッシュ済みなのでクリップ走査のみ)
     if (++srStatusTick >= 20)
