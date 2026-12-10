@@ -1126,6 +1126,40 @@ MainComponent::MainComponent()
 
     pluginManager.initialise();
 
+    // 以前のバージョンでスキャン済みの VST3 は ARA 対応の印が付いていないので、起動して
+    // 少し後に裏で 1 回だけ読み直す (「全て再スキャン」をしなくても ARA メニューに出るように)。
+    // 途中で止まった (終了 / プラグインの管理でスキャン開始) 場合は次回の起動でやり直す
+    if (AraHost::isCompiledIn() && ! appPrefs.araRecheckDone)
+    {
+        bool anyVst3 = false;
+        for (const auto& d : pluginManager.getKnownPluginList().getTypes())
+            if (d.pluginFormatName == "VST3") { anyVst3 = true; break; }
+        if (! anyVst3)
+        {
+            appPrefs.araRecheckDone = true;   // 一覧が空 = これからのスキャンで正しく判定される
+            appPrefs.save();
+        }
+        else
+        {
+            juce::Timer::callAfterDelay(5000, [safe = juce::Component::SafePointer<MainComponent>(this)]
+            {
+                if (safe == nullptr || safe->pluginManager.isScanning()) return;
+                safe->pluginManager.startAraRecheck([safe](int found, bool completed)
+                {
+                    if (safe == nullptr) return;
+                    if (completed)
+                    {
+                        safe->appPrefs.araRecheckDone = true;
+                        safe->appPrefs.save();
+                    }
+                    if (found > 0)
+                        safe->statusBar.setMessage(tr(u8"ARA 対応プラグインが見つかりました: ")
+                                                   + juce::String(found), 6000);
+                });
+            });
+        }
+    }
+
     // ApplicationCommandManager にトランスポートコマンドを登録し、
     // MainComponent およびプラグインエディタ越しでも効くキー入力受付を仕込む
     commandManager.registerAllCommandsForTarget(this);

@@ -1555,8 +1555,16 @@ struct ConsoleLogger : juce::Logger
 };
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    // 別プロセスのプラグインスキャナとして起動された場合 (PluginManager::initialise 後の
+    // スキャンで自分自身が子として起動される) はテストを走らせずに終わる。これが無いと
+    // 子がテスト全体を走らせて更に子を起動し、プロセスが増え続ける上に実ユーザーの
+    // 設定ファイルを書き換える (2026-12-10 に実際に起きた)
+    for (int i = 1; i < argc; ++i)
+        if (juce::String(argv[i]).contains("utawavePluginScanner"))
+            return 0;
+
     juce::ScopedJuceInitialiser_GUI gui;   // MessageManager / SharedResourcePointer を起動
 
     ConsoleLogger logger;

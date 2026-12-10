@@ -26,9 +26,14 @@ public:
     void startScan(std::function<void(double, juce::String)> progress = {},
                    std::function<void()> done = {});
 
+    // 以前のバージョンでスキャンした VST3 の ARA 対応を、別プロセスで読み直して付け直す
+    // (裏で 1 回だけ走らせる用)。done(付け直した数, 最後まで終わったか) は message thread で呼ぶ。
+    // 読めなかったプラグインはブラックリストに入れない
+    void startAraRecheck(std::function<void(int /*found*/, bool /*completed*/)> done);
+
     // スキャン中なら true
-    bool isScanning() const { return scanThread != nullptr; }
-    // スキャンの中止
+    bool isScanning() const;
+    // スキャン (ARA の読み直しを含む) の中止
     void cancelScan();
 
     // 別プロセススキャナの応答待ちを中断 / 再開する (PluginManagerDialog の停止・破棄用)。
@@ -55,6 +60,8 @@ public:
     void setSearchPathsForFormat(const juce::String& formatName, const juce::FileSearchPath& p);
 
     static juce::File getStoreFile();
+    // テスト用: 一覧の保存先を一時ファイルへ向ける (実ユーザーの一覧を触らない)。空で解除
+    static void setStoreFileOverrideForTests(const juce::File& f);
     static juce::File getDeadMansPedalFile();
 
 private:
@@ -67,6 +74,8 @@ private:
     // バックグラウンドスキャン用
     class ScanThread;
     std::unique_ptr<ScanThread> scanThread;
+    class AraRecheckThread;
+    std::unique_ptr<AraRecheckThread> araRecheckThread;
 
     // 別プロセススキャナ (所有は knownList の CustomScanner。abort 連携用の生ポインタ)
     OutOfProcessPluginScanner* oopScanner { nullptr };

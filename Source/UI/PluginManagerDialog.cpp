@@ -129,6 +129,7 @@ PluginManagerDialog::~PluginManagerDialog()
 void PluginManagerDialog::startScan(juce::AudioPluginFormat& fmt, bool forceRescan)
 {
     cancelScan();   // 念のため
+    pm.cancelScan();   // 裏の ARA 読み直しが走っていれば止める (別プロセススキャナを同時に使わない)
     // 前回の停止/破棄で abort されたままだと全プラグインが空結果になるため必ず戻す
     // (PluginManager::startScan と同じ作法)
     pm.resetOutOfProcessScanAbortFlag();

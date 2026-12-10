@@ -68,6 +68,72 @@ private:
 };
 
 // ─────────────────────────────────────────────────────────
+// PluginManager::AraRecheckThread
+// ARA 対応の判定はこのバージョンから。以前のスキャンで登録済みの VST3 は全て「ARA 非対応」の
+// 印のままなので、別プロセスで読み直して ARA 対応のものだけ印を付け直す (1 回だけ)。
+// 通常スキャン (scanAndAddFile) と違い、読めなかったプラグインをブラックリストに入れない
+// (以前は使えていたプラグインを消さない)。一覧の他の情報は変えない。
+// ─────────────────────────────────────────────────────────
+class PluginManager::AraRecheckThread : public juce::Thread
+{
+public:
+    AraRecheckThread(PluginManager& pm, std::function<void(int, bool)> done)
+        : juce::Thread("PluginAraRecheck"), owner(pm), doneCb(std::move(done)) {}
+    ~AraRecheckThread() override { stopThread(5000); }
+
+    void run() override
+    {
+        int found = 0;
+        juce::AudioPluginFormat* vst3 = nullptr;
+        auto& fmgr = owner.getFormatManager();
+        for (int i = 0; i < fmgr.getNumFormats(); ++i)
+            if (auto* f = fmgr.getFormat(i); f != nullptr && f->getName() == "VST3") vst3 = f;
+
+        std::vector<juce::String> files;
+        for (const auto& d : owner.getKnownPluginList().getTypes())
+            if (d.pluginFormatName == "VST3" && ! d.hasARAExtension
+                && std::find(files.begin(), files.end(), d.fileOrIdentifier) == files.end()
+                && juce::File::isAbsolutePath(d.fileOrIdentifier)
+                && juce::File(d.fileOrIdentifier).exists())
+                files.push_back(d.fileOrIdentifier);
+
+        for (const auto& file : files)
+        {
+            if (threadShouldExit() || vst3 == nullptr) break;
+            juce::OwnedArray<juce::PluginDescription> result;
+            if (owner.oopScanner != nullptr)
+            {
+                if (! owner.oopScanner->findPluginTypesFor(*vst3, result, file)) continue;
+            }
+            else
+            {
+                vst3->findAllTypesForFile(result, file);   // initialise 前 (テスト) はその場で読む
+            }
+            for (auto* r : result)
+            {
+                if (r == nullptr || ! r->hasARAExtension) continue;
+                for (auto d : owner.getKnownPluginList().getTypes())
+                    if (d.isDuplicateOf(*r) && ! d.hasARAExtension)
+                    {
+                        d.hasARAExtension = true;
+                        owner.getKnownPluginListRW().addType(d);   // 同じ項目を置き換える
+                        ++found;
+                    }
+            }
+        }
+        const bool completed = ! threadShouldExit() && vst3 != nullptr;
+        if (owner.oopScanner) owner.oopScanner->scanFinished();   // 子プロセスを終了
+        if (found > 0) owner.save();
+        if (doneCb)
+            juce::MessageManager::callAsync([cb = doneCb, found, completed] { cb(found, completed); });
+    }
+
+private:
+    PluginManager& owner;
+    std::function<void(int, bool)> doneCb;
+};
+
+// ─────────────────────────────────────────────────────────
 // PluginManager
 // ─────────────────────────────────────────────────────────
 PluginManager::PluginManager() = default;
@@ -103,8 +169,30 @@ void PluginManager::startScan(std::function<void(double, juce::String)> progress
     scanThread->startThread();
 }
 
+bool PluginManager::isScanning() const
+{
+    return scanThread != nullptr
+        || (araRecheckThread != nullptr && araRecheckThread->isThreadRunning());
+}
+
+void PluginManager::startAraRecheck(std::function<void(int, bool)> done)
+{
+    cancelScan();
+    if (oopScanner) oopScanner->resetAbortFlag();
+    araRecheckThread = std::make_unique<AraRecheckThread>(*this, std::move(done));
+    araRecheckThread->startThread(juce::Thread::Priority::background);
+}
+
 void PluginManager::cancelScan()
 {
+    if (araRecheckThread)
+    {
+        araRecheckThread->signalThreadShouldExit();
+        if (oopScanner) oopScanner->abortScan();
+        araRecheckThread->stopThread(5000);
+        araRecheckThread.reset();
+        if (oopScanner) oopScanner->resetAbortFlag();
+    }
     if (scanThread)
     {
         scanThread->signalThreadShouldExit();
@@ -191,8 +279,12 @@ void PluginManager::setSearchPathsForFormat(const juce::String& formatName, cons
     }
 }
 
+namespace { juce::File& storeOverride() { static juce::File f; return f; } }
+void PluginManager::setStoreFileOverrideForTests(const juce::File& f) { storeOverride() = f; }
+
 juce::File PluginManager::getStoreFile()
 {
+    if (storeOverride() != juce::File()) return storeOverride();
     auto root = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                     .getChildFile("Utawave");
     root.createDirectory();

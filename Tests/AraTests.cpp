@@ -174,6 +174,7 @@ public:
         testMusicMath();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
+        testAraRecheckOptIn();
 
         tempDir.deleteRecursively();
     }
@@ -612,6 +613,59 @@ private:
     // 本物の ARA プラグインでの結合確認 (手元専用・CI では動かない)。
     //   UTAWAVE_ARA_PLUGIN=/Library/Audio/Plug-Ins/VST3/Melodyne.vst3 UtawaveTests
     // プラグインが音声を読みに来るか・解析が終わるか・再生で音が出るかを見る。
+    // 以前のバージョンで「ARA 非対応」のまま登録された項目を、裏の読み直しが直すか
+    void testAraRecheckOptIn()
+    {
+        const auto path = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_PLUGIN", {});
+        if (path.isEmpty() || ! AraHost::isCompiledIn()) return;
+        beginTest("ARA recheck (opt-in): an old list entry without the ARA flag gets it back");
+
+        // 一覧の保存先は一時ファイルへ (実ユーザーの一覧を触らない)。
+        // initialise は呼ばない (別プロセススキャナ = 自分自身の起動を避ける。読み直しはその場で読む)
+        const auto store = tempDir.getChildFile("plugin_list_recheck.xml");
+        PluginManager::setStoreFileOverrideForTests(store);
+        struct Restore { ~Restore() { PluginManager::setStoreFileOverrideForTests({}); } } restore;
+
+        juce::VST3PluginFormat vst3;
+        juce::OwnedArray<juce::PluginDescription> found;
+        vst3.findAllTypesForFile(found, path);
+        if (found.isEmpty()) { expect(false, "plug-in found"); return; }
+        auto old = *found[0];
+        old.hasARAExtension = false;   // 以前のバージョンのスキャン結果
+
+        PluginManager pm;
+        juce::addDefaultFormatsToManager(pm.getFormatManager());
+        pm.getKnownPluginListRW().addType(old);
+        bool done = false, completed = false;
+        int  count = -1;
+        pm.startAraRecheck([&](int n, bool c) { done = true; count = n; completed = c; });
+        for (int i = 0; i < 1200 && ! done; ++i)   // 最大 ~60 秒
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        expect(done && completed, "recheck finished");
+        expect(count == 1, "one entry fixed: " + juce::String(count));
+        bool flagged = false;
+        for (const auto& d : pm.getKnownPluginList().getTypes())
+            if (d.isDuplicateOf(old)) flagged = d.hasARAExtension;
+        expect(flagged, "the entry now reports ARA");
+        expect(pm.getKnownPluginList().getBlacklistedFiles().isEmpty(), "nothing blacklisted");
+
+        // 保存された一覧にも反映されている
+        PluginManager pm2;
+        juce::addDefaultFormatsToManager(pm2.getFormatManager());
+        pm2.load();
+        bool saved = false;
+        for (const auto& d : pm2.getKnownPluginList().getTypes())
+            if (d.isDuplicateOf(old)) saved = d.hasARAExtension;
+        expect(saved, "saved to the plug-in list");
+
+        // もう印が付いているので 2 回目は何もしない
+        done = false; count = -1;
+        pm2.startAraRecheck([&](int n, bool c) { done = true; count = n; completed = c; });
+        for (int i = 0; i < 200 && ! done; ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        expect(done && completed && count == 0, "second run has nothing to do");
+    }
+
     void testRealPluginOptIn()
     {
         const auto path = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_PLUGIN", {});
