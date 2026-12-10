@@ -1,10 +1,18 @@
 # リリース手順 / Release Guide
 
 配布物（macOS / Windows のビルド済みアプリ）は **公式サイト (utawave.com)** で公開します。
-署名 (macOS: Developer ID + 公証 = **設定済み・有効** / Windows: Certum Open Source = **証明書取得中・
-現状未署名**) を付けるため、**配布ビルドは GitHub Actions (手動発火) で行います**。zip は **GitHub Releases（アプリ
-repo `AsteroidApp-hub/Utawave`）へ
-アップロード**し、**公式サイト (utawave.com) の `download.html` から、その Release アセットへ直リンク**する。
+署名 (macOS: Developer ID + 公証 = **設定済み・有効** / Windows: **現状は署名なしで配布**) を付けるため、
+**配布ビルドは GitHub Actions (手動発火) で行います**。配布物は **GitHub Releases（アプリ
+repo `AsteroidApp-hub/Utawave`）へアップロード**し、**公式サイト (utawave.com) の `download.html` から、
+その Release アセットへ直リンク**する。
+
+**配布物 (v1.1.0 時点の運用・2026-12 ユーザー決定)**:
+
+| 添付ファイル | 署名 | サイトからの案内 |
+|---|---|---|
+| `Utawave-<ver>-macOS-universal.zip` | 署名 + 公証済み | ダウンロードボタン (Mac) |
+| `Utawave-<ver>-Windows-x64.zip` | なし | ダウンロードボタン (Windows) = **Windows の主な配布物** |
+| `Utawave-<ver>-Setup.exe` (インストーラー) | なし | サイトからはリンクしない。GitHub Release にだけ添付 (インストーラーが無いと困る利用者向けに毎回付ける) |
 サイトリポジトリ (Utawave-Site) には**バイナリを置かない**（zip は GitHub が配信。容量上限や repo 履歴の
 肥大を気にせず済む）。
 
@@ -14,8 +22,8 @@ repo `AsteroidApp-hub/Utawave`）へ
 
 > **署名のセットアップ**は `Docs/MACOS_SIGNING_SETUP.md` (Apple) と `Docs/WINDOWS_SIGNING_SETUP.md`
 > (Certum) を参照。**macOS は署名 + 公証の Secrets を登録済みで、CI が自動で署名 + 公証 + ステープル
-> します**（成果物はそのままダブルクリックで起動可能）。**Windows は Certum 証明書を取得中のため現状は
-> 未署名 exe** を zip 化します（ASIO 対応は有効）。**Certum は SignPath と違い CI 自動署名ではなく
+> します**（成果物はそのままダブルクリックで起動可能）。**Windows は現状署名なし**で
+> exe を zip 化します（ASIO 対応は有効）。**Certum は SignPath と違い CI 自動署名ではなく
 > ローカル署名運用**で、CI は未署名 exe + PDB を出力し、リリース前に手元の SimplySign + signtool で
 > 署名して zip を作り直します（手順は `Docs/WINDOWS_SIGNING_SETUP.md`）。
 > なお Secrets 未登録の環境 (fork 等) では macOS も自動で ad-hoc (未署名) にフォールバックします。
@@ -78,12 +86,14 @@ arm64 の 1 つの `.app`) で、CI が arm64 ランナー上から `-DUTAWAVE_M
    **Windows は CI では未署名のまま完了する**（Certum はローカル署名運用のため。下記 2.5 で署名する）。
 4. 完了後、ワークフローの成果物 (Artifacts) から以下をダウンロード:
    - `Utawave-<version>-macOS-universal`（Intel + Apple Silicon の Universal 2 / **署名 + 公証済み** / Secrets 未登録の fork 等では ad-hoc）
-   - `Utawave-<version>-Windows-x64`（**未署名** exe を zip 化。ASIO 対応・上級者/ポータブル用途）
+   - `Utawave-<version>-Windows-x64`（**未署名** exe を zip 化。ASIO 対応。**サイトが案内する Windows の配布物**）
    - `Utawave-<version>-Windows-Setup`（**未署名インストーラ** `Utawave-<version>-Setup.exe`。デスクトップ/スタートの
-     ショートカット + `.uta` 関連付け + アンインストーラ。**配布の主役はこちら**）
+     ショートカット + `.uta` 関連付け + アンインストーラ。**GitHub Release に添付するだけ** (サイトからはリンクしない)）
    - `utawave-unsigned`（署名対象の `Utawave.exe`）/ `Utawave-<version>-Windows-x64-pdb`（`Utawave.pdb`・手元保管）
 
-## 2.5. Windows exe をローカルで署名する (Certum)
+## 2.5. Windows exe をローカルで署名する (Certum) — 現状は省略
+
+> **現状 (v1.1.0 時点) は署名せずに配布している**ので、この手順は飛ばしてよい。署名を始めるときの手順として残す。
 
 Windows 機で **SimplySign Desktop にログイン**して署名する。**SmartScreen の評価対象はインストーラ
 exe (`Utawave-<version>-Setup.exe`)** なので、**インストーラの署名を最優先**する:
@@ -126,9 +136,15 @@ GitHub Releases が**配布物の実体の置き場**で、公式サイトの `d
 タグを打つことで AGPL の「対応ソースコード」も同じタグに紐づく。
 
 ```sh
-gh release create v0.1.0 Utawave-0.1.0-macOS-universal.zip Utawave-0.1.0-Windows-x64.zip \
-  --title "Utawave v0.1.0" --notes "更新内容の要約"
+# --target は「配布物をビルドしたコミット」の完全な ID (省略形は 422 エラーになる)。
+# ビルド後に main へ CI 等の変更が入っていても、タグは配布物と同じソースを指すようにする
+SHA=$(git rev-parse <ビルドしたコミット>)
+gh release create v0.1.0 --target "$SHA" --title "Utawave v0.1.0" --notes-file notes.md \
+  Utawave-0.1.0-macOS-universal.zip Utawave-0.1.0-Windows-x64.zip Utawave-0.1.0-Setup.exe
 ```
+
+説明文 (`notes.md`) は前回のリリースと同じ形式にする: 変更点の要約 1 段落 + 「詳しい変更点:
+https://utawave.com/changelog.html」+ Windows が署名なしなら SmartScreen の案内 1 行。
 
 タグ `v0.1.0` が未作成なら `gh` が作成して push する。Web から行う場合は
 **「Releases」→「Draft a new release」**でタグを新規作成し、zip をドラッグ&ドロップして
@@ -148,16 +164,23 @@ CI やトークンは不要で、push すると Cloudflare Pages が自動デプ
    https://github.com/AsteroidApp-hub/Utawave/releases/download/v0.1.0/Utawave-0.1.0-Windows-x64.zip
    ```
 
-2. **メタ情報を更新**:
+2. **メタ情報を更新** (**サイトは 5 言語** = 直下 (日本語) / `en/` / `zh-Hans/` / `zh-Hant/` / `ko/`。全部そろえる):
    - `version.json`（**リポジトリ直下**）の `"version"` を今回の版に更新
      → 旧バージョンのアプリの起動画面に「アップデートがあります」が出るようになる（`UpdateChecker`）
-   - `changelog.html` に新しいリリースブロックを追加
+   - 各言語の `changelog.html` に新しいリリースブロックを追加（日本語で書いてから 4 言語へ訳す。
+     機能名・設定の場所はアプリの翻訳 (`Source/Localisation.cpp`) の表記に合わせる。他社製品名・
+     ライブラリ名は出さない）
+   - 各言語の `download.html` の版表示 (`<strong id="dl-version">`) とリンクの版、容量の表記
+     (`.zip · 約◯MB`)。容量が変わっていれば各言語の `index.html` の「ダウンロードは約◯MB…展開後も…」も
+   - **公開前に手元で見るとき**: 言語版のページは CSS を `/css/style.css` (サイトの一番上から) で読むため、
+     ファイルを直接開くと崩れて見える。`python3 -m http.server 8765 --bind 127.0.0.1` をサイトの
+     フォルダで動かして `http://127.0.0.1:8765/en/changelog.html` 等で確認する
 
-3. **コミット & push**:
+3. **コミット & push**（**GitHub Release を公開した後**に行う。先にやると存在しないファイルへのリンクになる）:
 
    ```sh
    cd ~/Dropbox/アプリ開発/Utawave-Site
-   git add version.json download.html changelog.html
+   git add version.json changelog.html download.html index.html en/ zh-Hans/ zh-Hant/ ko/
    git commit -m "release: Utawave v0.1.0"
    git push
    ```
@@ -173,7 +196,7 @@ CI やトークンは不要で、push すると Cloudflare Pages が自動デプ
 > 本リリースは AGPL-3.0-or-later で配布されます。対応するソースコードは同じタグのリポジトリです
 > （同梱ライブラリのライセンスは THIRD_PARTY_LICENSES.txt を参照）。
 > macOS 版は署名 + 公証済みなので、ダウンロード後そのままダブルクリックで起動できます。
-> Windows 版は現状未署名のため、初回のみ SmartScreen で「詳細情報 → 実行」が必要です。
+> Windows 版は現状署名なしのため、初回のみ SmartScreen で「詳細情報 → 実行」が必要です。
 
 ---
 
