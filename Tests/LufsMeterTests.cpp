@@ -61,8 +61,27 @@ public:
         testKWeightingDirection(fmt);
         testGating(fmt);
         testAbsoluteSanity(fmt);
+        testProgressAndCancel(fmt);
 
         dir.deleteRecursively();
+    }
+
+    // ── 進捗の報告と中断 (取り込み中の音量測定が 100% のまま止まって見えないように) ──
+    void testProgressAndCancel(juce::AudioFormatManager& fmt)
+    {
+        beginTest("measureFileSegment: reports progress up to 1, cancel returns -infinity");
+        auto f = writeSine("p.wav", 48000.0, 2.0, 1000.0, 0.5, 1);
+        double last = -1.0; bool monotonic = true; int calls = 0;
+        const double full = LufsMeter::measureFileSegment(f, fmt, 0.0, 0.0, 1.0f, [&](double p)
+        {
+            monotonic = monotonic && p >= last; last = p; ++calls; return true;
+        });
+        expect(std::isfinite(full), "measurement with progress is finite");
+        expect(calls > 1 && monotonic && std::abs(last - 1.0) < 1.0e-9, "progress increases to 1");
+        const double plain = LufsMeter::measureFileSegment(f, fmt, 0.0, 0.0, 1.0f);
+        expectWithinAbsoluteError(full, plain, 1.0e-9, "progress callback does not change the result");
+        const double cancelled = LufsMeter::measureFileSegment(f, fmt, 0.0, 0.0, 1.0f, [](double) { return false; });
+        expect(std::isinf(cancelled) && cancelled < 0.0, "cancel returns -infinity");
     }
 
     // ── 線形ゲイン -6dB → -6.02 LU (同一ファイルに gain を掛けるので厳密) ──

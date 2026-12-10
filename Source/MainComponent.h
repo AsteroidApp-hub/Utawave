@@ -383,8 +383,10 @@ private:
                             Lane* srcLane, AudioClip* srcClip);
     // ファイル単体のラウドネスを測定し、target に合わせる track vol(dB) を outVolDb に返す。
     // 測定不能なら false (autoNormalizeOnImport の判定は呼び出し側)。
+    // onProgress (0..1) が false を返すと中断して false を返す。
     bool computeLoudnessTargetVol(const juce::File& file, double fileOffset,
-                                  double duration, float& outVolDb);
+                                  double duration, float& outVolDb,
+                                  const std::function<bool(double)>& onProgress = {});
 
     // AudioThumbnail はバックグラウンドで非同期に読み込まれるため、
     // 録音停止直後 / プロジェクト読み込み直後の repaint では波形が空状態になる。

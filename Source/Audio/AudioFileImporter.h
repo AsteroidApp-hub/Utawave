@@ -41,8 +41,10 @@ public:
     // WAV ファイルを iXML / bext チャンクを取り除いて dst にコピーする。
     // (他 DAW で埋め込まれたテンポ情報・各種メタデータがプロジェクトに流入するのを防ぐ)
     // 戻り値 false = 失敗 (src が WAV でない場合や I/O エラー)。
+    // onProgress (0..1) が false を返すと中断 (errorOut="cancelled"・dst は削除)。
     bool copyStrippingMetadata(const juce::File& src, const juce::File& dst,
-                               juce::String& errorOut);
+                               juce::String& errorOut,
+                               const std::function<bool(double)>& onProgress = {});
 
     // ── 64bit (>32bit) WAV のサポート ──
     // JUCE の WavAudioFormat は 8/16/24/32bit のみデコード/エンコードでき、64bit (Float64 /
@@ -59,7 +61,8 @@ public:
         int         bits        { 0 };       // bitsPerSample
         bool        isFloat     { false };
         juce::int64 dataOffset  { 0 };       // data チャンクのサンプル先頭オフセット
-        juce::int64 dataBytes   { 0 };
+        juce::int64 dataBytes   { 0 };       // 実在する data のバイト数 (宣言値とファイル末尾の小さい方)
+        juce::int64 declaredDataBytes { 0 }; // ヘッダに書かれた data サイズ (0xFFFFFFFF もそのまま)
     };
 
     // .wav の RIFF ヘッダを覗いて fmt / data チャンク情報を取り出す純関数 (デコードはしない)。
@@ -68,6 +71,20 @@ public:
 
     // この WAV が JUCE で読めない 64bit (>32bit) のため変換が必要か。
     static bool needsHighBitTranscode(const juce::File& src);
+
+    // ── ヘッダの長さが実データと食い違う WAV の修復 ──
+    // 書きかけのまま閉じられた WAV (録音ソフトが落ちた / data サイズが 0 や 0xFFFFFFFF のまま) や
+    // 途中で切れた WAV は、JUCE の WAV 読み込みが長さ 0 の空ファイルとして扱う (data サイズが
+    // ファイルより大きいとヘッダ解析を打ち切り、読み始め位置も設定されない)。取り込むと無音の
+    // 空クリップになるため、data チャンクを自前で読んで実データの長さの WAV に書き直す。
+    // wavFramesOnDisk: data チャンク先頭からファイル末尾までに実在するフレーム数 (WAV でなければ -1)
+    static juce::int64 wavFramesOnDisk(const juce::File& src);
+    // data サイズが実データより大きい / 0 のまま (実データあり) なら true (8〜32bit のみ対象)
+    static bool needsWavLengthRepair(const juce::File& src);
+    // 実データの長さで正しいヘッダの WAV を dst へ書く (ビット深度は保つ。32bit 整数は 32bit float)。
+    // onProgress (0..1) が false を返すと中断 (cancelledOut=true・dst は削除)
+    static bool repairWavLength(const juce::File& src, const juce::File& dst, juce::String& errorOut,
+                                const std::function<bool(double)>& onProgress, bool& cancelledOut);
 
     // 64bit WAV (Float64 / 64bit PCM) を 32bit float の WAV (dst) へ変換する。
     // SR / チャンネル数は保持し、サンプル値はそのまま (クランプしない)。

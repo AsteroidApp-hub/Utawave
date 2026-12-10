@@ -139,12 +139,47 @@ AudioFileImporter::importFile(const juce::File& src, double projectSampleRate, i
         didTranscode = true;
     }
 
+    // ヘッダの長さが実データと食い違う WAV (書きかけ・途中で切れた) は、実データの長さで
+    // 正しいヘッダの WAV へ書き直してから扱う (そのままだと JUCE が長さ 0 の空ファイルとして読む)
+    if (!didTranscode && needsWavLengthRepair(working))
+    {
+        // リサンプルが続くかは書き直した後で分かるので、書き直しは進捗 0..0.5 に収める
+        auto repaired = getCacheFolder().getChildFile(juce::File::createLegalFileName(src.getFileName()))
+                                        .getNonexistentSibling();
+        std::function<bool(double)> rewriteProgress;
+        if (onProgress)
+        {
+            rewriteProgress  = [&onProgress](double p) { return onProgress(p * 0.5); };
+            resampleProgress = [&onProgress](double p) { return onProgress(0.5 + p * 0.5); };
+        }
+        juce::String rerr;
+        bool rcancelled = false;
+        if (!repairWavLength(working, repaired, rerr, rewriteProgress, rcancelled))
+        {
+            r.cancelled = rcancelled;
+            if (!rcancelled) r.errorMessage = rerr;
+            return r;
+        }
+        working = repaired;
+        didTranscode = true;
+    }
+
     std::unique_ptr<juce::AudioFormatReader> reader(
         formatManager.createReaderFor(working));
     if (!reader)
     {
         if (didTranscode) working.deleteFile();
         r.errorMessage = "Unsupported format";
+        return r;
+    }
+
+
+    // 長さ 0 の音声は取り込まない (0 秒のクリップは描画/再生の計算を壊し、画面が固まりうる)
+    if (reader->lengthInSamples <= 0)
+    {
+        reader.reset();
+        if (didTranscode) working.deleteFile();
+        r.errorMessage = "Empty audio file";
         return r;
     }
 
@@ -343,7 +378,8 @@ bool AudioFileImporter::resampleToFile(const juce::File& src, const juce::File& 
 }
 
 bool AudioFileImporter::copyStrippingMetadata(const juce::File& src, const juce::File& dst,
-                                              juce::String& errorOut)
+                                              juce::String& errorOut,
+                                              const std::function<bool(double)>& onProgress)
 {
     if (!src.existsAsFile()) { errorOut = "Source not found"; return false; }
     // WAV のみ対応。他のフォーマットは iXML/bext を含まないため呼び出し側で plain copy を使う。
@@ -409,12 +445,28 @@ bool AudioFileImporter::copyStrippingMetadata(const juce::File& src, const juce:
     std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(outStream, opts));
     if (!writer) { errorOut = "Cannot create WAV writer"; return false; }
 
-    if (!writer->writeFromAudioReader(*reader, 0, reader->lengthInSamples))
+    // 大きいファイルでも進捗を出せるよう区切って書く (writeFromAudioReader と同じ内容)
+    const juce::int64 total = reader->lengthInSamples;
+    const int block = 65536;
+    juce::AudioBuffer<float> buf((int) reader->numChannels, block);
+    for (juce::int64 pos = 0; pos < total; pos += block)
     {
-        writer.reset();    // ストリームを閉じてから
-        dst.deleteFile();  // 部分書き込みの破損ファイルを残さない
-        errorOut = "Failed to copy samples";
-        return false;
+        const int n = (int) juce::jmin((juce::int64) block, total - pos);
+        reader->read(&buf, 0, n, pos, true, true);
+        if (!writer->writeFromAudioSampleBuffer(buf, 0, n))
+        {
+            writer.reset();    // ストリームを閉じてから
+            dst.deleteFile();  // 部分書き込みの破損ファイルを残さない
+            errorOut = "Failed to copy samples";
+            return false;
+        }
+        if (onProgress && ! onProgress((double) (pos + n) / (double) total))
+        {
+            writer.reset();
+            dst.deleteFile();
+            errorOut = "cancelled";
+            return false;
+        }
     }
     writer->flush();
     return true;
@@ -436,6 +488,7 @@ AudioFileImporter::WavFormatInfo AudioFileImporter::peekWavFormat(const juce::Fi
     char riff[4];
     if (!readTag(riff)) return info;
     // RF64 (>4GB) は data サイズが ds64 チャンク側にあり扱いが異なるため非対応 (ok=false)。
+    // RF64 は先頭が "RF64" なのでここで弾かれる。
     if (std::memcmp(riff, "RIFF", 4) != 0) return info;
     in->skipNextBytes(4);                       // RIFF サイズ
     char wave[4];
@@ -472,10 +525,12 @@ AudioFileImporter::WavFormatInfo AudioFileImporter::peekWavFormat(const juce::Fi
         }
         else if (std::memcmp(id, "data", 4) == 0)
         {
-            if (sz == 0xFFFFFFFFu) return WavFormatInfo{};       // RF64 マーカー → 非対応
-            info.dataOffset = chunkStart;
-            info.dataBytes  = (juce::int64) sz;
+            info.dataOffset        = chunkStart;
+            info.declaredDataBytes = (juce::int64) sz;
+            // 書きかけ (0xFFFFFFFF) や途中で切れた WAV は、実在する分だけを data とみなす
+            info.dataBytes = juce::jmin((juce::int64) sz, juce::jmax((juce::int64) 0, src.getSize() - chunkStart));
             haveData = true;
+            if ((juce::int64) sz > src.getSize() - chunkStart) break;   // data がファイル末尾まで続く
         }
 
         // 次のチャンクへ (チャンクは 2 バイト境界にパディングされる)
@@ -493,6 +548,119 @@ bool AudioFileImporter::needsHighBitTranscode(const juce::File& src)
 {
     const auto info = peekWavFormat(src);
     return info.ok && info.bits > 32;
+}
+
+juce::int64 AudioFileImporter::wavFramesOnDisk(const juce::File& src)
+{
+    const auto info = peekWavFormat(src);
+    if (!info.ok) return -1;
+    const juce::int64 frameBytes = (juce::int64) info.channels * ((info.bits + 7) / 8);
+    if (frameBytes <= 0) return -1;
+    return juce::jmax((juce::int64) 0, src.getSize() - info.dataOffset) / frameBytes;
+}
+
+bool AudioFileImporter::needsWavLengthRepair(const juce::File& src)
+{
+    const auto info = peekWavFormat(src);
+    if (!info.ok || info.bits > 32 || info.bits < 8) return false;
+    const juce::int64 frameBytes = (juce::int64) info.channels * ((info.bits + 7) / 8);
+    const juce::int64 available  = juce::jmax((juce::int64) 0, src.getSize() - info.dataOffset);
+    return info.declaredDataBytes > available
+        || (info.declaredDataBytes == 0 && available >= frameBytes);
+}
+
+bool AudioFileImporter::repairWavLength(const juce::File& src, const juce::File& dst, juce::String& errorOut,
+                                        const std::function<bool(double)>& onProgress, bool& cancelledOut)
+{
+    cancelledOut = false;
+    const auto info = peekWavFormat(src);
+    if (!info.ok || info.bits > 32 || info.bits < 8) { errorOut = "Cannot parse WAV header"; return false; }
+    const int ch = info.channels;
+    if (! plausibleFormat(ch, info.sampleRate)) { errorOut = "Unsupported WAV format"; return false; }
+    const int bytesPerSample = (info.bits + 7) / 8;
+    const bool isFloat = info.isFloat;
+    if (isFloat && info.bits != 32) { errorOut = "Unsupported WAV format"; return false; }
+    if (info.formatTag != 1 && info.formatTag != 3 && info.formatTag != 0xFFFE)
+    { errorOut = "Unsupported WAV format"; return false; }
+    const int frameBytes = ch * bytesPerSample;
+    const juce::int64 totalFrames = juce::jmax((juce::int64) 0, src.getSize() - info.dataOffset) / frameBytes;
+    if (totalFrames <= 0) { errorOut = "Empty audio file"; return false; }
+
+    auto in = src.createInputStream();
+    if (in == nullptr) { errorOut = "Cannot open source"; return false; }
+    in->setPosition(info.dataOffset);
+
+    juce::WavAudioFormat wav;
+    auto outStreamUP = std::make_unique<juce::FileOutputStream>(dst);
+    if (!outStreamUP->openedOk()) { errorOut = "Cannot open destination"; return false; }
+    outStreamUP->setPosition(0);
+    outStreamUP->truncate();
+
+    using SF = juce::AudioFormatWriterOptions::SampleFormat;
+    const bool writeFloat = isFloat || info.bits == 32;
+    auto opts = juce::AudioFormatWriterOptions{}
+                    .withSampleRate(info.sampleRate)
+                    .withNumChannels(ch)
+                    .withBitsPerSample(writeFloat ? 32 : bytesPerSample * 8)
+                    .withSampleFormat(writeFloat ? SF::floatingPoint : SF::integral);
+    std::unique_ptr<juce::OutputStream> outStream = std::move(outStreamUP);
+    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(outStream, opts));
+    if (!writer) { errorOut = "Cannot create WAV writer"; return false; }
+
+    const int blockFrames = 16384;
+    juce::AudioBuffer<float> buf(ch, blockFrames);
+    std::vector<unsigned char> raw((size_t) blockFrames * (size_t) frameBytes);
+    juce::int64 done = 0;
+    while (done < totalFrames)
+    {
+        const int want = (int) juce::jmin((juce::int64) blockFrames, totalFrames - done);
+        const int got  = in->read(raw.data(), want * frameBytes) / frameBytes;
+        if (got <= 0) break;
+        for (int f = 0; f < got; ++f)
+            for (int c = 0; c < ch; ++c)
+            {
+                const unsigned char* p = raw.data() + (size_t) f * (size_t) frameBytes + (size_t) c * (size_t) bytesPerSample;
+                float v = 0.0f;
+                if (isFloat)
+                {
+                    juce::uint32 u = (juce::uint32) p[0] | ((juce::uint32) p[1] << 8) | ((juce::uint32) p[2] << 16) | ((juce::uint32) p[3] << 24);
+                    std::memcpy(&v, &u, sizeof(v));
+                    if (! std::isfinite(v)) v = 0.0f;
+                }
+                else if (bytesPerSample == 1) v = ((float) p[0] - 128.0f) / 128.0f;   // 8bit は符号なし
+                else if (bytesPerSample == 2) v = (float) (juce::int16) (p[0] | (p[1] << 8)) / 32768.0f;
+                else if (bytesPerSample == 3)
+                {
+                    juce::int32 s = (juce::int32) ((juce::uint32) p[0] | ((juce::uint32) p[1] << 8) | ((juce::uint32) p[2] << 16));
+                    if (s & 0x800000) s -= 0x1000000;
+                    v = (float) s / 8388608.0f;
+                }
+                else
+                {
+                    const juce::int32 s = (juce::int32) ((juce::uint32) p[0] | ((juce::uint32) p[1] << 8) | ((juce::uint32) p[2] << 16) | ((juce::uint32) p[3] << 24));
+                    v = (float) ((double) s / 2147483648.0);
+                }
+                buf.setSample(c, f, v);
+            }
+        if (!writer->writeFromAudioSampleBuffer(buf, 0, got))
+        {
+            writer.reset();
+            dst.deleteFile();
+            errorOut = "Failed to write samples";
+            return false;
+        }
+        done += got;
+        if (onProgress && ! onProgress((double) done / (double) totalFrames))
+        {
+            writer.reset();
+            dst.deleteFile();
+            cancelledOut = true;
+            errorOut = "cancelled";
+            return false;
+        }
+    }
+    writer->flush();
+    return true;
 }
 
 //==============================================================================

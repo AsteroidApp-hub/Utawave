@@ -20,9 +20,10 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
     if (projectSr < 1.0) projectSr = audioEngine.getSampleRate();
     if (projectSr < 1.0) projectSr = 48000.0;
 
-    // リサンプルが進捗の大半 (0..0.85) を占める。残りはメタデータ除去 + コピー。
+    // 進捗の割り当て: 変換 (リサンプル等) 0..0.7 / Audio/ へのコピー 0.7..0.9。
+    // 残り 0.9..1 は呼び出し側の音量測定 (convertImportSources)。
     auto r = fileImporter.importFile(src, projectSr, appSettings.resampleOutputBits,
-        [&onProgress](double p) { return onProgress ? onProgress(juce::jlimit(0.0, 0.85, p * 0.85)) : true; });
+        [&onProgress](double p) { return onProgress ? onProgress(juce::jlimit(0.0, 0.7, p * 0.7)) : true; });
     if (!r.success)
     {
         if (! r.cancelled)   // キャンセル時はダイアログを出さない (ユーザの明示操作)
@@ -42,7 +43,11 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
         }
         return {};
     }
-    if (onProgress) onProgress(0.85);
+    if (onProgress && ! onProgress(0.7))
+    {
+        if (r.wasResampled) r.file.deleteFile();   // Cache の一時ファイルを残さない
+        return {};
+    }
 
     // 取り込んだファイルは必ずプロジェクトの Audio/ 配下に置く。
     // 元ファイルが既に Audio/ 内であればそのまま、外部 / Cache 内ならコピー (リサンプル時は元の一時ファイルを削除)。
@@ -61,7 +66,13 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
             && resolved.hasFileExtension("wav"))
         {
             juce::String strerr;
-            copied = fileImporter.copyStrippingMetadata(resolved, dest, strerr);
+            copied = fileImporter.copyStrippingMetadata(resolved, dest, strerr,
+                [&onProgress](double p) { return onProgress ? onProgress(0.7 + 0.2 * juce::jlimit(0.0, 1.0, p)) : true; });
+            if (strerr == "cancelled")
+            {
+                if (r.wasResampled) resolved.deleteFile();
+                return {};
+            }
             // 失敗時は plain copy にフォールバック
         }
         if (! copied)
@@ -73,7 +84,7 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
             resolved = dest;
         }
     }
-    if (onProgress) onProgress(1.0);
+    if (onProgress) onProgress(0.9);
     return resolved;
 }
 
@@ -227,15 +238,29 @@ std::vector<MainComponent::ImportedItem> MainComponent::convertImportSources(
         it.file   = resolved;
         it.dur    = (double) rd->lengthInSamples / juce::jmax(1.0, rd->sampleRate);
         it.stereo = (rd->numChannels >= 2);
+        bool cancelled = false;
         if (appSettings.autoNormalizeOnImport)
         {
+            // 音量測定 (ファイル全体を読む) にも進捗を出す。100% のまま止まって見えないように
             float volDb = 0.0f;
-            if (computeLoudnessTargetVol(resolved, 0.0, it.dur, volDb))
+            if (computeLoudnessTargetVol(resolved, 0.0, it.dur, volDb, [&](double p)
+                {
+                    const bool keep = report ? report(((double) i + 0.9 + 0.1 * juce::jlimit(0.0, 1.0, p)) / n, label) : true;
+                    cancelled = cancelled || ! keep;
+                    return keep;
+                }))
             {
                 it.hasVol = true;
                 it.volDb  = volDb;
             }
         }
+        if (cancelled)
+        {
+            rd.reset();
+            if (resolved != src) resolved.deleteFile();   // Audio/ へ作ったばかりのコピーは残さない
+            break;
+        }
+        if (report) report((double) (i + 1) / n, label);
         out.push_back(std::move(it));
     }
     return out;

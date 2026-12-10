@@ -2629,11 +2629,12 @@ void MainComponent::applyToggleToSelectedTracks(int clickedIdx, bool value, bool
 }
 
 bool MainComponent::computeLoudnessTargetVol(const juce::File& file, double fileOffset,
-                                             double duration, float& outVolDb)
+                                             double duration, float& outVolDb,
+                                             const std::function<bool(double)>& onProgress)
 {
     // クリップのゲインは触らず、ファイル単体のラウドネスを測定 (gain=1.0)
     const double measuredLufs = LufsMeter::measureFileSegment(
-        file, trackManager.getFormatManager(), fileOffset, duration, /*gain*/ 1.0f);
+        file, trackManager.getFormatManager(), fileOffset, duration, /*gain*/ 1.0f, onProgress);
     if (!std::isfinite(measuredLufs)) return false;
 
     // 出力ラウドネス = measured + trackVol となるように trackVol を決定

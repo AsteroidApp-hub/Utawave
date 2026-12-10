@@ -173,7 +173,8 @@ namespace LufsMeter
     inline double measureFileSegment(const juce::File& file,
                                        juce::AudioFormatManager& fmt,
                                        double fileOffset, double duration,
-                                       float gain = 1.0f)
+                                       float gain = 1.0f,
+                                       const std::function<bool(double)>& onProgress = {})
     {
         std::unique_ptr<juce::AudioFormatReader> reader(fmt.createReaderFor(file));
         if (!reader || reader->sampleRate <= 0.0 || reader->numChannels <= 0)
@@ -201,6 +202,9 @@ namespace LufsMeter
             juce::AudioBuffer<float> view(buf.getArrayOfWritePointers(), numCh, 0, n);
             m.processBuffer(view, gain);
             pos += n;
+            // 進捗 (0..1)。false で中断 (測定不能扱い)
+            if (onProgress && ! onProgress((double) (pos - startS) / (double) (endS - startS)))
+                return -std::numeric_limits<double>::infinity();
         }
 
         return m.getIntegratedLufs();
