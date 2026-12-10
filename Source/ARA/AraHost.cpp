@@ -418,6 +418,7 @@ public:
     void requestStopPlayback() noexcept override  { debugLog("stop");  post([](auto& r) { if (r.stop) r.stop(); }); }
     void requestSetPlaybackPosition(ARA::ARATimePosition t) noexcept override
     {
+        debugLog("seek " + juce::String(t));
         post([t](auto& r) { if (r.seek) r.seek(juce::jmax(0.0, (double) t)); });
     }
     void requestSetCycleRange(ARA::ARATimePosition start, ARA::ARATimeDuration dur) noexcept override

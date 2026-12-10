@@ -494,13 +494,16 @@ MainComponent::MainComponent()
     // Melodyne 等からの再生操作の依頼 (小節バーのクリック = 位置移動 / 再生 / 停止 / ループ)。
     // 録音中は seekTo / ループ変更と同じくトランスポートを凍結する
     {
+        // プラグインの画面をユーザーが操作している (編集画面が前面) ときだけ受け付ける。
+        // Melodyne は読み込み時に自分の初期状態 (位置 0 / ループ無し) を送ってくるため、
+        // そのまま受けると開いたプロジェクトの再生位置とループ範囲が消える
         AraHost::TransportRequests r;
-        r.seek = [this](double t) { seekTo(t); };
-        r.play = [this] { if (! isPlaying && ! isRecording) togglePlay(); };
-        r.stop = [this] { if (isPlaying && ! isRecording) togglePlay(); };
+        r.seek = [this](double t) { if (isPluginEditorWindowActive()) seekTo(t); };
+        r.play = [this] { if (isPluginEditorWindowActive() && ! isPlaying && ! isRecording) togglePlay(); };
+        r.stop = [this] { if (isPluginEditorWindowActive() && isPlaying && ! isRecording) togglePlay(); };
         r.setLoopRange = [this](double st, double en)
         {
-            if (isRecording || en <= st) return;
+            if (! isPluginEditorWindowActive() || isRecording || en <= st) return;
             loopStartSecs = st;
             loopEndSecs   = en;
             timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
@@ -508,7 +511,7 @@ MainComponent::MainComponent()
         };
         r.enableLoop = [this](bool on)
         {
-            if (isRecording) return;
+            if (! isPluginEditorWindowActive() || isRecording) return;
             loopActive = on && (loopEndSecs > loopStartSecs + 0.001);
             timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
             audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
