@@ -354,6 +354,9 @@ void benchTimeline(TrackManager& tm, const AppSettings& settings, double songEnd
     tv.setSampleRate(kSr);
     tv.setSize(W, H);
     tv.refresh();
+    // 解析用: UTAWAVE_BENCH_IMAGE_BUDGET_MB=上限 (MB) で波形画像のメモリ上限を変える
+    if (const auto mb = juce::SystemStats::getEnvironmentVariable("UTAWAVE_BENCH_IMAGE_BUDGET_MB", {}).getIntValue(); mb > 0)
+        tv.setWaveformImageBudgetBytes((size_t) mb * 1024 * 1024);
     juce::Image img(juce::Image::ARGB, W, H, true);
 
     auto wheel = [&tv](float dx, float dy, juce::ModifierKeys mods)
@@ -454,6 +457,10 @@ void benchTimeline(TrackManager& tm, const AppSettings& settings, double songEnd
         const int steps = std::max(1, (int) (songEnd * pxPerSec / 100.0));
         tv.zoomToFitAll(); tv.setHorizontalZoom(normalPpb);
         for (int i = 0; i < steps; ++i) { wheel(-0.5f, 0.0f, juce::ModifierKeys::shiftModifier); timePaints(tv, img, 1); }
+        // 人の操作の間合い (1 秒以上) を置いてから別の拡大率で描く = 新しい画像を作った描画で上限を確かめる
+        juce::Thread::sleep(1200);
+        tv.setHorizontalZoom(normalPpb * 1.5);
+        timePaints(tv, img, 1);
         report("draw.waveform_images_mb", "waveform images in memory after scrolling the song", imageMB(), "MB");
     }
 

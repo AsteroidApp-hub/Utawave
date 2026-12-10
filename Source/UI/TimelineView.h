@@ -417,6 +417,8 @@ public:
     void setSwipeCompEnabled(bool on) { swipeCompEnabled = on; }
     // テイクレーンで Lane 0 に採用中の区間を強調表示する (環境設定・既定 ON・表示のみ)
     void setHighlightUsedTakes(bool on) { highlightUsedTakes = on; repaint(); }
+    // 波形の描画用画像のメモリ上限 (既定 256MB・計測ツールとテスト用に変えられる)
+    void setWaveformImageBudgetBytes(size_t b) { waveformImageBudgetBytes = b; }
     // タイムストレッチ (環境設定・既定 OFF)。OFF の間は下側の角のドラッグ / ホバー表示を出さない
     void setTimeStretchEnabled(bool on) { timeStretchEnabled = on; if (! on) stretchActive = false; repaint(); }
 
@@ -692,6 +694,10 @@ private:
     // track は mouseUp 時に indexOf で生存確認してから使う (ドラッグ中の削除に備える)
     bool    swipeCompEnabled { false };
     bool    highlightUsedTakes { true };
+    // 波形画像のメモリ上限 (WaveformImageBudget)。新しく画像を作った描画のあとだけ確かめる
+    size_t  waveformImageBudgetBytes { (size_t) 256 * 1024 * 1024 };
+    bool    waveImagesGrew { false };
+    void    trimWaveformImages();
     bool    swipeActive { false };
     Track*  swipeTrack { nullptr };
     int     swipeLaneIdx { -1 };

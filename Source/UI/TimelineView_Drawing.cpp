@@ -228,6 +228,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
             // 巨大すぎる場合 (長尺 × 高 DPI) はキャッシュせず g 直描画 (これも物理解像度で鮮明)
             const bool useCache = (needW > 0 && needH > 0 && scaledW <= 8192 && scaledH <= 512);
 
+            clip.getWaveformCache().lastDrawnMs = juce::Time::getMillisecondCounter();
             if (useCache)
             {
                 auto& cache = clip.getWaveformCache();
@@ -260,6 +261,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
                     cache.pixelScale = pixelScale;
                     // 物理ピクセルサイズで Image を確保 → Retina でも 1:1 でシャープ
                     cache.image      = juce::Image(juce::Image::ARGB, scaledW, scaledH, true);
+                    waveImagesGrew   = true;
 
                     juce::Graphics ig(cache.image);
                     drawClipWaveform(ig, clip, { 0, 0, scaledW, scaledH },
@@ -357,6 +359,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
                         cache.bigColourARGB = colourArgb; cache.bigSamplesFinished = samplesDone;
                         cache.bigPixelScale = pixelScale;
                         cache.bigImage = juce::Image(juce::Image::ARGB, sW, sH, true);
+                        waveImagesGrew = true;
                         juce::Graphics ig(cache.bigImage);
                         // 帯 [bandL, bandR] (絶対 px) に対応するファイル時刻範囲を Image 全体に描く
                         const double pxPerSec     = pixelsPerBeat * (bpm / 60.0);

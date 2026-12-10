@@ -316,6 +316,23 @@ public:
         juce::uint32 bigColourARGB { 0 };
         juce::int64  bigSamplesFinished { -1 };
         float        bigPixelScale { 0.0f };
+
+        // メモリ上限 (WaveformImageBudget) 用: 最後に描いた時刻と、持っている画像のバイト数
+        juce::uint32 lastDrawnMs { 0 };
+        size_t imageBytes() const
+        {
+            auto sz = [](const juce::Image& im)
+            { return im.isValid() ? (size_t) im.getWidth() * (size_t) im.getHeight() * 4 : (size_t) 0; };
+            return sz(image) + sz(bigImage);
+        }
+        // 画像を捨てる (次に描くとき作り直される)
+        void releaseImages()
+        {
+            image = juce::Image();
+            width = -1;
+            bigImage = juce::Image();
+            bigBandR = -1.0;
+        }
     };
     WaveformCache& getWaveformCache() { return waveformCache; }
     // width=-1 で useCache 経路を、bigBandR=-1 + bigImage 解放で巨大クリップ経路を無効化する。
