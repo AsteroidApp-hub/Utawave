@@ -393,19 +393,38 @@ class Playback final : public ARA::Host::PlaybackControllerInterface
 public:
     explicit Playback(std::weak_ptr<AraHost::TransportRequests> r) : requests(std::move(r)) {}
 
-    void requestStartPlayback() noexcept override { post([](auto& r) { if (r.play) r.play(); }); }
-    void requestStopPlayback() noexcept override  { post([](auto& r) { if (r.stop) r.stop(); }); }
+    void requestStartPlayback() noexcept override { debugLog("play");  post([](auto& r) { if (r.play) r.play(); }); }
+    void requestStopPlayback() noexcept override  { debugLog("stop");  post([](auto& r) { if (r.stop) r.stop(); }); }
     void requestSetPlaybackPosition(ARA::ARATimePosition t) noexcept override
     {
         post([t](auto& r) { if (r.seek) r.seek(juce::jmax(0.0, (double) t)); });
     }
     void requestSetCycleRange(ARA::ARATimePosition start, ARA::ARATimeDuration dur) noexcept override
     {
-        post([start, dur](auto& r) { if (r.setLoopRange && dur > 0) r.setLoopRange(juce::jmax(0.0, (double) start), (double) (start + dur)); });
+        debugLog("setCycleRange start=" + juce::String(start) + " dur=" + juce::String(dur));
+        post([start, dur](auto& r)
+        {
+            // 長さ 0 の範囲 = ループを消した (プラグインによってはこの形で解除を伝えてくる)
+            if (dur <= 1.0e-3) { if (r.enableLoop) r.enableLoop(false); return; }
+            if (r.setLoopRange) r.setLoopRange(juce::jmax(0.0, (double) start), (double) (start + dur));
+        });
     }
     void requestEnableCycle(bool enable) noexcept override
     {
+        debugLog(juce::String("enableCycle ") + (enable ? "1" : "0"));
         post([enable](auto& r) { if (r.enableLoop) r.enableLoop(enable); });
+    }
+
+    // 切り分け用 (開発ビルドのみ): プラグインから届いた再生操作の依頼を記録する
+    static void debugLog(const juce::String& line)
+    {
+       #if JUCE_DEBUG
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+            .getChildFile("Library/Logs/Utawave/ara-transport.log")
+            .appendText(juce::Time::getCurrentTime().toString(false, true, true, true) + " " + line + "\n");
+       #else
+        juce::ignoreUnused(line);
+       #endif
     }
 
 private:
