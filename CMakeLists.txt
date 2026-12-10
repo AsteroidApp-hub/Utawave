@@ -474,6 +474,8 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/UpdateCheckerTests.cpp
         Tests/CrashReporterTests.cpp
         Tests/PitchEngineTests.cpp
+        Tests/VocalCoreTests.cpp
+        Source/Audio/vocalcore/VocalCore.cpp
         Tests/BuiltInEffectsTests.cpp
         Tests/FileStreamVoiceTests.cpp
         Tests/AudioWorkerPoolTests.cpp
@@ -555,6 +557,35 @@ if(UTAWAVE_BUILD_TESTS)
         juce::juce_events
         juce::juce_recommended_config_flags
     )
+    # ── 歌声のピッチ編集 CLI ツール (開発用・ピッチ編集の試作) ──
+    # 自社製エンジン vocalcore の解析 (音符一覧) と音程編集の書き出しを単発で行う。
+    # 使い方は Tests/VocalToolMain.cpp 冒頭
+    juce_add_console_app(UtawaveVocalTool PRODUCT_NAME "UtawaveVocalTool")
+    juce_generate_juce_header(UtawaveVocalTool)
+    target_sources(UtawaveVocalTool PRIVATE
+        Tests/VocalToolMain.cpp
+        Source/Audio/vocalcore/VocalCore.cpp
+    )
+    target_compile_definitions(UtawaveVocalTool PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_APPLICATION_NAME_STRING="UtawaveVocalTool"
+        JUCE_APPLICATION_VERSION_STRING="0.1.0"
+        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0
+    )
+    if(MSVC)
+        target_compile_options(UtawaveVocalTool PRIVATE /utf-8 /wd4819)
+        target_compile_definitions(UtawaveVocalTool PRIVATE NOMINMAX=1 _USE_MATH_DEFINES=1)
+    endif()
+    target_link_libraries(UtawaveVocalTool PRIVATE
+        juce::juce_audio_basics
+        juce::juce_audio_formats
+        juce::juce_core
+        juce::juce_events
+        juce::juce_recommended_config_flags
+    )
+
     # ── ファジング (UtawaveFuzz・テスト/検証専用) ──
     # 外部から入るデータ (.uta / 音声ファイル / MIDI / 内蔵エフェクトの状態 / ネットワーク JSON) を
     # 壊した入力で叩く。Sanitizer ビルド (UTAWAVE_SANITIZE) と組み合わせて使う。CI は ASan ジョブで回す。
