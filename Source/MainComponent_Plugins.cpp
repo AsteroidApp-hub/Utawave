@@ -324,6 +324,13 @@ void MainComponent::LyricsWindow::closeButtonPressed()
     if (onClose) onClose(this);
 }
 
+void MainComponent::onAraRenderersChanged()
+{
+    audioEngine.invalidatePlayback();
+    if (! isPlaying && ! isRecording)
+        audioEngine.preparePlayback(trackManager);
+}
+
 bool MainComponent::isPluginEditorWindowActive() const
 {
     auto* active = juce::TopLevelWindow::getActiveTopLevelWindow();

@@ -459,7 +459,7 @@ MainComponent::MainComponent()
     {
         // 適用直後はまだ同期前のことがあるので、その場で同期してからインスタンスを取る
         if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
-            audioEngine.invalidatePlayback();
+            onAraRenderersChanged();
         if (auto* inst = araHost.getEditorInstance(t))
         {
             closePluginEditorFor(inst);   // 二重に開かない (開いていれば前面へ出し直す)
@@ -482,7 +482,7 @@ MainComponent::MainComponent()
     timelineView.renderAraClip = [this](Track* t, AudioClip* clip, juce::String& err) -> juce::File
     {
         if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
-            audioEngine.invalidatePlayback();
+            onAraRenderersChanged();
         const auto out = getProjectAudioFolder().getNonexistentChildFile(
             clip->getFile().getFileNameWithoutExtension() + "_ara", ".wav", false);
         juce::MouseCursor::showWaitCursor();
@@ -1264,7 +1264,7 @@ void MainComponent::timerCallback()
     // 再生役を付け外ししたら再生スナップショットを作り直す。書き出し中は書き出しスレッドが
     // 再生役を使っているので止めない (region の付け外しでプラグインを止めると音が欠ける)
     if (! exportInProgress && araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
-        audioEngine.invalidatePlayback();
+        onAraRenderersChanged();
     // 解析中のクリップに「解析中 n%」を出す (4 tick = 0.2 秒ごとで十分)
     if (! exportInProgress && (++araAnalysisTick % 4) == 0)
         timelineView.setAraAnalysing(araHost.getAnalysingFiles());

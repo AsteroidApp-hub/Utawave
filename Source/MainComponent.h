@@ -513,6 +513,9 @@ private:
     // プロジェクト管理
     // いま前面 (キー入力を受ける) のウィンドウがプラグインの編集画面か
     bool isPluginEditorWindowActive() const;
+    // ARA の再生役を付け外ししたら再生の準備を作り直す。停止中もすぐ作り直す
+    // (停止中もプラグインに位置を伝えるため。次の再生まで待つと Melodyne が頭のままになる)
+    void onAraRenderersChanged();
     void saveProject();        // 既存パスがあればそこへ、無ければ saveAs
     void saveProjectAs(std::function<void(bool savedOk)> onDone = {});  // 完了コールバック付き
     void openProject();        // ファイルチョーザでファイルを選択

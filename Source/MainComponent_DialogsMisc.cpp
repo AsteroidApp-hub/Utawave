@@ -575,7 +575,7 @@ void MainComponent::showExportDialog()
     // ARA (Melodyne 等) の状態を揃え、解析が終わっていなければ書き出さない
     // (解析途中だと修正前の音や無音が書き出される)
     if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
-        audioEngine.invalidatePlayback();
+        onAraRenderersChanged();
     if (araHost.isAnalysisPending())
     {
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()
