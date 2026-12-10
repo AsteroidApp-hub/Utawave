@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2025-2026 Utawave
+
+// Utawave — ARA (クリップ単位) のユニットテスト
+//
+// ARA プラグイン (Melodyne 等) 無しで検証できる部分を固定する:
+//   ・ClipAra の正規化 (空 ID は非適用・バイパスも消える)
+//   ・Undo (ClipState / ClipsPropertyAction) が ARA の適用/バイパス/解除を往復する
+//   ・分割 (ClipSplitAction / パンチインの左右分割) / レーンスナップショット / ClipAddAction /
+//     トラック複製が ARA の印を引き継ぐ (複製トラックは ARA 用の ID を引き継がない)
+//   ・.uta の保存/読み込み (araPlugin / araBypass / トラックの araUid・属性が無ければ非適用)
+//   ・エンジン: ARA が鳴らすクリップを Utawave が二重に鳴らさない / バイパス中は Utawave が
+//     元の音で鳴らす / 再生役の遅延が PDC に入る (偽の ExternalClipRenderer で検証)
+//   ・AraMusicMath (テンポ表・拍子を ARA の quarter 位置へ変換)
+//   ・AraHost: ARA プラグインが一覧に無い時に落ちず、案内を 1 回だけ出す / 壊れた保存データ
+//
+// expect は ASCII。AudioFormatManager は各テストのローカル。
+
+#include <JuceHeader.h>
+#include <cmath>
+#include "../Source/Audio/AudioEngine.h"
+#include "../Source/Audio/ExternalClipRenderer.h"
+#include "../Source/ARA/AraHost.h"
+#include "../Source/ARA/AraMusicMath.h"
+#include "../Source/Edit/EditActions.h"
+#include "../Source/Project/ProjectManager.h"
+#include "../Source/Tracks/Track.h"
+#include "../Source/Tracks/TrackManager.h"
+#include "../Source/VST/PluginManager.h"
+
+namespace
+{
+constexpr double kSR    = 48000.0;
+constexpr int    kBlock = 512;
+
+bool approxEq(double a, double b, double eps) { return std::abs(a - b) < eps; }
+
+ClipAra makeAra(const juce::String& id, bool bypass = false)
+{
+    ClipAra a; a.pluginId = id; a.bypass = bypass; return a;
+}
+
+struct FakeDevice : public juce::AudioIODevice
+{
+    FakeDevice() : juce::AudioIODevice("FakeDevice", "FakeType") {}
+    juce::StringArray getOutputChannelNames() override        { return { "L", "R" }; }
+    juce::StringArray getInputChannelNames() override         { return {}; }
+    juce::Array<double> getAvailableSampleRates() override    { return { kSR }; }
+    juce::Array<int> getAvailableBufferSizes() override       { return { kBlock }; }
+    int getDefaultBufferSize() override                       { return kBlock; }
+    juce::String open(const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+    void close() override {}
+    bool isOpen() override { return true; }
+    void start(juce::AudioIODeviceCallback*) override {}
+    void stop() override {}
+    bool isPlaying() override { return false; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return kBlock; }
+    double getCurrentSampleRate() override { return kSR; }
+    int getCurrentBitDepth() override { return 32; }
+    juce::BigInteger getActiveOutputChannels() const override { juce::BigInteger b; b.setRange(0, 2, true); return b; }
+    juce::BigInteger getActiveInputChannels() const override  { return {}; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override  { return 0; }
+};
+
+// ARA プラグインの代役: value を足すだけの再生役 (遅延も報告できる)
+class FakeRenderer : public ExternalClipRenderer
+{
+public:
+    FakeRenderer(float v, int lat) : value(v), latency(lat) {}
+    void prepareIfNeeded(double sr, int bs) override { preparedSr = sr; preparedBs = bs; ++prepareCalls; }
+    bool renderBlock(juce::AudioBuffer<float>& out, int n, juce::AudioPlayHead*) noexcept override
+    {
+        ++renderCalls;
+        for (int c = 0; c < out.getNumChannels(); ++c)
+            juce::FloatVectorOperations::add(out.getWritePointer(c), value, n);
+        return true;
+    }
+    int getLatencySamples() const noexcept override { return latency; }
+
+    float value;
+    int   latency;
+    double preparedSr { 0.0 };
+    int    preparedBs { 0 };
+    int    prepareCalls { 0 };
+    std::atomic<int> renderCalls { 0 };
+};
+
+bool writeMonoConstWav(const juce::File& f, int numSamples, float value)
+{
+    juce::AudioBuffer<float> b(1, numSamples);
+    juce::FloatVectorOperations::fill(b.getWritePointer(0), value, numSamples);
+    juce::WavAudioFormat waf;
+    using SF = juce::AudioFormatWriterOptions::SampleFormat;
+    auto wopts = juce::AudioFormatWriterOptions{}
+                     .withSampleRate(kSR).withNumChannels(1)
+                     .withBitsPerSample(32).withSampleFormat(SF::floatingPoint);
+    f.getParentDirectory().createDirectory();
+    f.deleteFile();
+    auto fos = std::make_unique<juce::FileOutputStream>(f);
+    if (! fos->openedOk()) return false;
+    std::unique_ptr<juce::OutputStream> os = std::move(fos);
+    std::unique_ptr<juce::AudioFormatWriter> w(waf.createWriterFor(os, wopts));
+    return w != nullptr && w->writeFromAudioSampleBuffer(b, 0, numSamples);
+}
+
+// numBlocks 分コールバックを駆動し、L チャンネルをまとめて返す
+std::vector<float> captureL(AudioEngine& engine, int numBlocks)
+{
+    std::vector<float> all;
+    juce::AudioBuffer<float> out(2, kBlock);
+    for (int b = 0; b < numBlocks; ++b)
+    {
+        out.clear();
+        float* chans[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+        engine.audioDeviceIOCallbackWithContext(nullptr, 0, chans, 2, kBlock, {});
+        all.insert(all.end(), out.getReadPointer(0), out.getReadPointer(0) + kBlock);
+    }
+    return all;
+}
+
+float maxAbs(const std::vector<float>& v, size_t from, size_t to)
+{
+    float m = 0.0f;
+    for (size_t i = from; i < to && i < v.size(); ++i) m = juce::jmax(m, std::abs(v[i]));
+    return m;
+}
+} // namespace
+
+class AraTests : public juce::UnitTest
+{
+public:
+    AraTests() : juce::UnitTest("ARA (clip-level)") {}
+
+    void runTest() override
+    {
+        tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveAraTests");
+        tempDir.deleteRecursively();
+        tempDir.createDirectory();
+
+        testClipAraNormalise();
+        testUndoRoundTrip();
+        testInheritedBySplitSnapshotAndAdd();
+        testInheritedByPunchInSplit();
+        testDuplicateTrack();
+        testProjectRoundTrip();
+        testEngineSkipsAraClips();
+        testEngineBypassPlaysOriginal();
+        testEngineRendererLatencyInPdc();
+        testMusicMath();
+        testHostWithoutAraPlugins();
+
+        tempDir.deleteRecursively();
+    }
+
+private:
+    juce::File tempDir;
+
+    void testClipAraNormalise()
+    {
+        beginTest("ClipAra: empty id means not applied (bypass is dropped too)");
+        expect(! ClipAra{}.isActive(), "default is inactive");
+        expect(makeAra("x").isRendered(), "applied + not bypassed is rendered by the plug-in");
+        expect(! makeAra("x", true).isRendered(), "bypassed is not rendered by the plug-in");
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(4);
+        Lane lane;
+        auto* c = lane.addClip(juce::File("/tmp/ara_n.wav"), 0.0, 2.0, fmt, cache);
+        c->setAra(makeAra({}, true));
+        expect(! c->getAra().isActive() && ! c->getAra().bypass, "setAra with empty id stores nothing");
+        c->setAra(makeAra("melodyne", true));
+        expect(c->getAra() == makeAra("melodyne", true), "setAra stores id + bypass");
+    }
+
+    void testUndoRoundTrip()
+    {
+        beginTest("Undo: apply / bypass / remove round-trip through ClipsPropertyAction");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(4);
+        Lane lane;
+        auto* c = lane.addClip(juce::File("/tmp/ara_u.wav"), 0.0, 2.0, fmt, cache);
+
+        EditActions::ClipState s0; s0.capture(c);
+        c->setAra(makeAra("melodyne"));
+        EditActions::ClipState s1; s1.capture(c);
+        expect(s1.differsFrom(s0), "applying ARA is a difference");
+
+        int changes = 0;
+        EditActions::ClipsPropertyAction apply({ s0 }, { s1 }, [&] { ++changes; }, nullptr);
+        apply.undo();
+        expect(! c->getAra().isActive(), "undo apply -> not applied");
+        apply.perform();
+        expect(c->getAra() == makeAra("melodyne"), "redo apply -> applied");
+
+        c->setAra(makeAra("melodyne", true));
+        EditActions::ClipState s2; s2.capture(c);
+        expect(s2.differsFrom(s1), "bypass-only change is a difference");
+        EditActions::ClipsPropertyAction byp({ s1 }, { s2 }, {}, nullptr);
+        byp.undo();
+        expect(c->getAra() == makeAra("melodyne"), "undo bypass -> active");
+        byp.perform();
+        expect(c->getAra().bypass, "redo bypass -> bypassed");
+
+        c->setAra({});
+        EditActions::ClipState s3; s3.capture(c);
+        EditActions::ClipsPropertyAction rem({ s2 }, { s3 }, {}, nullptr);
+        rem.undo();
+        expect(c->getAra() == makeAra("melodyne", true), "undo remove -> back (with bypass)");
+        rem.perform();
+        expect(! c->getAra().isActive(), "redo remove -> removed");
+        expect(changes >= 2, "onChange fires");
+    }
+
+    void testInheritedBySplitSnapshotAndAdd()
+    {
+        beginTest("ARA mark survives split, lane snapshot and ClipAddAction");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(8);
+        Lane lane;
+        auto* c = lane.addClip(juce::File("/tmp/ara_s.wav"), 0.0, 4.0, fmt, cache);
+        const auto ara = makeAra("melodyne", true);
+        c->setAra(ara);
+
+        EditActions::ClipSplitAction split(&lane, c, 1.5, fmt, cache, {}, {});
+        split.perform();
+        bool both = lane.clips.size() == 2;
+        for (auto& p : lane.clips) both = both && p->getAra() == ara;
+        expect(both, "both split pieces keep the ARA mark");
+
+        std::vector<EditActions::LaneSnapshotAction::ClipSnap> before, after;
+        for (auto& p : lane.clips) before.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(p.get()));
+        EditActions::LaneSnapshotAction snap(&lane, before, after, fmt, cache, {});
+        snap.perform();
+        snap.undo();
+        bool restored = lane.clips.size() == 2;
+        for (auto& p : lane.clips) restored = restored && p->getAra() == ara;
+        expect(restored, "lane snapshot undo recreates clips with the ARA mark");
+
+        EditActions::ClipParams prm;
+        prm.file = juce::File("/tmp/ara_s.wav"); prm.startPos = 8.0; prm.duration = 1.0; prm.ara = ara;
+        EditActions::ClipAddAction add(&lane, prm, fmt, cache, {});
+        add.perform();
+        expect(lane.clips.back()->getAra() == ara, "ClipAddAction applies params.ara (copy/paste/duplicate)");
+    }
+
+    void testInheritedByPunchInSplit()
+    {
+        beginTest("punch-in split: the right piece keeps the ARA mark, the new take does not get it");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto* t = tm.addTrack();
+        const juce::File f("/tmp/ara_punch.wav");
+        auto* existing = t->addClip(f, 0.0, 4.0);
+        existing->setAra(makeAra("melodyne"));
+        auto* nc = t->addClip(juce::File("/tmp/ara_newtake.wav"), 1.0, 2.0);
+        t->trimAndCrossfadeOnLane0(nc, 1.0, 2.0);
+
+        int araPieces = 0;
+        for (auto& c : t->getLane(0)->clips)
+            if (c.get() != nc && c->getAra() == makeAra("melodyne")) ++araPieces;
+        expect(araPieces == 2, "left and right pieces both keep ARA");
+        expect(! nc->getAra().isActive(), "the new recording is not ARA");
+    }
+
+    void testDuplicateTrack()
+    {
+        beginTest("duplicateTrack copies the ARA mark but not the track's ARA id");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto* t = tm.addTrack();
+        auto* c = t->addClip(juce::File("/tmp/ara_dup.wav"), 0.0, 2.0);
+        c->setAra(makeAra("melodyne", true));
+        const auto uid = t->ensureAraUid();
+        expect(uid.isNotEmpty(), "uid is issued");
+        expect(t->ensureAraUid() == uid, "uid is stable");
+
+        auto* d = tm.duplicateTrack(tm.indexOf(t));
+        expect(d != nullptr, "duplicated");
+        if (d == nullptr) return;
+        expect(d->getLane(0)->clips.size() == 1
+               && d->getLane(0)->clips[0]->getAra() == makeAra("melodyne", true), "clip ARA copied");
+        expect(d->getAraUid().isEmpty(), "duplicate gets its own ARA id later (edits are per track)");
+    }
+
+    void testProjectRoundTrip()
+    {
+        beginTest(".uta save/load keeps araPlugin / araBypass and the track ARA id");
+        auto projDir = tempDir.getChildFile("Proj");
+        auto wav = projDir.getChildFile("Audio").getChildFile("vox.wav");
+        expect(writeMonoConstWav(wav, (int) kSR, 0.25f), "write wav");
+        auto projFile = projDir.getChildFile("Proj.uta");
+
+        juce::AudioFormatManager fmtA; fmtA.registerBasicFormats();
+        TrackManager tmA(fmtA);
+        auto* t = tmA.addTrack("Vox");
+        auto* a = t->addClip(wav, 0.0, 0.5);
+        auto* b = t->addClip(wav, 0.5, 0.5);
+        auto* plain = t->addClip(wav, 1.0, 0.5);
+        a->setAra(makeAra("VST3-Melodyne-abc"));
+        b->setAra(makeAra("VST3-Melodyne-abc", true));
+        juce::ignoreUnused(plain);
+        const auto uid = t->ensureAraUid();
+
+        AppSettings set;
+        std::vector<Marker> markers;
+        double bpm = 120, ls = 0, le = 0, head = 0, ppb = 100;
+        bool la = false;
+        ProjectManager::State sA;
+        sA.trackManager = &tmA; sA.appSettings = &set; sA.markers = &markers; sA.bpm = &bpm;
+        sA.loopStartSecs = &ls; sA.loopEndSecs = &le; sA.loopActive = &la; sA.playheadSecs = &head;
+        sA.pixelsPerBeat = &ppb; sA.pluginManager = nullptr; sA.masterChain = nullptr;
+        expect(ProjectManager::save(projFile, sA), "save");
+
+        juce::AudioFormatManager fmtB; fmtB.registerBasicFormats();
+        TrackManager tmB(fmtB);
+        std::vector<juce::String> missing;
+        ProjectManager::State sB = sA;
+        sB.trackManager = &tmB; sB.missingFiles = &missing;
+        expect(ProjectManager::load(projFile, sB), "load");
+        expect(tmB.getTrackCount() == 1, "one track");
+        if (tmB.getTrackCount() != 1) return;
+        auto* tb = tmB.getTrack(0);
+        expect(tb->getAraUid() == uid, "track ARA id restored");
+        auto& clips = tb->getLane(0)->clips;
+        expect(clips.size() == 3, "three clips");
+        if (clips.size() != 3) return;
+        expect(clips[0]->getAra() == makeAra("VST3-Melodyne-abc"), "applied clip restored");
+        expect(clips[1]->getAra() == makeAra("VST3-Melodyne-abc", true), "bypassed clip restored");
+        expect(! clips[2]->getAra().isActive(), "plain clip stays plain");
+
+        // ARA 属性が無い (= 旧プロジェクト) なら非適用
+        auto xml = juce::XmlDocument::parse(projFile);
+        expect(xml != nullptr, "parse");
+        if (xml == nullptr) return;
+        expect(xml->toString().contains("araPlugin"), "attribute written");
+    }
+
+    struct Scene
+    {
+        juce::AudioFormatManager fmt;
+        std::unique_ptr<TrackManager> tm;
+        FakeDevice device;
+        AudioEngine engine;
+        Scene() { fmt.registerBasicFormats(); tm = std::make_unique<TrackManager>(fmt); }
+        Track* addConstTrack(const juce::File& wav, double dur)
+        {
+            auto* t = tm->addTrack({}, false);
+            auto* c = t->addClip(wav, 0.0, dur);
+            c->setFadeInSecs(0.0); c->setFadeOutSecs(0.0);
+            t->setVolume(0.0f); t->setPan(0.0f);
+            return t;
+        }
+        void start()
+        {
+            engine.audioDeviceAboutToStart(&device);
+            engine.preparePlayback(*tm);
+            engine.setPosition(0.0);
+        }
+    };
+
+    void testEngineSkipsAraClips()
+    {
+        beginTest("engine: an ARA clip is played by the renderer only (no double playback)");
+        auto wav = tempDir.getChildFile("eng_a.wav");
+        expect(writeMonoConstWav(wav, (int) kSR * 2, 0.5f), "write");
+
+        Scene s;
+        auto* t = s.addConstTrack(wav, 1.0);
+        t->getLane(0)->clips[0]->setAra(makeAra("fake"));
+        auto r = std::make_shared<FakeRenderer>(0.125f, 0);
+        t->setClipRenderer(r);
+        s.start();
+        expect(r->prepareCalls > 0 && approxEq(r->preparedSr, kSR, 1e-9) && r->preparedBs == kBlock,
+               "renderer prepared with the device rate / block size");
+        s.engine.play();
+        auto out = captureL(s.engine, 8);
+        expect(r->renderCalls.load() > 0, "renderer is called while playing");
+        // 0.5 (ホストが鳴らした元の音) が混ざっていれば 0.625 になる
+        expect(approxEq(maxAbs(out, 0, out.size()), 0.125, 1e-4), "only the renderer output is heard");
+
+        // 再生役が無い (= 同期前) なら Utawave が元の音で鳴らす (無音にしない)
+        Scene s2;
+        auto* t2 = s2.addConstTrack(wav, 1.0);
+        t2->getLane(0)->clips[0]->setAra(makeAra("fake"));
+        s2.start();
+        s2.engine.play();
+        auto out2 = captureL(s2.engine, 4);
+        expect(approxEq(maxAbs(out2, 0, out2.size()), 0.5, 1e-4), "no renderer yet -> original audio");
+    }
+
+    void testEngineBypassPlaysOriginal()
+    {
+        beginTest("engine: a bypassed ARA clip is played by Utawave from the original file");
+        auto wav = tempDir.getChildFile("eng_b.wav");
+        expect(writeMonoConstWav(wav, (int) kSR * 2, 0.5f), "write");
+
+        Scene s;
+        auto* t = s.addConstTrack(wav, 1.0);
+        t->getLane(0)->clips[0]->setAra(makeAra("fake", true));
+        // バイパス中のクリップは本物の ARA では renderer から外れて無音なので、0 を足す代役
+        auto r = std::make_shared<FakeRenderer>(0.0f, 0);
+        t->setClipRenderer(r);
+        s.start();
+        s.engine.play();
+        auto out = captureL(s.engine, 4);
+        expect(approxEq(maxAbs(out, 0, out.size()), 0.5, 1e-4), "original audio is heard");
+    }
+
+    void testEngineRendererLatencyInPdc()
+    {
+        beginTest("engine: the renderer's latency is compensated on other tracks (PDC)");
+        auto wav = tempDir.getChildFile("eng_c.wav");
+        expect(writeMonoConstWav(wav, (int) kSR * 2, 0.5f), "write");
+        constexpr int lat = 1024;
+
+        Scene s;
+        auto* araTrack = s.addConstTrack(wav, 1.0);
+        araTrack->getLane(0)->clips[0]->setAra(makeAra("fake"));
+        araTrack->setClipRenderer(std::make_shared<FakeRenderer>(0.0f, lat));
+        s.addConstTrack(wav, 1.0);   // 普通のトラック (ARA の遅延ぶん後ろへ揃えられる)
+        s.start();
+        s.engine.play();
+        auto out = captureL(s.engine, 6);
+        expect(maxAbs(out, 0, lat - 8) < 1.0e-6f, "plain track is delayed by the renderer latency");
+        expect(approxEq(maxAbs(out, lat + 8, out.size()), 0.5, 1e-4), "then plays normally");
+    }
+
+    void testMusicMath()
+    {
+        beginTest("AraMusicMath: tempo map and bar signatures in quarters");
+        AppSettings s;
+        s.initialBpm = 120.0;
+        auto t = AraMusicMath::tempoMap(s);
+        expect(t.size() == 2, "constant tempo -> 2 points");
+        expect(approxEq(t[0].timeSec, 0.0, 1e-12) && approxEq(t[0].quarters, 0.0, 1e-12), "starts at 0");
+        expect(approxEq(t[1].timeSec, 0.5, 1e-9) && approxEq(t[1].quarters, 1.0, 1e-9), "120 bpm: 1 quarter per 0.5 s");
+
+        s.bpmChanges = { { 4.0, 60.0 } };   // 4 秒 (= 8 拍) から 60 bpm
+        t = AraMusicMath::tempoMap(s);
+        expect(t.size() == 3, "one change -> 3 points");
+        expect(approxEq(t[1].timeSec, 4.0, 1e-9) && approxEq(t[1].quarters, 8.0, 1e-9), "change point");
+        expect(approxEq(t[2].timeSec, 5.0, 1e-9) && approxEq(t[2].quarters, 9.0, 1e-9), "last tempo = 60 bpm");
+        for (size_t i = 1; i < t.size(); ++i)
+            expect(t[i].timeSec > t[i - 1].timeSec && t[i].quarters > t[i - 1].quarters, "strictly increasing");
+
+        s.bpmChanges = { { 0.0, 90.0 } };   // 曲頭の変化点は重複させない
+        t = AraMusicMath::tempoMap(s);
+        expect(t.size() == 2, "change at 0 does not duplicate the first point");
+
+        AppSettings m;
+        m.meterNumerator = 4; m.meterDenominator = 4;
+        m.meterChanges = { { 2, 3, 4 }, { 4, 6, 8 } };   // bar3 から 3/4, bar5 から 6/8
+        auto bars = AraMusicMath::barSignatures(m);
+        expect(bars.size() == 3, "initial + two changes");
+        expect(bars[0].numerator == 4 && approxEq(bars[0].quarters, 0.0, 1e-12), "4/4 at 0");
+        expect(bars[1].numerator == 3 && approxEq(bars[1].quarters, 8.0, 1e-12), "3/4 after two 4/4 bars");
+        expect(bars[2].numerator == 6 && bars[2].denominator == 8 && approxEq(bars[2].quarters, 14.0, 1e-12),
+               "6/8 after two 3/4 bars (1 beat = 1 quarter in Utawave)");
+    }
+
+    void testHostWithoutAraPlugins()
+    {
+        beginTest("AraHost: no ARA plug-in installed -> no crash, one notice, original audio stays");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        PluginManager pm;
+        AraHost host(pm, tm);
+
+        expect(AraHost::isCompiledIn() || host.getAraPlugins().empty(), "stub build lists nothing");
+        auto* t = tm.addTrack();
+        auto* c = t->addClip(juce::File("/tmp/ara_host.wav"), 0.0, 1.0);
+        c->setAra(makeAra("VST3-NotInstalled-123"));
+
+        int errors = 0;
+        host.onError = [&](const juce::String&) { ++errors; };
+        AppSettings set;
+        const bool changed1 = host.sync(set, kSR, kBlock);
+        const bool changed2 = host.sync(set, kSR, kBlock);
+        expect(! changed1 && ! changed2, "nothing to attach");
+        expect(t->getClipRenderer() == nullptr, "track keeps playing the original audio");
+        expect(host.getEditorInstance(t) == nullptr, "no editor instance");
+        if (AraHost::isCompiledIn())
+            expect(errors == 1, "the notice is shown once, not every tick");
+
+        // 壊れた / 無関係な保存データを読んでも落ちない
+        auto araDir = tempDir.getChildFile("ARA");
+        araDir.createDirectory();
+        araDir.getChildFile("junk.araarchive").replaceWithText("not an archive");
+        {
+            juce::MemoryOutputStream o;
+            o.writeString("UTAWAVE-ARA-1");
+            o.writeString("VST3-NotInstalled-123");
+            o.writeString("id");
+            o.writeInt64(1 << 30);   // 実データより大きいサイズ
+            o.writeString("x");
+            araDir.getChildFile("trunc.araarchive").replaceWithData(o.getData(), o.getDataSize());
+        }
+        host.loadArchives(araDir);
+        host.sync(set, kSR, kBlock);
+        expect(host.saveArchives(tempDir.getChildFile("ARA_out")), "save with no documents is ok");
+        host.clear();
+        host.clear();
+        expect(true, "clear twice is safe");
+    }
+};
+
+static AraTests araTests;

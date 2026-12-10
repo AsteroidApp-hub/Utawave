@@ -452,6 +452,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/Project/ProjectManager.cpp
         Source/VST/PluginManager.cpp
         Source/VST/PluginScannerProcess.cpp
+        Source/ARA/AraHost.cpp
         Source/Export/ExportEngine.cpp
         Source/Export/Mp3EncoderWriter.cpp
         Source/Audio/AudioEngine.cpp
@@ -505,6 +506,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/StreamMirrorTests.cpp
         Tests/PianoRollLaneTests.cpp
         Tests/RenderGoldenTests.cpp
+        Tests/AraTests.cpp
         ${UTAWAVE_HEADLESS_SOURCES}
     )
 

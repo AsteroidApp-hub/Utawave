@@ -7,6 +7,7 @@
 #include "../Tracks/TrackManager.h"
 #include "../Tracks/Track.h"
 #include "../Audio/ExternalClipRenderer.h"
+#include "AraMusicMath.h"
 
 #if UTAWAVE_ARA_ENABLED && JUCE_PLUGINHOST_ARA
  #include <ARA_Library/Dispatch/ARAHostDispatch.h>
@@ -253,30 +254,11 @@ public:
     void setMusic(const AppSettings& s)
     {
         std::vector<ARA::ARAContentTempoEntry> tempo;
-        tempo.push_back({ 0.0, 0.0 });
-        for (auto& bc : s.bpmChanges)
-            if (bc.timeSec > 1.0e-9)
-                tempo.push_back({ bc.timeSec, s.beatsAtTime(bc.timeSec) });
-        // 最後のテンポを定義するため 1 拍先の点を足す (ARA は 2 点以上を要求する)
-        const double lastT = tempo.back().timePosition;
-        const double bpm   = s.bpmAtTime(lastT);
-        const double step  = 60.0 / juce::jmax(1.0, bpm);
-        tempo.push_back({ lastT + step, s.beatsAtTime(lastT) + 1.0 });
-
+        for (auto& p : AraMusicMath::tempoMap(s))
+            tempo.push_back({ p.timeSec, p.quarters });
         std::vector<ARA::ARAContentBarSignature> bars;
-        int num = juce::jmax(1, s.meterNumerator), den = juce::jmax(1, s.meterDenominator);
-        bars.push_back({ num, den, 0.0 });
-        double quarters = 0.0;
-        int prevBar = 0;
-        for (auto& mc : s.meterChanges)
-        {
-            if (mc.barIndex <= prevBar) continue;
-            quarters += (double) (mc.barIndex - prevBar) * num;
-            prevBar = mc.barIndex;
-            num = juce::jmax(1, mc.numerator);
-            den = juce::jmax(1, mc.denominator);
-            bars.push_back({ num, den, quarters });
-        }
+        for (auto& b : AraMusicMath::barSignatures(s))
+            bars.push_back({ b.numerator, b.denominator, b.quarters });
 
         const std::lock_guard<std::mutex> g(lock);
         changed = (tempo.size() != tempoEntries.size() || bars.size() != barSigs.size()
