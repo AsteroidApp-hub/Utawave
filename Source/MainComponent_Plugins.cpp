@@ -324,6 +324,15 @@ void MainComponent::LyricsWindow::closeButtonPressed()
     if (onClose) onClose(this);
 }
 
+bool MainComponent::isPluginEditorWindowActive() const
+{
+    auto* active = juce::TopLevelWindow::getActiveTopLevelWindow();
+    if (active == nullptr) return false;
+    for (auto* w : pluginEditorWindows)
+        if (w == active) return true;
+    return false;
+}
+
 void MainComponent::placeWindowFromState(juce::ResizableWindow& w, const juce::String& saved)
 {
     juce::String state = saved.trim();
