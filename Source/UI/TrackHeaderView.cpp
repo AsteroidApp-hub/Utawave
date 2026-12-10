@@ -5,6 +5,7 @@
 #include "../Localisation.h"
 #include "../AppColours.h"
 #include "Meter.h"
+#include "../Tracks/TakeUsage.h"
 #include "../VST/PluginChain.h"
 #include "../Audio/LufsMeter.h"
 #include "../Audio/AppAudioCapture.h"   // アプリケーショントラックのアプリ選択メニュー
@@ -1034,8 +1035,9 @@ void TrackHeaderView::paint(juce::Graphics& g)
         g.setColour(track.getColour().withAlpha(0.6f));
         g.fillRect(subLaneIndent - 3, subY + 5, 2, subH - 10);
 
-        g.setColour(AppColours::textDim);
-        g.setFont(juce::FontOptions(11.0f));  // Take番号も少し大きく
+        const bool takeInUse = highlightUsedTakes && TakeUsage::laneHasUsedTake(track, li);
+        g.setColour(takeInUse ? AppColours::takeInUse : AppColours::textDim);
+        g.setFont(juce::FontOptions(11.0f, takeInUse ? juce::Font::bold : juce::Font::plain));
         g.drawText("Take " + juce::String(li),
                    subLaneIndent + 4, subY + (subH - 16) / 2, 80, 16,
                    juce::Justification::centredLeft);

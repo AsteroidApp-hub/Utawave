@@ -9,6 +9,7 @@
 #include "TimelineView.h"
 #include "../AppColours.h"
 #include "../Tracks/MidiClip.h"
+#include "../Tracks/TakeUsage.h"
 #include "TextImageCache.h"
 #include <map>
 
@@ -1056,6 +1057,31 @@ void TimelineView::drawCrossfadeOverlay(juce::Graphics& g, Lane* lane,
     }
 }
 
+void TimelineView::drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane,
+                                      const Lane& lane0, juce::Rectangle<int> laneBounds)
+{
+    const double pxPerSec = (bpm / 60.0) * pixelsPerBeat;
+    const auto clipBounds = g.getClipBounds();
+    for (const auto& clip : takeLane.clips)
+    {
+        if (clip == nullptr) continue;
+        for (const auto& r : TakeUsage::usedRanges(*clip, lane0))
+        {
+            const int x1 = (int) std::floor(r.start * pxPerSec - scrollX);
+            const int x2 = (int) std::ceil (r.end   * pxPerSec - scrollX);
+            juce::Rectangle<int> rect { x1, laneBounds.getY() + 1,
+                                        juce::jmax(2, x2 - x1), laneBounds.getHeight() - 2 };
+            if (!rect.intersects(clipBounds)) continue;
+
+            g.setColour(AppColours::takeInUse.withAlpha(0.14f));
+            g.fillRect(rect);
+            g.setColour(AppColours::takeInUse.withAlpha(0.95f));
+            g.fillRect(rect.withHeight(3));
+            g.drawRect(rect, 1);
+        }
+    }
+}
+
 void TimelineView::drawMidiClip(juce::Graphics& g, MidiClip& clip,
                                 juce::Rectangle<int> laneBounds,
                                 juce::Colour trackColour)
@@ -1376,6 +1402,8 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
                         bool sel = isClipInSelection(clip.get());
                         drawClip(g, *clip, laneBounds, track->getColour(), sel, lane);
                     }
+                    if (li > 0 && highlightUsedTakes)
+                        drawUsedTakeRanges(g, *lane, *track->getLane(0), laneBounds);
                     // 全クリップ描画後に重なり部分の X 字クロスフェードを上書き描画
                     // (ドラッグ中も表示してリアルタイムに overlap 位置を確認できる)
                     drawCrossfadeOverlay(g, lane, laneBounds);

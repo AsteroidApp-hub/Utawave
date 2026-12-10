@@ -21,6 +21,8 @@ namespace AppColours
     const juce::Colour textBright       { 0xffffffff };
 
     const juce::Colour playGreen        { 0xff3da85a };
+    // テイクレーンで Lane 0 に採用中の区間 (選択のオレンジ・範囲選択の青と区別する)
+    const juce::Colour takeInUse        { 0xff4fd27b };
     const juce::Colour recRed           { 0xffcc2e2e };
     const juce::Colour stopGrey         { 0xff666666 };
     const juce::Colour buttonBg         { 0xff383838 };

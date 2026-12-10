@@ -415,6 +415,8 @@ public:
     // スワイプ・コンピング (環境設定・既定 OFF)。ON の間はテイクレーン上の素のドラッグが
     // 「ドラッグした範囲をそのテイクから Lane 0 へ採用」になる (クリップの移動は Lane 0 で行う)
     void setSwipeCompEnabled(bool on) { swipeCompEnabled = on; }
+    // テイクレーンで Lane 0 に採用中の区間を強調表示する (環境設定・既定 ON・表示のみ)
+    void setHighlightUsedTakes(bool on) { highlightUsedTakes = on; repaint(); }
     // タイムストレッチ (環境設定・既定 OFF)。OFF の間は下側の角のドラッグ / ホバー表示を出さない
     void setTimeStretchEnabled(bool on) { timeStretchEnabled = on; if (! on) stretchActive = false; repaint(); }
 
@@ -521,6 +523,9 @@ private:
     void drawCrossfadeOverlay(juce::Graphics& g, struct Lane* lane,
                                juce::Rectangle<int> laneBounds);
     // MIDI クリップ描画（ノートピアノロール風プレビュー）
+    // テイクレーンのうち Lane 0 に採用中の区間を緑で強調 (TakeUsage::usedRanges)
+    void drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane,
+                            const Lane& lane0, juce::Rectangle<int> laneBounds);
     void drawMidiClip(juce::Graphics& g, class MidiClip& clip,
                       juce::Rectangle<int> laneBounds, juce::Colour trackColour);
 
@@ -686,6 +691,7 @@ private:
     // スワイプ・コンピング: mouseDown でテイクレーンを掴んだ時だけ swipeActive。
     // track は mouseUp 時に indexOf で生存確認してから使う (ドラッグ中の削除に備える)
     bool    swipeCompEnabled { false };
+    bool    highlightUsedTakes { true };
     bool    swipeActive { false };
     Track*  swipeTrack { nullptr };
     int     swipeLaneIdx { -1 };

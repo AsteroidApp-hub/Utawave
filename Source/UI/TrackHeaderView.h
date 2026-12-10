@@ -58,6 +58,9 @@ public:
             recBtn.setVisible(v);
     }
 
+    // Lane 0 に採用中の区間を持つテイクレーンの「Take N」をハイライトする (環境設定)
+    void setHighlightUsedTakes(bool v) { if (highlightUsedTakes != v) { highlightUsedTakes = v; repaint(); } }
+
     std::function<void()>      onChanged;
     // メイン高さリサイズのドラッグ中に新しい高さ (px) を通知する。Panel 側で複数選択トラックへ
     // 同じ高さを追従反映する用途 (未設定ならビューが自トラックへ直接 setCustomHeight する)。
@@ -239,6 +242,7 @@ private:
     float loudnessTargetLufs { -24.0f };
     // MIDI キーボードが使えるか (MIDI トラックの R ボタン表示。setMidiRecAvailable 参照)
     bool midiRecAvailable { false };
+    bool highlightUsedTakes { true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackHeaderView)
 };

@@ -25,6 +25,7 @@
 #include "../Source/Recording/RecordingManager.h"
 #include "../Source/Audio/AudioEngine.h"
 #include "../Source/MIDI/MidiRecorder.h"
+#include "../Source/Tracks/TakeUsage.h"
 
 namespace
 {
@@ -55,6 +56,7 @@ public:
         testLiveRecordingLead();
         testLiveOverlayLeadIncludesComp();
         testFindFreeTakeLane();
+        testTakeUsage();
         testLoopTakeLaneReuse();
         testLoopLastTakeOnLane0();
         testDiscardRecordingNormal();
@@ -825,6 +827,60 @@ public:
 
         // minLaneIdx < 1 は 1 に切り上げ (Lane 0 はテイクレーンにしない)
         expect(t->findFreeTakeLaneIndex(12.0, 13.0, -5) == 1, "minLaneIdx clamps to 1");
+    }
+
+    // ── 採用中テイクの判定 (TakeUsage・テイクレーンの強調表示) ──
+    void testTakeUsage()
+    {
+        beginTest("TakeUsage: ranges of a take that lane0 uses (same file + same anchor)");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto* t = tm.addTrack();
+        const juce::File takeA("/tmp/utawave_takeusage_a.wav");
+        const juce::File takeB("/tmp/utawave_takeusage_b.wav");
+        t->ensureLane(2);
+        auto* lane0 = t->getLane(0);
+
+        // lane1 = テイク A [0,10] (fileOffset 0) / lane2 = テイク B [0,10]
+        auto* a = t->getLane(1)->addClip(takeA, 0.0, 10.0, t->getFormatManager(), t->getThumbnailCache());
+        t->getLane(2)->addClip(takeB, 0.0, 10.0, t->getFormatManager(), t->getThumbnailCache());
+
+        expect(TakeUsage::usedRanges(*a, *lane0).empty(), "empty lane0 -> nothing in use");
+        expect(!TakeUsage::laneHasUsedTake(*t, 1), "lane1 not in use yet");
+
+        // lane0 に A の [2,4] と [6,8] を採用 (同じアンカー = fileOffset == start)
+        auto* u1 = lane0->addClip(takeA, 2.0, 2.0, t->getFormatManager(), t->getThumbnailCache());
+        u1->setFileOffset(2.0);
+        auto* u2 = lane0->addClip(takeA, 6.0, 2.0, t->getFormatManager(), t->getThumbnailCache());
+        u2->setFileOffset(6.0);
+        // 同じファイルでも別位置 (アンカー違い) は採用とみなさない
+        auto* other = lane0->addClip(takeA, 8.5, 1.0, t->getFormatManager(), t->getThumbnailCache());
+        other->setFileOffset(0.0);
+
+        auto r = TakeUsage::usedRanges(*a, *lane0);
+        expect(r.size() == 2, "two used ranges");
+        if (r.size() == 2)
+        {
+            expect(approxEq(r[0].start, 2.0, 1e-9) && approxEq(r[0].end, 4.0, 1e-9), "range 1 = [2,4]");
+            expect(approxEq(r[1].start, 6.0, 1e-9) && approxEq(r[1].end, 8.0, 1e-9), "range 2 = [6,8]");
+        }
+        expect(TakeUsage::laneHasUsedTake(*t, 1), "lane1 has a used take");
+        expect(!TakeUsage::laneHasUsedTake(*t, 2), "lane2 (other file) not in use");
+        expect(!TakeUsage::laneHasUsedTake(*t, 0), "lane0 itself is never a take lane");
+        expect(!TakeUsage::laneHasUsedTake(*t, 9), "out-of-range lane is safe");
+
+        // 重なる / 接する採用区間は 1 つにまとめる (クロスフェードの重なり)
+        auto* u3 = lane0->addClip(takeA, 3.9, 1.0, t->getFormatManager(), t->getThumbnailCache());
+        u3->setFileOffset(3.9);
+        r = TakeUsage::usedRanges(*a, *lane0);
+        expect(r.size() == 2 && approxEq(r[0].start, 2.0, 1e-9) && approxEq(r[0].end, 4.9, 1e-9),
+               "overlapping used clips merge into [2,4.9]");
+
+        // テイクの外にはみ出した採用分はテイクの範囲で切る
+        auto* u4 = lane0->addClip(takeA, 9.5, 3.0, t->getFormatManager(), t->getThumbnailCache());
+        u4->setFileOffset(9.5);
+        r = TakeUsage::usedRanges(*a, *lane0);
+        expect(!r.empty() && approxEq(r.back().end, 10.0, 1e-9), "used range clipped to the take's end");
     }
 
     // ── ループ録音のテイクレーン再利用 (改修 2026-07 の回帰テスト) ──

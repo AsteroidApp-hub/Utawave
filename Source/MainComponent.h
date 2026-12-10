@@ -276,6 +276,12 @@ private:
     void propagatePlayheadToPianoRolls(double playheadSecs);
     // 開いている全ピアノロールへ自動ページング設定 (appPrefs.midiPagingEnabled) を反映
     void applyMidiPagingToOpenEditors();
+    // テイクレーンの採用中ハイライト (appPrefs.highlightUsedTakes) をタイムライン/ヘッダへ反映
+    void applyUsedTakeHighlightFromPrefs()
+    {
+        timelineView.setHighlightUsedTakes(appPrefs.highlightUsedTakes);
+        trackHeaderPanel.setHighlightUsedTakes(appPrefs.highlightUsedTakes);
+    }
     // appPrefs.showTooltips に応じて TooltipWindow を生成 / 破棄する (OFF で説明を出さない)
     void applyTooltipVisibility();
     // appPrefs.streamMirror* に応じて配信ミラー出力を開始 / 停止する (起動時と環境設定変更時)。

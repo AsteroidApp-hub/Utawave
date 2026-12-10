@@ -34,6 +34,7 @@ void MainComponent::showPreferences()
         juce::ToggleButton showAdsBtn;          // 起動画面の広告表示 (アプリ全体設定。初期状態は showPreferences 側で設定)
         juce::ToggleButton recCompBtn;          // 録音レイテンシ自動補正 (アプリ全体設定。初期状態は showPreferences 側)
         juce::ToggleButton retakeKeepBtn;       // Q リテイクでテイクを残す (アプリ全体設定。初期状態は showPreferences 側)
+        juce::ToggleButton usedTakeBtn;         // 採用中テイクの強調表示 (アプリ全体設定。初期状態は showPreferences 側)
         juce::ToggleButton swipeCompBtn;        // スワイプ・コンピング (アプリ全体設定。初期状態は showPreferences 側)
         juce::ToggleButton monInsBtn;           // 入力モニターに INS を通す (アプリ全体設定。初期状態は showPreferences 側)
         juce::ToggleButton diskStreamBtn;       // ディスクストリーミング (アプリ全体設定。初期状態は showPreferences 側)
@@ -92,6 +93,7 @@ void MainComponent::showPreferences()
         std::function<void(double)> onRecCompOffsetChanged;
         std::function<void(bool)>  onRetakeKeepChanged;
         std::function<void(bool)>  onSwipeCompChanged;
+        std::function<void(bool)>  onUsedTakeChanged;
         std::function<void(bool)>  onMonInsChanged;
         std::function<void(bool)>  onDiskStreamChanged;
         std::function<void(bool)>  onMulticoreChanged;
@@ -338,6 +340,17 @@ void MainComponent::showPreferences()
                 if (onSwipeCompChanged) onSwipeCompChanged(swipeCompBtn.getToggleState());
             };
             addAndMakeVisible(swipeCompBtn);
+
+            // 採用中テイクの強調表示 (既定 ON・表示のみ)
+            usedTakeBtn.setButtonText(
+                tr(u8"テイクリストで採用中の部分を強調表示する"));
+            usedTakeBtn.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
+            usedTakeBtn.setTooltip(
+                tr(u8"メインのレーンで使われている部分を緑の枠で示します"));
+            usedTakeBtn.onClick = [this] {
+                if (onUsedTakeChanged) onUsedTakeChanged(usedTakeBtn.getToggleState());
+            };
+            addAndMakeVisible(usedTakeBtn);
 
             // 入力モニターに INS (インサート FX) を通すか (アプリ全体設定。初期状態は showPreferences 側)。
             // 空チェーンのトラックでは無影響。歌枠/配信で生声に EQ/Comp を掛けながら歌うための機能。
@@ -690,6 +703,7 @@ void MainComponent::showPreferences()
             recCompOffsetSlider.setBounds(mx + 256, y, cw - 256, 24); y += 24 + gRow;
             y = check(retakeKeepBtn, y);
             y = check(swipeCompBtn, y);
+            y = check(usedTakeBtn, y);
             y = check(monInsBtn, y);
             y = check(diskStreamBtn, y);
             y = check(multicoreBtn, y);
@@ -1015,6 +1029,13 @@ void MainComponent::showPreferences()
         appPrefs.save();
         timelineView.setSwipeCompEnabled(v);
     };
+    // 採用中テイクの強調表示 (アプリ全体設定)。即時保存 + タイムライン/ヘッダへ即反映
+    dlg->usedTakeBtn.setToggleState(appPrefs.highlightUsedTakes, juce::dontSendNotification);
+    dlg->onUsedTakeChanged = [this](bool v) {
+        appPrefs.highlightUsedTakes = v;
+        appPrefs.save();
+        applyUsedTakeHighlightFromPrefs();
+    };
     // 入力モニターに INS を通す (アプリ全体設定)。即時保存 + モニタ状態を再同期して即反映。
     dlg->monInsBtn.setToggleState(appPrefs.monitorThroughInserts, juce::dontSendNotification);
     dlg->onMonInsChanged = [this](bool v) {
@@ -1181,6 +1202,7 @@ void MainComponent::showPreferences()
         appPrefs.recLatencyManualMs = defPrefs.recLatencyManualMs;
         appPrefs.retakeKeepsTake    = defPrefs.retakeKeepsTake;
         appPrefs.swipeComping       = defPrefs.swipeComping;
+        appPrefs.highlightUsedTakes = defPrefs.highlightUsedTakes;
         appPrefs.enableTimeStretch  = defPrefs.enableTimeStretch;
         appPrefs.monitorThroughInserts = defPrefs.monitorThroughInserts;
         appPrefs.diskStreaming      = defPrefs.diskStreaming;
@@ -1213,6 +1235,8 @@ void MainComponent::showPreferences()
         dlg->retakeKeepBtn.setToggleState(appPrefs.retakeKeepsTake, juce::dontSendNotification);
         dlg->swipeCompBtn.setToggleState(appPrefs.swipeComping, juce::dontSendNotification);
         timelineView.setSwipeCompEnabled(appPrefs.swipeComping);
+        dlg->usedTakeBtn.setToggleState(appPrefs.highlightUsedTakes, juce::dontSendNotification);
+        applyUsedTakeHighlightFromPrefs();
         dlg->timeStretchBtn.setToggleState(appPrefs.enableTimeStretch, juce::dontSendNotification);
         timelineView.setTimeStretchEnabled(appPrefs.enableTimeStretch);
         dlg->monInsBtn.setToggleState(appPrefs.monitorThroughInserts, juce::dontSendNotification);
