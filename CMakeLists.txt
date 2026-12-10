@@ -293,6 +293,16 @@ if(UTAWAVE_CRASH_REPORT_URL)
     message(STATUS "Utawave: crash report URL = ${UTAWAVE_CRASH_REPORT_URL}")
 endif()
 
+# 本体の C++ シンボルを外へ公開しない (macOS)。公開すると、同じライブラリ (r8brain 等) を
+# 別の版で持つプラグインの関数呼び出しが本体側の実装に結び付けられ (weak シンボルの統合)、
+# データ配置の違いで落ちる (ARA プラグインの解析スレッドで実際に発生・2026-12)。
+set_target_properties(Utawave PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden
+    OBJC_VISIBILITY_PRESET hidden
+    OBJCXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+
 # MSVC は既定で Shift-JIS としてソースを読むため u8 リテラル等が壊れる。
 # /utf-8 でソース・実行ファイル両方を UTF-8 解釈に統一する。
 # /wd4819 はコードページ警告を抑制。NOMINMAX は Windows.h の min/max マクロ衝突回避。
