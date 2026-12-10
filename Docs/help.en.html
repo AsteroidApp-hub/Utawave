@@ -229,6 +229,14 @@
     <h3>Auto-Save and Backups</h3>
     <p>Your work is saved automatically at regular intervals, and timestamped <b>generational backups</b> are kept as well. Even if the app closes unexpectedly, you'll be asked <b>whether to recover</b> the next time you open the same project.</p>
     <div class="note"><b>Audio files live inside the project:</b> Imported and recorded audio is copied into the <code>Audio</code> folder within the project folder. When handing a project off to someone else, share <b>the entire folder</b>.</div>
+    <h3>Cleaning Up Unused Audio Files</h3>
+    <p>As you change keys, render ARA clips, or record retakes, audio files that no clip uses pile up in the <code>Audio</code> folder. "File" → "Clean Up Unused Audio Files..." tidies them up in one go.</p>
+    <ul>
+      <li>You see how many files are unused, their total size, and their names. Press "Move to Trash" to move them to your computer's Trash (Recycle Bin on Windows). <b>Nothing is deleted</b>, so you can restore files from the Trash if needed.</li>
+      <li>Files used by clips (including takes in take lanes), the originals of key-changed files, and the originals of time-stretched clips are never included.</li>
+      <li>Cleaning up clears the undo history (<kbd>Ctrl+Z</kbd> (Mac: <kbd>⌘Z</kbd>)). If you want to bring back deleted clips with undo, do that before cleaning up.</li>
+    </ul>
+    <div class="note"><b>Restoring from an older backup:</b> if a clip uses a file you cleaned up, "Audio file not found" is shown. Move the file from the Trash back into the project's <code>Audio</code> folder.</div>
   </section>
 
   <section id="import">
