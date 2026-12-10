@@ -45,6 +45,14 @@ Licensed under the MIT License. VST is a trademark of Steinberg Media
 Technologies GmbH. See the bundled VST3_SDK/LICENSE.txt within JUCE for full terms.
 
 
+ARA Audio Random Access SDK (ARA_API / ARA_Library)
+-----------------------------------------------
+Copyright (c) Celemony Software GmbH.
+Licensed under the Apache License, Version 2.0. ARA and Audio Random Access are
+trademarks of Celemony Software GmbH. The SDK is not included in this repository;
+it is fetched at build time from https://github.com/Celemony/ARA_SDK (releases/2.3.0).
+See ARA_API/LICENSE.txt and ARA_Library/LICENSE.txt in the SDK for full terms.
+
 ASIO Interface Technology (optional / Windows only)
 -----------------------------------------------
 ASIO is a trademark and software of Steinberg Media Technologies GmbH.
