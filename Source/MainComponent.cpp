@@ -1203,7 +1203,9 @@ MainComponent::MainComponent()
                         && isPluginEditorWindowActive())
                     {
                         const bool saveAs = (mods & juce::ModifierKeys::shiftModifier) != 0;
-                        juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(this), saveAs]
+                        // ラムダの初期化キャプチャ内の this は MSVC が外側ラムダを指すと解釈するため、先に作る
+                        juce::Component::SafePointer<MainComponent> sp(this);
+                        juce::MessageManager::callAsync([sp, saveAs]
                         {
                             if (sp == nullptr || sp->exportInProgress) return;
                             if (saveAs) sp->saveProjectAs();
