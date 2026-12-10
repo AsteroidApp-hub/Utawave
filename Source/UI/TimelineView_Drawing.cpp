@@ -601,12 +601,11 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
     {
         const int rightPad = (clip.getStretch().isActive() && clipRect.getWidth() >= 60) ? 52 : 4;
         auto badge = clipRect.withTrimmedRight(rightPad).withTrimmedBottom(3).removeFromBottom(13).removeFromRight(30);
+        // ゲイン値と同じ控えめな文字 (バイパス中はさらに薄く)
         const bool byp = clip.getAra().bypass;
-        g.setColour(juce::Colour(0xff7a5aa5).withAlpha(byp ? 0.35f : 0.9f));
-        g.fillRoundedRectangle(badge.toFloat(), 3.0f);
-        TextImageCache::getInstance().drawText(g, "ARA", badge,
-            sharedClipNameFont(), juce::Colours::white.withAlpha(byp ? 0.45f : 0.95f),
-            juce::Justification::centred);
+        g.setColour(trackColour.brighter(0.9f).withAlpha(byp ? 0.25f : 0.55f));
+        g.setFont(sharedTimeFont());
+        g.drawText("ARA", badge, juce::Justification::centredRight);
     }
 
     // ── クリップゲインライン（GAIN ON のときのみ表示） ──
