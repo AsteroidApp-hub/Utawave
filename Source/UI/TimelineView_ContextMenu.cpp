@@ -173,7 +173,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
         }
         else if (araChoices.empty())
         {
-            araMenu.addItem(699, tr(u8"ARA 対応プラグインがありません (プラグインの管理で再スキャン)"), false);
+            araMenu.addItem(699, tr(u8"ARA 対応プラグインがありません (プラグインの管理 →「全て再スキャン」)"), false);
         }
         else
         {

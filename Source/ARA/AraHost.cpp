@@ -395,7 +395,7 @@ struct AraHost::Impl
         auto* desc = findDesc(pluginId);
         if (desc == nullptr)
         {
-            reportOnce(pluginId, tr(u8"ARA プラグインが見つかりません。プラグインの管理で再スキャンしてください。"));
+            reportOnce(pluginId, tr(u8"ARA プラグインが見つかりません。プラグインの管理で「全て再スキャン」してください。"));
             return nullptr;
         }
         String err;
