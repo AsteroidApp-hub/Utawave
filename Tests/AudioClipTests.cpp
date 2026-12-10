@@ -34,6 +34,58 @@ public:
         testFadeAndDurationClamp();
         testFileOffsetClamp();
         testSameContinuousAudio();
+        testThumbnailSharing();
+    }
+
+    // ── 波形の共有: 同じファイル (場所と内容が同じ) のクリップは 1 つの波形を使う ──
+    // 分割クリップやテイクがクリップごとにファイル全体を読み直さないため (計測で発見)
+    void testThumbnailSharing()
+    {
+        beginTest("thumbnail is shared between clips of the same file, not across files/caches/contents");
+        auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveThumbShare");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto writeWav = [](const juce::File& f, int samples)
+        {
+            f.deleteFile();
+            std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
+            juce::WavAudioFormat wav;
+            auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(48000.0)
+                                                 .withNumChannels(1).withBitsPerSample(16));
+            juce::AudioBuffer<float> b(1, samples);
+            for (int i = 0; i < samples; ++i) b.setSample(0, i, 0.25f * std::sin(0.05f * (float) i));
+            w->writeFromAudioSampleBuffer(b, 0, samples);
+        };
+        auto fa = dir.getChildFile("a.wav"), fb = dir.getChildFile("b.wav");
+        writeWav(fa, 48000);
+        writeWav(fb, 24000);
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(16), otherCache(16);
+        {
+            AudioClip a1(fa, 0.0, 1.0, fmt, cache), a2(fa, 1.0, 0.5, fmt, cache);
+            AudioClip b1(fb, 0.0, 0.5, fmt, cache);
+            AudioClip aOther(fa, 0.0, 1.0, fmt, otherCache);
+            expect(&a1.getThumbnail() == &a2.getThumbnail(), "same file -> same thumbnail");
+            expect(&a1.getThumbnail() != &b1.getThumbnail(), "different file -> own thumbnail");
+            expect(&a1.getThumbnail() != &aOther.getThumbnail(), "different cache -> own thumbnail");
+
+            // ファイルを差し替えたクリップは共有中の波形を書き換えず、相手側の波形へ付け替える
+            a2.setFile(fb);
+            expect(&a2.getThumbnail() == &b1.getThumbnail(), "setFile switches to the other file's thumbnail");
+            expect(a1.getThumbnail().getHashCode() == contentHashForFile(fa), "a1 keeps its own file's thumbnail");
+
+            // 内容が変わったファイル (録音の確定など) は新しい波形になる
+            juce::Thread::sleep(20);
+            writeWav(fa, 96000);
+            fa.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::seconds(5));
+            AudioClip a3(fa, 0.0, 2.0, fmt, cache);
+            expect(&a3.getThumbnail() != &a1.getThumbnail(), "changed contents -> new thumbnail");
+
+            // 確定時の読み直しは、共有している相手の分もまとめて済む (二重に読まない)
+            a1.refreshThumbnail();
+            expectEquals(a1.getThumbnail().getHashCode(), contentHashForFile(fa), "refresh picks up new contents");
+        }
+        dir.deleteRecursively();
     }
 
     // ── フェード曲線 ──

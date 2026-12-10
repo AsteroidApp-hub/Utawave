@@ -3,6 +3,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <memory>
 
 // クリップゲインのブレークポイント（時間, dB値）
 struct GainPoint
@@ -70,7 +71,7 @@ public:
     float                getGain()          const { return gain; }
     const juce::String&  getName()          const { return name; }
     juce::Colour         getColour()        const { return colour; }
-    juce::AudioThumbnail& getThumbnail()          { return thumbnail; }
+    juce::AudioThumbnail& getThumbnail()          { return *thumbnail; }
 
     // 2 クリップが「同一の連続した音声」か (= Alt+Click 分割など)。同一ファイルかつ
     // タイムライン↔ファイル の対応 (fileOffset - startPosition) が一致する場合のみ true。
@@ -110,7 +111,12 @@ public:
         if (auto* reader = formatManager->createReaderFor(file))
         {
             const juce::int64 hash = contentHashForFile(file);
-            thumbnail.setReader(reader, hash);
+            // 波形は同じファイルのクリップ間で共有している。録音の確定では lane0 とテイクの両方が
+            // 呼ぶので、相方が既に新しい内容で読み直していれば二重に読まない
+            if (thumbnail->getHashCode() != hash)
+                thumbnail->setReader(reader, hash);
+            else
+                delete reader;
         }
         // 波形が変わったのでキャッシュも破棄
         waveformCache.width = -1;
@@ -138,7 +144,7 @@ public:
     void setFile(const juce::File& f)
     {
         file = f;
-        thumbnail.setSource(new ContentHashedFileSource(f));
+        thumbnail = acquireThumbnail(f);   // 共有中の波形は書き換えず、新しいファイルの波形へ付け替える
         cachedReader.reset();
         cachedSampleRate = 0.0;
     }
@@ -223,7 +229,12 @@ private:
     std::vector<GainPoint> gainPoints;  // クリップゲインエンベロープ
     ClipStretch stretch;
 
-    juce::AudioThumbnail thumbnail;
+    // 波形 (全体の縮小データ)。同じファイル (場所と内容が同じ) のクリップ間で 1 つを共有する。
+    // 分割クリップやテイクがクリップごとにファイル全体を読み直さないように (計測で、ファイル数が
+    // 同じでもクリップ数に比例して読み込みが遅くなっていた)
+    juce::AudioThumbnailCache*               thumbCache { nullptr };
+    std::shared_ptr<juce::AudioThumbnail>    thumbnail;
+    std::shared_ptr<juce::AudioThumbnail>    acquireThumbnail(const juce::File& f);
     std::unique_ptr<juce::AudioFormatReader> cachedReader;
     double                                   cachedSampleRate { 0.0 };
 
