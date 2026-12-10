@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2025-2026 Utawave
+
+// Utawave — 処理時間の計測ツール (開発用・オーディオ機器なしで動く)
+//
+// 重いプロジェクトで「どこに時間がかかっているか」を測る。Release ビルドで使うこと
+// (Debug は最適化が無く、数字が実際のアプリとかけ離れる)。
+//
+//   UtawaveBench                       合成した重いプロジェクトで計測 (一時フォルダに作って最後に消す)
+//   UtawaveBench --project <file.uta>  既存のプロジェクトで計測 (プロジェクトには書き込まない。
+//                                      VST3 は復元しない = 内蔵エフェクトのみ)
+// 主なオプション:
+//   --tracks N        合成プロジェクトのトラック数 (既定 24)
+//   --seconds S       合成プロジェクトの曲の長さ (秒・既定 180)
+//   --no-plugins      合成プロジェクトに内蔵エフェクトを挿さない
+//   --block N         再生のブロックサイズ (既定 512)
+//   --play S          再生の計測時間 (秒・既定 10)
+//   --fast            再生を実時間に合わせず全速で回す (先読みが追いつかない分だけ遅く出る)
+//   --json <file>     結果を JSON で書き出す (変更前後の比較用)
+//   --keep            合成プロジェクトを消さずに残す
+// コンソール出力は ASCII のみ。
+
+#include <JuceHeader.h>
+#include "../Source/Audio/AudioEngine.h"
+#include "../Source/Audio/AudioFileImporter.h"
+#include "../Source/Audio/LufsMeter.h"
+#include "../Source/Audio/builtin/BuiltInFactory.h"
+#include "../Source/Project/ProjectManager.h"
+#include "../Source/Tracks/TrackManager.h"
+#include "../Source/Tracks/Track.h"
+#include "../Source/Tracks/AudioClip.h"
+#include "../Source/VST/PluginChain.h"
+#include <cstdio>
+#include <algorithm>
+#include <vector>
+
+namespace
+{
+constexpr double kSr = 48000.0;
+
+struct Options
+{
+    juce::File project;
+    int    tracks = 24;
+    double seconds = 180.0;
+    bool   plugins = true;
+    int    block = 512;
+    double playSecs = 10.0;
+    bool   fast = false;
+    juce::File json;
+    bool   keep = false;
+};
+
+struct FakeDevice : juce::AudioIODevice
+{
+    int block;
+    explicit FakeDevice(int b) : juce::AudioIODevice("BenchDevice", "Bench"), block(b) {}
+    juce::StringArray getOutputChannelNames() override        { return { "L", "R" }; }
+    juce::StringArray getInputChannelNames() override         { return { "In 1", "In 2" }; }
+    juce::Array<double> getAvailableSampleRates() override    { return { kSr }; }
+    juce::Array<int> getAvailableBufferSizes() override       { return { block }; }
+    int getDefaultBufferSize() override                       { return block; }
+    juce::String open(const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+    void close() override {}
+    bool isOpen() override { return true; }
+    void start(juce::AudioIODeviceCallback*) override {}
+    void stop() override {}
+    bool isPlaying() override { return false; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return block; }
+    double getCurrentSampleRate() override { return kSr; }
+    int getCurrentBitDepth() override { return 32; }
+    juce::BigInteger getActiveOutputChannels() const override { juce::BigInteger b; b.setRange(0, 2, true); return b; }
+    juce::BigInteger getActiveInputChannels() const override  { juce::BigInteger b; b.setRange(0, 2, true); return b; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override  { return 0; }
+};
+
+double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
+
+// 結果の 1 行 (表示と JSON の両方に使う)
+struct Result { juce::String key, label, value; double number; };
+std::vector<Result> results;
+
+void report(const juce::String& key, const juce::String& label, double number, const juce::String& unit)
+{
+    const auto value = juce::String(number, number < 10.0 ? 2 : 1) + " " + unit;
+    results.push_back({ key, label, value, number });
+    std::printf("  %-44s %s\n", label.toRawUTF8(), value.toRawUTF8());
+    std::fflush(stdout);
+}
+
+// 歌のオケらしい負荷にするため、倍音 + 揺らぎ + ノイズの 24bit WAV を作る
+bool writeSourceWav(const juce::File& f, double seconds, double sr, int channels, double baseHz, juce::Random& rng)
+{
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
+    if (os == nullptr) return false;
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}
+                                              .withSampleRate(sr).withNumChannels(channels).withBitsPerSample(24));
+    if (writer == nullptr) return false;
+    const int total = (int) (seconds * sr);
+    const int block = 32768;
+    juce::AudioBuffer<float> buf(channels, block);
+    double phase = 0.0;
+    for (int pos = 0; pos < total; pos += block)
+    {
+        const int n = std::min(block, total - pos);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = (pos + i) / sr;
+            phase += baseHz * (1.0 + 0.01 * std::sin(6.28318 * 0.3 * t)) / sr;
+            double s = 0.0;
+            for (int k = 1; k <= 8; ++k) s += std::sin(6.28318 * k * phase) / k;
+            const float v = (float) (0.15 * s + 0.02 * (rng.nextFloat() * 2.0f - 1.0f));
+            for (int c = 0; c < channels; ++c) buf.setSample(c, i, c == 0 ? v : v * 0.9f);
+        }
+        writer->writeFromAudioSampleBuffer(buf, 0, n);
+    }
+    return true;
+}
+
+void addBuiltIn(PluginChain& chain, const char* id)
+{
+    if (auto p = BuiltInFactory::create(id)) chain.addPlugin(std::move(p));
+}
+
+// 合成プロジェクト: トラックごとに長い音声を複数クリップに分けて置き、一部はテイクも持つ。
+// 内蔵エフェクトは各トラックに EQ + コンプ、4 本に 1 本はディエッサー + リバーブ、マスターに EQ + マキシマイザー
+bool buildSyntheticProject(const juce::File& projFile, const Options& o)
+{
+    auto folder = projFile.getParentDirectory();
+    auto audio  = folder.getChildFile("Audio");
+    audio.createDirectory();
+
+    juce::Random rng(1234);
+    const int numFiles = std::min(o.tracks, 8);
+    std::vector<juce::File> files;
+    std::printf("Generating %d source files (%.0f s each)...\n", numFiles, o.seconds);
+    std::fflush(stdout);
+    for (int k = 0; k < numFiles; ++k)
+    {
+        auto f = audio.getChildFile("Source_" + juce::String(k + 1) + ".wav");
+        if (!writeSourceWav(f, o.seconds, kSr, k % 2 == 0 ? 2 : 1, 110.0 * (1 + k % 4), rng)) return false;
+        files.push_back(f);
+    }
+
+    juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+    TrackManager tm(fmt);
+    PluginChain master;
+    for (int t = 0; t < o.tracks; ++t)
+    {
+        const auto& f = files[(size_t) (t % numFiles)];
+        auto* track = tm.addTrack("Track " + juce::String(t + 1), t % numFiles % 2 == 0);
+        track->setVolume(-6.0f + (float) (t % 5));
+        track->setPan(((t % 7) - 3) / 3.0f);
+        if (t % 2 == 0) track->setReverbSend(0.2f);
+
+        const int pieces = 4;
+        const double len = o.seconds / pieces;
+        for (int p = 0; p < pieces; ++p)
+            if (auto* c = track->addClip(f, p * len, len - 0.05))
+                c->setFileOffset(p * len);
+        if (t % 3 == 0)
+            if (auto* lane = track->ensureLane(1))
+                lane->addClip(f, 0.0, o.seconds * 0.5, track->getFormatManager(), track->getThumbnailCache());
+
+        if (o.plugins)
+        {
+            addBuiltIn(track->getPluginChain(), "utawave.eq");
+            addBuiltIn(track->getPluginChain(), "utawave.comp");
+            if (t % 4 == 0)
+            {
+                addBuiltIn(track->getPluginChain(), "utawave.deesser");
+                addBuiltIn(track->getPluginChain(), "utawave.reverb");
+            }
+        }
+    }
+    if (o.plugins)
+    {
+        addBuiltIn(master, "utawave.eq");
+        addBuiltIn(master, "utawave.maximizer");
+    }
+
+    AppSettings settings;
+    std::vector<Marker> markers;
+    double bpm = 120.0, ls = 0, le = 0, head = 0, ppb = 60.0;
+    bool la = false;
+    ProjectManager::State s;
+    s.trackManager = &tm; s.appSettings = &settings; s.markers = &markers;
+    s.bpm = &bpm; s.loopStartSecs = &ls; s.loopEndSecs = &le; s.loopActive = &la;
+    s.playheadSecs = &head; s.pixelsPerBeat = &ppb; s.masterChain = &master;
+    return ProjectManager::save(projFile, s);
+}
+
+struct Loaded
+{
+    juce::AudioFormatManager fmt;
+    std::unique_ptr<TrackManager> tm;
+    AppSettings settings;
+    std::vector<Marker> markers;
+    std::vector<juce::String> missing;
+    double bpm = 120, ls = 0, le = 0, head = 0, ppb = 60;
+    bool la = false;
+
+    Loaded() { fmt.registerBasicFormats(); tm = std::make_unique<TrackManager>(fmt); }
+
+    bool load(const juce::File& projFile, PluginChain* master)
+    {
+        ProjectManager::State s;
+        s.trackManager = tm.get(); s.appSettings = &settings; s.markers = &markers;
+        s.bpm = &bpm; s.loopStartSecs = &ls; s.loopEndSecs = &le; s.loopActive = &la;
+        s.playheadSecs = &head; s.pixelsPerBeat = &ppb; s.masterChain = master; s.missingFiles = &missing;
+        return ProjectManager::load(projFile, s);
+    }
+
+    void stateForSave(ProjectManager::State& s, PluginChain* master)
+    {
+        s.trackManager = tm.get(); s.appSettings = &settings; s.markers = &markers;
+        s.bpm = &bpm; s.loopStartSecs = &ls; s.loopEndSecs = &le; s.loopActive = &la;
+        s.playheadSecs = &head; s.pixelsPerBeat = &ppb; s.masterChain = master;
+    }
+};
+
+int countClips(TrackManager& tm)
+{
+    int n = 0;
+    tm.forEachAudioClip([&](AudioClip&) { ++n; return true; });
+    return n;
+}
+
+double projectEnd(TrackManager& tm)
+{
+    double end = 0.0;
+    tm.forEachAudioClip([&](AudioClip& c) { end = std::max(end, c.getStartPosition() + c.getDuration()); return true; });
+    return end;
+}
+
+// 全クリップの波形が読み終わるまで待つ (上限 timeoutSec)。かかった時間 (ms) を返す。時間切れは負
+double waitThumbnails(TrackManager& tm, double timeoutSec)
+{
+    const double t0 = nowMs();
+    for (;;)
+    {
+        int pending = 0;
+        tm.forEachAudioClip([&](AudioClip& c) { if (!c.getThumbnail().isFullyLoaded()) ++pending; return true; });
+        if (pending == 0) return nowMs() - t0;
+        if (nowMs() - t0 > timeoutSec * 1000.0) return -1.0;
+        juce::Thread::sleep(5);
+    }
+}
+
+struct PlayStats { double avgMs = 0, p99Ms = 0, maxMs = 0, budgetMs = 0; int overruns = 0; int blocks = 0;
+                   juce::String overrunAt; };
+
+PlayStats measurePlayback(AudioEngine& engine, int block, double seconds, bool fast, double startSec)
+{
+    PlayStats st;
+    st.budgetMs = 1000.0 * block / kSr;
+    const int numBlocks = std::max(1, (int) (seconds * kSr / block));
+    std::vector<double> times;
+    times.reserve((size_t) numBlocks);
+    juce::AudioBuffer<float> out(2, block), in(2, block);
+    in.clear();
+    const float* ins[2] = { in.getReadPointer(0), in.getReadPointer(1) };
+
+    engine.setPosition(startSec);
+    engine.play();
+    const double start = nowMs();
+    for (int b = 0; b < numBlocks; ++b)
+    {
+        if (!fast)
+        {
+            // 実時間に合わせる (ディスクの先読みスレッドが実際と同じ条件で追いつけるように)
+            const double due = start + b * st.budgetMs;
+            while (nowMs() < due) juce::Thread::sleep(std::max(0, (int) (due - nowMs()) - 1));
+        }
+        out.clear();
+        float* chans[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+        const double t0 = nowMs();
+        engine.audioDeviceIOCallbackWithContext(ins, 2, chans, 2, block, {});
+        times.push_back(nowMs() - t0);
+    }
+    engine.stop();
+
+    st.blocks = (int) times.size();
+    double sum = 0.0;
+    for (size_t i = 0; i < times.size(); ++i)
+    {
+        const double t = times[i];
+        sum += t; st.maxMs = std::max(st.maxMs, t);
+        if (t > st.budgetMs)
+        {
+            ++st.overruns;
+            if (st.overruns <= 8) st.overrunAt << (st.overrunAt.isEmpty() ? "" : ", ") << (int) i;
+        }
+    }
+    st.avgMs = sum / (double) times.size();
+    std::sort(times.begin(), times.end());
+    st.p99Ms = times[(size_t) std::min<double>((double) times.size() - 1, 0.99 * (double) times.size())];
+    return st;
+}
+
+void reportPlay(const juce::String& key, const juce::String& name, const PlayStats& s)
+{
+    report(key + ".avg_load", name + ": average load", 100.0 * s.avgMs / s.budgetMs, "%");
+    report(key + ".p99_ms",   name + ": slowest 1% of blocks", s.p99Ms, "ms");
+    report(key + ".max_ms",   name + ": slowest block", s.maxMs, "ms");
+    report(key + ".overruns", name + ": blocks over the deadline", s.overruns, "of " + juce::String(s.blocks));
+    if (s.overrunAt.isNotEmpty()) std::printf("    (late blocks: #%s)\n", s.overrunAt.toRawUTF8());
+}
+
+bool parseArgs(int argc, char* argv[], Options& o)
+{
+    const auto cwd = juce::File::getCurrentWorkingDirectory();
+    for (int i = 1; i < argc; ++i)
+    {
+        const juce::String a(argv[i]);
+        auto next = [&]() { return (i + 1 < argc) ? juce::String(argv[++i]) : juce::String(); };
+        if      (a == "--project")    o.project = cwd.getChildFile(next());
+        else if (a == "--tracks")     o.tracks = std::max(1, next().getIntValue());
+        else if (a == "--seconds")    o.seconds = std::max(5.0, next().getDoubleValue());
+        else if (a == "--no-plugins") o.plugins = false;
+        else if (a == "--block")      o.block = juce::jlimit(32, 8192, next().getIntValue());
+        else if (a == "--play")       o.playSecs = std::max(1.0, next().getDoubleValue());
+        else if (a == "--fast")       o.fast = true;
+        else if (a == "--json")       o.json = cwd.getChildFile(next());
+        else if (a == "--keep")       o.keep = true;
+        else
+        {
+            std::printf("Usage: UtawaveBench [--project file.uta] [--tracks N] [--seconds S] [--no-plugins]\n"
+                        "                    [--block N] [--play S] [--fast] [--json out.json] [--keep]\n");
+            return false;
+        }
+    }
+    return true;
+}
+}
+
+int main(int argc, char* argv[])
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    Options o;
+    if (!parseArgs(argc, argv, o)) return 2;
+
+   #if JUCE_DEBUG
+    std::printf("NOTE: this is a Debug build. Numbers are much slower than the real app; use Release.\n");
+   #endif
+
+    const bool synthetic = (o.project == juce::File());
+    juce::File workDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveBench");
+    juce::File projFile;
+    if (synthetic)
+    {
+        workDir.deleteRecursively();
+        projFile = workDir.getChildFile("BenchProject").getChildFile("BenchProject.uta");
+        projFile.getParentDirectory().createDirectory();
+        if (!buildSyntheticProject(projFile, o)) { std::printf("Failed to build the test project\n"); return 1; }
+    }
+    else
+    {
+        if (!o.project.existsAsFile()) { std::printf("Project not found\n"); return 2; }
+        projFile = o.project;
+        workDir.deleteRecursively();
+        workDir.createDirectory();
+    }
+
+    std::printf("\nProject: %s\n", projFile.getFullPathName().toRawUTF8());
+    std::printf("CPU cores: %d, block %d samples (%.1f ms), %s playback\n\n",
+                juce::SystemStats::getNumCpus(), o.block, 1000.0 * o.block / kSr,
+                o.fast ? "full-speed" : "real-time paced");
+
+    AudioEngine engine;
+    FakeDevice device(o.block);
+
+    // ── プロジェクトを開く ──
+    std::printf("[Open project]\n");
+    Loaded proj;
+    double t0 = nowMs();
+    if (!proj.load(projFile, &engine.getMasterChain())) { std::printf("Failed to load the project\n"); return 1; }
+    report("open.load_ms", "load .uta (tracks, clips, built-in effects)", nowMs() - t0, "ms");
+    const int numTracks = proj.tm->getTrackCount();
+    const int numClips  = countClips(*proj.tm);
+    const double songEnd = projectEnd(*proj.tm);
+    std::printf("  (%d tracks, %d audio clips, %.1f s long, %d missing files)\n",
+                numTracks, numClips, songEnd, (int) proj.missing.size());
+
+    const double thumbCold = waitThumbnails(*proj.tm, 600.0);
+    if (thumbCold >= 0) report("open.waveforms_cold_ms", "waveforms (no cache)", thumbCold, "ms");
+    else std::printf("  waveforms (no cache): did not finish within 600 s\n");
+
+    if (synthetic)
+    {
+        auto folder = projFile.getParentDirectory();
+        auto cacheFile = folder.getChildFile("Cache").getChildFile("thumbnails.bin");
+        t0 = nowMs();
+        proj.tm->saveThumbnailCache(cacheFile, folder.getChildFile("Audio"), true);
+        report("open.waveform_cache_save_ms", "save waveform cache", nowMs() - t0, "ms");
+
+        Loaded warm;
+        PluginChain warmMaster;
+        t0 = nowMs();
+        warm.tm->loadThumbnailCache(cacheFile, folder.getChildFile("Audio"));
+        warm.load(projFile, &warmMaster);
+        const double w = waitThumbnails(*warm.tm, 600.0);
+        if (w >= 0) report("open.waveforms_cached_ms", "load .uta + waveforms (with cache)", nowMs() - t0, "ms");
+    }
+
+    // ── 保存 ──
+    std::printf("\n[Save project]\n");
+    {
+        ProjectManager::State s;
+        proj.stateForSave(s, &engine.getMasterChain());
+        auto saveFile = workDir.getChildFile("SaveTest.uta");
+        t0 = nowMs();
+        ProjectManager::save(saveFile, s);
+        report("save.ms", "save .uta", nowMs() - t0, "ms");
+    }
+
+    // ── 再生の準備 ──
+    std::printf("\n[Prepare playback]\n");
+    engine.setAppSettings(proj.settings);
+    t0 = nowMs();
+    engine.audioDeviceAboutToStart(&device);
+    report("prepare.device_start_ms", "device start (prepare effects, workers)", nowMs() - t0, "ms");
+    t0 = nowMs();
+    engine.preparePlayback(*proj.tm);
+    report("prepare.first_ms", "first playback preparation", nowMs() - t0, "ms");
+    t0 = nowMs();
+    engine.preparePlayback(*proj.tm);
+    report("prepare.rebuild_ms", "rebuild after an edit (files already open)", nowMs() - t0, "ms");
+    std::printf("  (audio worker threads: %d)\n", engine.getAudioWorkerCount());
+
+    // ── 再生 (オーディオスレッドの 1 ブロックあたりの処理時間) ──
+    const double playFrom = std::min(songEnd * 0.25, std::max(0.0, songEnd - o.playSecs));
+    std::printf("\n[Playback, %.0f s from %.1f s]\n", o.playSecs, playFrom);
+    engine.setMulticoreAudioEnabled(true);
+    engine.setDiskStreamingEnabled(true);
+    reportPlay("play.default", "default (multicore + streaming)", measurePlayback(engine, o.block, o.playSecs, o.fast, playFrom));
+    engine.setMulticoreAudioEnabled(false);
+    reportPlay("play.single_core", "single core", measurePlayback(engine, o.block, o.playSecs, o.fast, playFrom));
+    engine.setMulticoreAudioEnabled(true);
+    engine.setDiskStreamingEnabled(false);
+    reportPlay("play.no_streaming", "no disk streaming", measurePlayback(engine, o.block, o.playSecs, o.fast, playFrom));
+    engine.setDiskStreamingEnabled(true);
+
+    // ── 書き出し ──
+    std::printf("\n[Export mixdown]\n");
+    {
+        juce::AudioBuffer<float> out;
+        t0 = nowMs();
+        engine.renderOfflineRange(0.0, songEnd, out);
+        const double ms = nowMs() - t0;
+        report("export.ms", "render the whole song", ms, "ms");
+        report("export.speed", "speed (x real time)", ms > 0 ? songEnd * 1000.0 / ms : 0.0, "x");
+    }
+
+    // ── 取り込み (1 ファイル) ──
+    std::printf("\n[Import one file]\n");
+    {
+        juce::File src;
+        proj.tm->forEachAudioClip([&](AudioClip& c) { if (c.getFile().existsAsFile()) { src = c.getFile(); return false; } return true; });
+        if (src.existsAsFile())
+        {
+            auto cache = workDir.getChildFile("ImportCache");
+            cache.createDirectory();
+            AudioFileImporter importer(proj.fmt);
+            importer.getCacheFolderCb = [cache] { return cache; };
+            std::unique_ptr<juce::AudioFormatReader> rd(proj.fmt.createReaderFor(src));
+            const double srcSr = rd ? rd->sampleRate : kSr;
+            const double srcLen = rd ? (double) rd->lengthInSamples / srcSr : 0.0;
+            rd.reset();
+            std::printf("  (%s, %.1f s, %.0f Hz, %.1f MB)\n", src.getFileName().toRawUTF8(), srcLen, srcSr,
+                        (double) src.getSize() / (1024.0 * 1024.0));
+
+            juce::String err;
+            auto copy = cache.getChildFile("strip_copy.wav");
+            t0 = nowMs();
+            if (src.hasFileExtension("wav") && importer.copyStrippingMetadata(src, copy, err))
+                report("import.copy_strip_ms", "copy into Audio/ (remove tags)", nowMs() - t0, "ms");
+
+            t0 = nowMs();
+            const double lufs = LufsMeter::measureFileSegment(src, proj.fmt, 0.0, 0.0);
+            report("import.loudness_ms", "loudness measurement", nowMs() - t0, "ms");
+            juce::ignoreUnused(lufs);
+
+            const double otherSr = std::abs(srcSr - 44100.0) < 1.0 ? 48000.0 : 44100.0;
+            t0 = nowMs();
+            auto r = importer.importFile(src, otherSr, 32);
+            if (r.success)
+            {
+                report("import.resample_ms", "sample-rate conversion to " + juce::String((int) otherSr) + " Hz",
+                       nowMs() - t0, "ms");
+                if (r.wasResampled) r.file.deleteFile();
+            }
+        }
+        else
+            std::printf("  (no audio file found)\n");
+    }
+
+    engine.audioDeviceStopped();
+    engine.shutdown();
+
+    if (o.json != juce::File())
+    {
+        juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+        for (auto& r : results) obj->setProperty(r.key, r.number);
+        obj->setProperty("tracks", numTracks);
+        obj->setProperty("clips", numClips);
+        obj->setProperty("block", o.block);
+        obj->setProperty("cpus", juce::SystemStats::getNumCpus());
+        o.json.replaceWithText(juce::JSON::toString(juce::var(obj.get())));
+        std::printf("\nWrote %s\n", o.json.getFullPathName().toRawUTF8());
+    }
+    if (synthetic && !o.keep) workDir.deleteRecursively();
+    else if (synthetic) std::printf("Kept the test project in %s\n", workDir.getFullPathName().toRawUTF8());
+    return 0;
+}
