@@ -141,6 +141,13 @@ public:
     int         getLaneCount() const { return (int)lanes.size(); }
     Lane*       getLane(int i)       { return lanes[(size_t)i].get(); }
     const Lane* getLane(int i) const { return lanes[(size_t)i].get(); }
+    // 再生するレーン: ソロのテイクレーンがあればそれ、無ければ Lane 0
+    int getPlayLaneIndex() const
+    {
+        for (int li = 1; li < getLaneCount(); ++li)
+            if (lanes[(size_t) li] && lanes[(size_t) li]->soloed) return li;
+        return 0;
+    }
     AudioClip*  addClip(const juce::File& file, double startPos, double dur);
     // Lane 0 の指定位置へ直接クリップを追加 (D&D 取り込み用・既存クリップと重なってもよい)
     AudioClip*  addClipToLane0(const juce::File& file, double startPos, double dur);

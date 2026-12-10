@@ -600,12 +600,23 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
     if (clip.getAra().isActive() && clipRect.getWidth() >= 36 && clipRect.getHeight() >= 28)
     {
         const int rightPad = (clip.getStretch().isActive() && clipRect.getWidth() >= 60) ? 52 : 4;
-        auto badge = clipRect.withTrimmedRight(rightPad).withTrimmedBottom(3).removeFromBottom(13).removeFromRight(30);
+        // 解析中はその旨と進み具合を添える (幅が足りなければ "ARA" のみ)
+        juce::String text = "ARA";
+        int textW = 30;
+        if (auto it = araAnalysing.find(clip.getFile().getFullPathName()); it != araAnalysing.end())
+        {
+            juce::String full = "ARA " + tr(u8"解析中");
+            full << (it->second >= 0.0f ? " " + juce::String(juce::roundToInt(it->second * 100.0f)) + "%"
+                                        : juce::String::fromUTF8(u8"…"));
+            const int w = juce::GlyphArrangement::getStringWidthInt(sharedTimeFont(), full) + 4;
+            if (clipRect.getWidth() >= w + rightPad + 40) { text = full; textW = w; }
+        }
+        auto badge = clipRect.withTrimmedRight(rightPad).withTrimmedBottom(3).removeFromBottom(13).removeFromRight(textW);
         // ゲイン値と同じ控えめな文字 (バイパス中はさらに薄く)
         const bool byp = clip.getAra().bypass;
         g.setColour(trackColour.brighter(0.9f).withAlpha(byp ? 0.25f : 0.55f));
         g.setFont(sharedTimeFont());
-        g.drawText("ARA", badge, juce::Justification::centredRight);
+        g.drawText(text, badge, juce::Justification::centredRight);
     }
 
     // ── クリップゲインライン（GAIN ON のときのみ表示） ──

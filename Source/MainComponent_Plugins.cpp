@@ -87,6 +87,7 @@ MainComponent::PluginEditorWindow::PluginEditorWindow(
 
 MainComponent::PluginEditorWindow::~PluginEditorWindow()
 {
+    if (auto fn = onWillDestroy) fn(*this);
     // エディタを先に detach → editorBeingDeleted → delete の順で破棄
     if (editor != nullptr)
     {
@@ -321,6 +322,23 @@ MainComponent::LyricsWindow::~LyricsWindow()
 void MainComponent::LyricsWindow::closeButtonPressed()
 {
     if (onClose) onClose(this);
+}
+
+void MainComponent::placeWindowFromState(juce::ResizableWindow& w, const juce::String& saved)
+{
+    juce::String state = saved.trim();
+    if (state.startsWithIgnoreCase("fs")) state = state.fromFirstOccurrenceOf(" ", false, false);
+    if (state.isEmpty()) return;
+    const auto before = w.getBounds();
+    if (! w.restoreWindowStateFromString(state)) return;
+    if (! w.isResizable())   // 固定サイズのエディタは大きさを変えると崩れるので位置だけ
+        w.setBounds(w.getX(), w.getY(), before.getWidth(), before.getHeight());
+    auto onScreen = juce::Desktop::getInstance().getDisplays().getRectangleList(true);
+    onScreen.clipTo(w.getBounds());
+    const auto visible = onScreen.getBounds();
+    if ((juce::int64) visible.getWidth() * visible.getHeight() * 2
+            < (juce::int64) w.getWidth() * w.getHeight())
+        w.setBounds(before);
 }
 
 void MainComponent::openLyricsWindow()

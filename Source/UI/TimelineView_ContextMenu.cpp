@@ -173,6 +173,11 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                             ! running && rcRef.clip->getAra().isRendered() && renderAraClip != nullptr);
             araMenu.addItem(603, tr(u8"解除 (元の音に戻す)"), ! running);
         }
+        else if (rcRef.track != nullptr && rcRef.lane != rcRef.track->getLane(rcRef.track->getPlayLaneIndex()))
+        {
+            // ARA は再生するレーンのクリップだけ扱う (テイクは採用すると ARA ごと移る)
+            araMenu.addItem(697, tr(u8"テイクレーンでは使えません (テイクを採用してから適用してください)"), false);
+        }
         else if (araChoices.empty())
         {
             araMenu.addItem(699, tr(u8"ARA 対応プラグインがありません (プラグインの管理 →「全て再スキャン」)"), false);
@@ -182,7 +187,9 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
             for (int i = 0; i < (int) araChoices.size() && i < 80; ++i)
                 araMenu.addItem(610 + i, araChoices[(size_t) i].second, ! running);
         }
-        if (running && (clipAra || ! araChoices.empty()))
+        const bool onTakeLane = rcRef.track != nullptr
+                             && rcRef.lane != rcRef.track->getLane(rcRef.track->getPlayLaneIndex());
+        if (running && (clipAra || (! araChoices.empty() && ! onTakeLane)))
         {
             araMenu.addSeparator();
             araMenu.addItem(698, tr(u8"再生中は変更できません (停止してから操作してください)"), false);
@@ -588,6 +595,8 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         auto ara = r.clip->getAra();
         if (result >= 610)
         {
+            // 複数選択にテイクレーンのクリップが混ざっていても、再生するレーンのものだけに適用
+            if (r.track == nullptr || r.lane != r.track->getLane(r.track->getPlayLaneIndex())) continue;
             if (trackHasOtherAra(r.track, applyId)) { skippedOther = true; continue; }
             ara.pluginId = applyId;
             ara.bypass = false;

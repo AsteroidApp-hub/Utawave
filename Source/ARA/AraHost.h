@@ -3,6 +3,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <map>
 #include "../AppSettings.h"
 
 class PluginManager;
@@ -59,6 +60,8 @@ public:
 
     // 再生に使う ARA クリップの元音声の解析が終わっていなければ true (書き出し前の確認用)
     bool isAnalysisPending();
+    // 解析中の音声ファイル (絶対パス → 進み具合 0..1・プラグインが知らせてこなければ -1)
+    std::map<juce::String, float> getAnalysingFiles();
 
     // 1 クリップの ARA の音 (修正済み) を 32bit float WAV に書き出す。sync 済みであること。
     // 失敗したら false + err (ユーザー向け文言)。message thread 専用

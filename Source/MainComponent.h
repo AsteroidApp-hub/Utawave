@@ -193,6 +193,8 @@ private:
         ~PluginEditorWindow() override;
         void closeButtonPressed() override;
         juce::AudioPluginInstance* getPlugin() const { return &plugin; }
+        // 窓が閉じられる直前 (× / 開き直し / プロジェクト遷移 / 終了の全経路)。位置の記憶用
+        std::function<void(PluginEditorWindow&)> onWillDestroy;
     private:
         // ウィンドウのリサイズ制約をプラグインエディタ側の constrainer へ委譲し、タイトルバー等の
         // 枠分を加味する (JUCE 公式 AudioPluginHost と同じ作法・Melodyne 等の可変エディタ用)。
@@ -266,6 +268,9 @@ private:
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricsWindow)
     };
     std::unique_ptr<LyricsWindow> lyricsWindow;
+    // 保存した位置/大きさ (getWindowStateAsString 形式) で窓を置く。半分以上が画面外
+    // (ディスプレイを外した等) や未保存ならそのまま (呼び出し前の配置 = 中央)
+    static void placeWindowFromState(juce::ResizableWindow& w, const juce::String& state);
     void openLyricsWindow();
     void toggleLyricsWindow();   // 開いていれば閉じる / 閉じていれば開く (ステータスバー用)
     void closeLyricsWindow();    // 位置/大きさを appPrefs へ保存してから閉じる
@@ -572,6 +577,7 @@ private:
     PluginManager     pluginManager;
     // ARA (Melodyne 等) のクリップ単位の適用。pluginManager / trackManager より後に宣言 = 先に破棄
     AraHost           araHost { pluginManager, trackManager };
+    int               araAnalysisTick { 0 };   // 解析中表示の更新間隔 (timerCallback)
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<GlobalKeyMonitor> globalKeyMonitor;
 

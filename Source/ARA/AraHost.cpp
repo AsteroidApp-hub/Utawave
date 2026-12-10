@@ -149,6 +149,7 @@ struct FileSource
     int64 length { 0 };
     double sampleRate { 0.0 };
     int   channels { 0 };
+    float analysisProgress { -1.0f };   // プラグインが知らせてきた解析の進み具合 (0..1・未通知は -1)
     std::unique_ptr<AHM::AudioSource> source;
     using Converter = AHM::ConversionFunctions<FileSource*, ARA::ARAAudioSourceHostRef>;
 };
@@ -187,6 +188,7 @@ struct TrackAra
 struct AraStats
 {
     std::atomic<int> readersCreated { 0 }, readerOpenFailures { 0 }, reads { 0 }, readFailures { 0 };
+    std::atomic<int> clonesStored { 0 }, clonesRestored { 0 }, cloneFailures { 0 };
 };
 AraStats& araStats() { static AraStats s; return s; }
 
@@ -388,6 +390,25 @@ private:
 // weak_ptr が切れるだけで安全
 using TransportRequestsPtr = std::shared_ptr<AraHost::TransportRequests>;
 
+// プラグインからの解析の進み具合の通知 (notifyModelUpdates の中 = message thread で届く)
+class ModelUpdates final : public ARA::Host::ModelUpdateControllerInterface
+{
+public:
+    void notifyAudioSourceAnalysisProgress(ARA::ARAAudioSourceHostRef ref, ARA::ARAAnalysisProgressState state,
+                                           float value) noexcept override
+    {
+        if (auto* fs = FileSource::Converter::fromHostRef(ref))
+            fs->analysisProgress = (state == ARA::kARAAnalysisProgressCompleted) ? 1.0f : juce::jlimit(0.0f, 1.0f, value);
+    }
+    void notifyAudioSourceContentChanged(ARA::ARAAudioSourceHostRef, const ARA::ARAContentTimeRange*,
+                                         ARA::ContentUpdateScopes) noexcept override {}
+    void notifyAudioModificationContentChanged(ARA::ARAAudioModificationHostRef, const ARA::ARAContentTimeRange*,
+                                               ARA::ContentUpdateScopes) noexcept override {}
+    void notifyPlaybackRegionContentChanged(ARA::ARAPlaybackRegionHostRef, const ARA::ARAContentTimeRange*,
+                                            ARA::ContentUpdateScopes) noexcept override {}
+    void notifyDocumentDataChanged() noexcept override {}
+};
+
 class Playback final : public ARA::Host::PlaybackControllerInterface
 {
 public:
@@ -454,6 +475,10 @@ struct Doc
     std::map<Track*, std::unique_ptr<TrackAra>>         tracks;
     MemoryBlock pendingArchive;
     std::string pendingArchiveId;
+    // 別のトラックの同じファイルの修正を、新しく作る修正へ引き継ぐ用 (mods と同じ key)。
+    // 書き出しは編集の外、読み込みは修正を作った直後 (編集の中) に行う決まりのため 2 段階
+    struct PendingClone { MemoryBlock data; std::string fromPid; };
+    std::map<juce::String, PendingClone> pendingClones;
 
     ARA::Host::DocumentController& controller() { return dc->getDocumentController(); }
 };
@@ -553,7 +578,7 @@ struct AraHost::Impl
         doc->dc = ARAHostDocumentController::create(factory, "Utawave",
                                                     std::make_unique<AudioAccess>(),
                                                     std::move(archiving), std::move(content),
-                                                    nullptr,
+                                                    std::make_unique<ModelUpdates>(),
                                                     std::make_unique<Playback>(transport));
         if (doc->dc == nullptr)
         {
@@ -689,9 +714,62 @@ struct AraHost::Impl
             AHM::ConversionFunctions<ModEntry*, ARA::ARAAudioModificationHostRef>::toHostRef(me.get()),
             doc.controller(), *src.source, props);
 
+        // 別のトラックから移した/コピーしたクリップ: その修正内容を引き継ぐ (以後は別々に直せる)
+        if (auto pc = doc.pendingClones.find(key); pc != doc.pendingClones.end())
+        {
+            const char* fromIds[] = { pc->second.fromPid.c_str() };
+            const char* toIds[]   = { me->pid.c_str() };
+            auto filter = juce::makeARASizedStruct(&ARA::ARARestoreObjectsFilter::audioModificationCurrentIDs);
+            filter.documentData = ARA::kARAFalse;
+            filter.audioModificationIDsCount   = 1;
+            filter.audioModificationArchiveIDs = fromIds;
+            filter.audioModificationCurrentIDs = toIds;
+            const auto* f = doc.factory.get();
+            doc.archiving->archiveId = (f != nullptr && f->documentArchiveID != nullptr) ? f->documentArchiveID : "";
+            const bool ok = doc.controller().restoreObjectsFromArchive(Archiving::ReaderConv::toHostRef(&pc->second.data), &filter);
+            (ok ? araStats().clonesRestored : araStats().cloneFailures)++;
+            doc.archiving->archiveId.clear();
+            doc.pendingClones.erase(pc);
+        }
+
         auto* raw = me.get();
         doc.mods.emplace(key, std::move(me));
         return raw;
+    }
+
+    // syncTrackRegions の前 (編集の外) に呼ぶ: このトラックでまだ修正が無いファイルについて、
+    // 別のトラックに同じファイルの修正があればその内容を書き出しておく (ensureMod が引き継ぐ)
+    void prepareClones(Doc& doc, TrackAra& ta, const std::vector<AudioClip*>& clips)
+    {
+        if (doc.pendingArchive.getSize() > 0) return;   // 読み込み直後は保存データの復元に任せる
+        for (auto* c : clips)
+        {
+            const auto path = c->getFile().getFullPathName();
+            const auto key = ta.uid + "|" + path;
+            if (doc.mods.count(key) != 0 || doc.pendingClones.count(key) != 0) continue;
+            ModEntry* from = nullptr;
+            for (auto& [k, m] : doc.mods)
+                if (m->source != nullptr && m->source->file == c->getFile() && m->mod != nullptr) { from = m.get(); break; }
+            if (from == nullptr) continue;
+
+            ARA::ARAAudioModificationRef refs[] = { from->mod->getPluginRef() };
+            auto filter = juce::makeARASizedStruct(&ARA::ARAStoreObjectsFilter::audioModificationRefs);
+            filter.documentData = ARA::kARAFalse;
+            filter.audioModificationRefsCount = 1;
+            filter.audioModificationRefs = refs;
+            MemoryOutputStream out;
+            if (! doc.controller().storeObjectsToArchive(Archiving::WriterConv::toHostRef(&out), &filter)
+                || out.getDataSize() == 0)
+            {
+                araStats().cloneFailures++;
+                continue;
+            }
+            araStats().clonesStored++;
+            Doc::PendingClone pc;
+            pc.data.append(out.getData(), out.getDataSize());
+            pc.fromPid = from->pid;
+            doc.pendingClones[key] = std::move(pc);
+        }
     }
 
     static ARA::ARAPlaybackRegionProperties regionProps(Doc& doc, TrackAra& ta, const RegionEntry& re)
@@ -833,9 +911,7 @@ struct AraHost::Impl
             if (t == nullptr || t->isMidiTrack() || t->isClickTrack() || t->isFolderTrack()
                 || t->isAppCaptureTrack())
                 continue;
-            int playLane = 0;
-            for (int li = 1; li < t->getLaneCount(); ++li)
-                if (t->getLane(li) != nullptr && t->getLane(li)->soloed) { playLane = li; break; }
+            const int playLane = t->getPlayLaneIndex();
             auto* lane = (t->getLaneCount() > 0) ? t->getLane(playLane) : nullptr;
             if (lane == nullptr) continue;
 
@@ -891,8 +967,10 @@ struct AraHost::Impl
                     track->setClipRenderer(ta->renderer);
                     rendererChanged = true;
                 }
+                prepareClones(*doc, *ta, clips);
                 syncTrackRegions(*doc, *ta, clips);
             }
+            doc->pendingClones.clear();   // 使われなかった分 (ファイルを読めなかった等) は捨てる
 
             pruneMissingSources(*doc);
             // プラグインが溜めた更新 (解析の進み具合など) を受け取る。ARA ではホストが
@@ -1025,7 +1103,9 @@ struct AraHost::Impl
         juce::String out;
         auto& st = araStats();
         out << "readers=" << st.readersCreated.load() << " openFail=" << st.readerOpenFailures.load()
-            << " reads=" << st.reads.load() << " readFail=" << st.readFailures.load();
+            << " reads=" << st.reads.load() << " readFail=" << st.readFailures.load()
+            << " clonesStored=" << st.clonesStored.load() << " clonesRestored=" << st.clonesRestored.load()
+            << " cloneFail=" << st.cloneFailures.load();
         for (auto& [pid, doc] : docs)
         {
             out << "\n[" << doc->desc.name << "] sources=" << (int) doc->sources.size()
@@ -1067,6 +1147,28 @@ struct AraHost::Impl
                     return true;
         }
         return false;
+    }
+
+    // 解析中の音声ファイル (絶対パス → 進み具合 0..1・不明は -1)。クリップの表示用
+    std::map<juce::String, float> analysingFiles()
+    {
+        std::map<juce::String, float> out;
+        for (auto& [pid, doc] : docs)
+        {
+            if (doc->dc == nullptr) continue;
+            doc->controller().notifyModelUpdates();
+            std::set<FileSource*> used;
+            for (auto& [t, ta] : doc->tracks)
+                for (auto& [c, re] : ta->regions)
+                    if (re->mod != nullptr) used.insert(re->mod->source);
+            for (auto* fs : used)
+                if (fs->source != nullptr
+                    && doc->controller().isAudioSourceContentAnalysisIncomplete(
+                           fs->source->getPluginRef(), ARA::kARAContentTypeNotes))
+                    out[fs->file.getFullPathName()] = (fs->analysisProgress >= 0.0f && fs->analysisProgress < 1.0f)
+                                                          ? fs->analysisProgress : -1.0f;
+        }
+        return out;
     }
 
     // 1 クリップの ARA の音を WAV に書き出す。そのクリップの region だけを持つ使い捨ての
@@ -1233,6 +1335,7 @@ void AraHost::clear() { impl->clearAll(); impl->pendingArchives.clear(); }
 bool AraHost::saveArchives(const juce::File& d) { return impl->saveArchives(d); }
 void AraHost::loadArchives(const juce::File& d) { impl->loadArchives(d); }
 bool AraHost::isAnalysisPending() { return impl->analysisPending(); }
+std::map<juce::String, float> AraHost::getAnalysingFiles() { return impl->analysingFiles(); }
 bool AraHost::renderClipToFile(Track* t, AudioClip* c, const juce::File& f, double sr, int bs, juce::String& err)
 {
     return impl->renderClip(t, c, f, sr, bs, err);
@@ -1255,6 +1358,7 @@ void AraHost::clear() {}
 bool AraHost::saveArchives(const juce::File&) { return true; }
 void AraHost::loadArchives(const juce::File&) {}
 bool AraHost::isAnalysisPending() { return false; }
+std::map<juce::String, float> AraHost::getAnalysingFiles() { return {}; }
 bool AraHost::renderClipToFile(Track*, AudioClip*, const juce::File&, double, int, juce::String& err)
 {
     err = "ARA is not available in this build";

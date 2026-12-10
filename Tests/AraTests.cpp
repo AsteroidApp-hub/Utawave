@@ -737,10 +737,13 @@ private:
 
         // 解析待ち (message thread で同期を回す)
         juce::String status;
+        bool sawAnalysing = false;
+        float maxProgress = -1.0f;
         for (int i = 0; i < 300; ++i)   // 最大 ~15 秒
         {
             juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
             host.sync(set, kSR, kBlock);
+            for (auto& [f, p] : host.getAnalysingFiles()) { sawAnalysing = true; maxProgress = juce::jmax(maxProgress, p); }
             status = host.getDebugStatus();
             if (status.contains("notesAnalysisIncomplete=0") && ! status.contains("reads=0 ")) break;
         }
@@ -748,6 +751,8 @@ private:
         expect(! status.contains("reads=0 "), "plug-in read audio samples");
         expect(status.contains("readFail=0"), "no read failures");
         expect(status.contains("notesAnalysisIncomplete=0"), "analysis finished");
+        logMessage("analysing seen=" + juce::String(sawAnalysing ? 1 : 0) + " max progress=" + juce::String(maxProgress, 2));
+        expect(host.getAnalysingFiles().empty(), "nothing is listed as analysing once analysis finished");
 
         // 再生でプラグインの音が出るか
         s.start();
@@ -757,6 +762,60 @@ private:
         const float during = maxAbs(out, (size_t) (kSR * 0.8), out.size());
         logMessage("peak before clip=" + juce::String(before) + " during clip=" + juce::String(during));
         expect(during > 0.01f, "plug-in renders the clip while playing");
+
+        // 別のトラックへ移した/コピーしたクリップは、元のトラックの修正内容を引き継ぐ
+        {
+            auto* t2 = s.tm->addTrack("Vox copy");
+            auto* cc = t2->addClip(wav, 0.5, 4.0);
+            cc->setAra(makeAra(pid));
+            host.sync(set, kSR, kBlock);
+            const auto st = host.getDebugStatus();
+            logMessage("clone status: " + st.upToFirstOccurrenceOf("\n", false, false));
+            expect(st.contains("clonesStored=1") && st.contains("clonesRestored=1") && st.contains("cloneFail=0"),
+                   "the other track's modification is cloned into the new track's modification");
+            expect(t2->getClipRenderer() != nullptr, "the copy track gets its own renderer");
+            cc->setAra({});
+            host.sync(set, kSR, kBlock);
+        }
+
+        // 計測: 再生中に region を足す (分割/貼り付け相当) と、プラグインを止めて準備し直す時間
+        {
+            auto* c2 = t->addClip(wav, 5.0, 1.0);
+            c2->setAra(makeAra(pid));
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            host.sync(set, kSR, kBlock);
+            const auto t1 = juce::Time::getMillisecondCounterHiRes();
+            logMessage("TIMING add region while playing: " + juce::String(t1 - t0, 2) + " ms");
+            c2->setAra({});   // ARA を外す = region を外す (削除と同じ経路)
+            const auto t2 = juce::Time::getMillisecondCounterHiRes();
+            host.sync(set, kSR, kBlock);
+            const auto t3 = juce::Time::getMillisecondCounterHiRes();
+            logMessage("TIMING remove region while playing: " + juce::String(t3 - t2, 2) + " ms");
+
+            // 音のへこみ: クリップの途中 (2.0s) から 0.4s 流し、途中で region の追加/削除を挟む。
+            // ブロックごとの RMS を並べて落ち込みを見る
+            auto rmsRun = [&](bool withChange)
+            {
+                s.engine.setPosition(2.0);
+                juce::String line;
+                for (int b = 0; b < 40; ++b)
+                {
+                    if (withChange && b == 10)
+                    {
+                        auto* c3 = t->addClip(wav, 6.0, 1.0);
+                        c3->setAra(makeAra(pid));
+                        host.sync(set, kSR, kBlock);
+                    }
+                    auto blk = captureL(s.engine, 1);
+                    double sum = 0.0;
+                    for (auto v : blk) sum += (double) v * v;
+                    line << juce::String(std::sqrt(sum / (double) blk.size()), 3) << " ";
+                }
+                return line;
+            };
+            logMessage("RMS no change : " + rmsRun(false));
+            logMessage("RMS add@b10   : " + rmsRun(true));
+        }
 
         // 停止中も再生役を回す (位置を伝える)。停止直後の数 ms はプラグインのフェードアウトで、
         // それ以降はクリップの音が鳴らない

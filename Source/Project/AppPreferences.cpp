@@ -86,6 +86,7 @@ AppPreferences AppPreferences::load()
         p.lyricsFontSize     = juce::jlimit(12, 96,
             xml->getIntAttribute("lyricsFontSize", p.lyricsFontSize));
         p.lyricsWindowState  = xml->getStringAttribute("lyricsWindowState", p.lyricsWindowState);
+        p.araEditorWindowState = xml->getStringAttribute("araEditorWindowState", p.araEditorWindowState);
         p.uiScale            = juce::jlimit(minUiScale, maxUiScale,
             xml->getDoubleAttribute("uiScale", p.uiScale));
         p.uiScaleUserSet     = xml->getBoolAttribute("uiScaleUserSet", p.uiScaleUserSet);
@@ -123,6 +124,7 @@ bool AppPreferences::save() const
     xml.setAttribute("midiInputDevice", midiInputDevice);
     xml.setAttribute("lyricsFontSize", lyricsFontSize);
     xml.setAttribute("lyricsWindowState", lyricsWindowState);
+    xml.setAttribute("araEditorWindowState", araEditorWindowState);
     xml.setAttribute("uiScale", uiScale);
     xml.setAttribute("uiScaleUserSet", uiScaleUserSet);
     const bool ok = xml.writeTo(getStoreFile());

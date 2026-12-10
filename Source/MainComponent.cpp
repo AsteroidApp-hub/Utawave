@@ -464,6 +464,17 @@ MainComponent::MainComponent()
         {
             closePluginEditorFor(inst);   // 二重に開かない (開いていれば前面へ出し直す)
             showPluginEditorWindow(*inst);
+            // 前回の位置/大きさで開き、閉じる時に覚える (ARA の編集画面はどのトラックでも共通)
+            for (auto* w : pluginEditorWindows)
+            {
+                if (w == nullptr || w->getPlugin() != inst) continue;
+                placeWindowFromState(*w, appPrefs.araEditorWindowState);
+                w->onWillDestroy = [this](PluginEditorWindow& win)
+                {
+                    appPrefs.araEditorWindowState = win.getWindowStateAsString();
+                    appPrefs.save();
+                };
+            }
             araHost.selectForEditor(t, clip);   // 表示するクリップを伝える (窓を開いた後)
         }
     };
@@ -1235,6 +1246,9 @@ void MainComponent::timerCallback()
     // 再生役を使っているので止めない (region の付け外しでプラグインを止めると音が欠ける)
     if (! exportInProgress && araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
         audioEngine.invalidatePlayback();
+    // 解析中のクリップに「解析中 n%」を出す (4 tick = 0.2 秒ごとで十分)
+    if (! exportInProgress && (++araAnalysisTick % 4) == 0)
+        timelineView.setAraAnalysing(araHost.getAnalysingFiles());
 
     // Metering: アイドル時 (再生/録音/入力モニターのいずれも無し) はメーター計算を省く。
     // 直後の数 tick は猶予として計算を続け、メーターが無音まで滑らかに減衰してから止める。

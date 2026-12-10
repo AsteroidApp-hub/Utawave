@@ -261,6 +261,19 @@ public:
     std::function<bool()> isTransportRunning;
     // ARA レンダー: クリップの修正済みの音を書き出したファイルを返す (失敗は空 File + err)
     std::function<juce::File(Track*, AudioClip*, juce::String& err)> renderAraClip;
+    // ARA プラグインが解析中の音声ファイル (絶対パス → 進み具合 0..1・不明は -1)。変化した時だけ再描画
+    void setAraAnalysing(std::map<juce::String, float> m)
+    {
+        auto pct = [](const std::map<juce::String, float>& x)
+        {
+            std::map<juce::String, int> r;
+            for (auto& [k, v] : x) r[k] = v < 0.0f ? -1 : juce::roundToInt(v * 100.0f);
+            return r;
+        };
+        if (pct(m) == pct(araAnalysing)) return;
+        araAnalysing = std::move(m);
+        repaint();
+    }
     // MIDI クリップを破棄する直前に通知 (開いているピアノロールを閉じる等)
     std::function<void(class MidiClip* /*clip*/)> onMidiClipWillBeRemoved;
     // MIDI クリップのシーケンス内容がタイムライン側の編集 (クォンタイズ等) で書き換わった時の
@@ -481,6 +494,7 @@ public:
     { editBeforeChangeCb = std::move(cb); }
 
 private:
+    std::map<juce::String, float> araAnalysing;   // setAraAnalysing (ARA の解析中ファイル)
     // ルーラー高さ: ruler の表示状態から動的に決まる
     int rulerHeight() const { return ruler.getDesiredHeight(); }
     static constexpr int scrollBarSize { 12 };
