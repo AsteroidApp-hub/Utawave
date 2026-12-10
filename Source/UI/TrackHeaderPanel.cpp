@@ -705,7 +705,6 @@ void TrackHeaderPanel::refresh()
         view->setVuReferenceLevel(vuReferenceLevel);
         view->setLoudnessTargetLufs(loudnessTargetLufs);
         view->setMidiRecAvailable(midiInputAvailable);
-        view->setHighlightUsedTakes(highlightUsedTakes);
         view->refresh();
         // パネル側でドラッグ&ドロップ並び替えを処理するため、view のマウスイベント
         // (子コンポーネント含む) を転送
@@ -768,14 +767,6 @@ void TrackHeaderPanel::setMidiInputAvailable(bool v)
     midiInputAvailable = v;
     for (auto& hv : headerViews)
         hv->setMidiRecAvailable(v);
-}
-
-void TrackHeaderPanel::setHighlightUsedTakes(bool v)
-{
-    if (highlightUsedTakes == v) return;
-    highlightUsedTakes = v;
-    for (auto& hv : headerViews)
-        hv->setHighlightUsedTakes(v);
 }
 
 void TrackHeaderPanel::setScrollY(int y)

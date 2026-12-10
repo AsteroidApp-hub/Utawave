@@ -1029,7 +1029,7 @@ void MainComponent::showPreferences()
         appPrefs.save();
         timelineView.setSwipeCompEnabled(v);
     };
-    // 採用中テイクの強調表示 (アプリ全体設定)。即時保存 + タイムライン/ヘッダへ即反映
+    // 採用中テイクの強調表示 (アプリ全体設定)。即時保存 + タイムラインへ即反映
     dlg->usedTakeBtn.setToggleState(appPrefs.highlightUsedTakes, juce::dontSendNotification);
     dlg->onUsedTakeChanged = [this](bool v) {
         appPrefs.highlightUsedTakes = v;

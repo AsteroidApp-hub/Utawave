@@ -1073,10 +1073,11 @@ void TimelineView::drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane,
                                         juce::jmax(2, x2 - x1), laneBounds.getHeight() - 2 };
             if (!rect.intersects(clipBounds)) continue;
 
-            g.setColour(AppColours::takeInUse.withAlpha(0.14f));
+            g.setColour(AppColours::takeInUse.withAlpha(0.07f));
             g.fillRect(rect);
-            g.setColour(AppColours::takeInUse.withAlpha(0.95f));
-            g.fillRect(rect.withHeight(3));
+            g.setColour(AppColours::takeInUse.withAlpha(0.55f));
+            g.fillRect(rect.withHeight(2));
+            g.setColour(AppColours::takeInUse.withAlpha(0.45f));
             g.drawRect(rect, 1);
         }
     }
