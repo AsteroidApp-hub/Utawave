@@ -581,6 +581,7 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
 
     std::vector<EditActions::ClipState> before, after;
     bool skippedOther = false;
+    ClipRef appliedRef;   // 適用したクリップ (右クリックしたものを優先) → 適用後に編集画面を開く
     for (auto& r : targets)
     {
         if (! clipStillExists(r.clip)) continue;
@@ -605,6 +606,8 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         EditActions::ClipState b; b.capture(r.clip); before.push_back(b);
         r.clip->setAra(ara);
         EditActions::ClipState a; a.capture(r.clip); after.push_back(a);
+        if (result >= 610 && (! appliedRef.valid() || r.clip == rcRef.clip))
+            appliedRef = r;
     }
 
     if (! before.empty() && undoManager)
@@ -618,6 +621,10 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         editChangeCb();
     }
     repaint();
+
+    // プラグインを選んだらそのまま編集画面を開く (ダブルクリックしなくても読み込みが始まる)
+    if (appliedRef.valid() && onOpenAraEditor)
+        onOpenAraEditor(appliedRef.track, appliedRef.clip);
 
     if (skippedOther)
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()
