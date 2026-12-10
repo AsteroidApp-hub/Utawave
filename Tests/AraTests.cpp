@@ -70,9 +70,15 @@ class FakeRenderer : public ExternalClipRenderer
 public:
     FakeRenderer(float v, int lat) : value(v), latency(lat) {}
     void prepareIfNeeded(double sr, int bs) override { preparedSr = sr; preparedBs = bs; ++prepareCalls; }
-    bool renderBlock(juce::AudioBuffer<float>& out, int n, juce::AudioPlayHead*) noexcept override
+    bool renderBlock(juce::AudioBuffer<float>& out, int n, juce::AudioPlayHead* ph) noexcept override
     {
         ++renderCalls;
+        if (ph != nullptr)
+            if (auto pos = ph->getPosition())
+            {
+                lastPlaying = pos->getIsPlaying();
+                if (auto t = pos->getTimeInSeconds()) lastTimeSec = *t;
+            }
         for (int c = 0; c < out.getNumChannels(); ++c)
             juce::FloatVectorOperations::add(out.getWritePointer(c), value, n);
         return true;
@@ -85,6 +91,8 @@ public:
     int    preparedBs { 0 };
     int    prepareCalls { 0 };
     std::atomic<int> renderCalls { 0 };
+    bool   lastPlaying { true };
+    double lastTimeSec { -1.0 };
 };
 
 bool writeMonoConstWav(const juce::File& f, int numSamples, float value)
@@ -148,6 +156,7 @@ public:
         testEngineSkipsAraClips();
         testEngineBypassPlaysOriginal();
         testEngineRendererLatencyInPdc();
+        testEngineStoppedTellsPosition();
         testMusicMath();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
@@ -428,6 +437,36 @@ private:
         expect(approxEq(maxAbs(out, lat + 8, out.size()), 0.5, 1e-4), "then plays normally");
     }
 
+    void testEngineStoppedTellsPosition()
+    {
+        beginTest("engine: while stopped the renderer still runs and sees the current position (not playing)");
+        auto wav = tempDir.getChildFile("eng_d.wav");
+        expect(writeMonoConstWav(wav, (int) kSR * 2, 0.5f), "write");
+
+        Scene s;
+        auto* t = s.addConstTrack(wav, 1.0);
+        t->getLane(0)->clips[0]->setAra(makeAra("fake"));
+        auto r = std::make_shared<FakeRenderer>(0.0f, 0);
+        t->setClipRenderer(r);
+        s.start();
+        s.engine.play();
+        captureL(s.engine, 4);
+        expect(r->lastPlaying, "playing while playing");
+        s.engine.stop();
+        s.engine.setPosition(0.25);   // 停止後に戻った位置
+        const int before = r->renderCalls.load();
+        auto out = captureL(s.engine, 2);
+        expect(r->renderCalls.load() > before, "renderer is called while stopped");
+        expect(! r->lastPlaying, "stopped transport is reported");
+        expect(approxEq(r->lastTimeSec, 0.25, 1e-6), "the returned position is reported");
+        expect(maxAbs(out, 0, out.size()) < 1.0e-6f, "stopped: the original clip is not played");
+
+        t->setMuted(true);
+        s.engine.setPosition(0.5);
+        captureL(s.engine, 1);
+        expect(approxEq(r->lastTimeSec, 0.5, 1e-6), "muted track still gets the position");
+    }
+
     void testMusicMath()
     {
         beginTest("AraMusicMath: tempo map and bar signatures in quarters");
@@ -588,6 +627,15 @@ private:
         const float during = maxAbs(out, (size_t) (kSR * 0.8), out.size());
         logMessage("peak before clip=" + juce::String(before) + " during clip=" + juce::String(during));
         expect(during > 0.01f, "plug-in renders the clip while playing");
+
+        // 停止中も再生役を回す (位置を伝える)。停止直後の数 ms はプラグインのフェードアウトで、
+        // それ以降はクリップの音が鳴らない
+        s.engine.stop();
+        s.engine.setPosition(1.5);
+        auto stopped = captureL(s.engine, (int) (kSR * 0.5 / kBlock));
+        const float afterFade = maxAbs(stopped, (size_t) kBlock, stopped.size());
+        logMessage("peak while stopped (after the first block)=" + juce::String(afterFade));
+        expect(afterFade < 1.0e-4f, "plug-in is silent while stopped");
         host.clear();
     }
 };

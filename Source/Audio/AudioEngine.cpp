@@ -2920,18 +2920,27 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                          /*looping*/ false, 0.0, 0.0);
             for (auto& [tidx, trk] : snap->clipTracks)
             {
-                if (trk == nullptr || trk->isMuted()) continue;
+                if (trk == nullptr) continue;
                 if (tidx < 0 || tidx >= (int) snap->trackBuffers.size()) continue;
                 auto& chain = trk->getPluginChain();
-                if (chain.getActivePluginCountAtomic() == 0) continue;   // プラグイン無し = 触らない
-                if (monActive && &chain == monChain) continue;           // モニタ経路で処理済み (二重処理回避)
-                if (!chain.isPreparedFor(currentSampleRate, currentBufferSize)) continue;  // 未 prepare は安全にスキップ
+                // ARA (Melodyne 等) の再生役も停止中に回す: 停止後に戻った再生位置をプラグインへ
+                // 伝える (回さないとプラグイン側の再生バーが止めた位置に残る) + ノートクリックの試聴音
+                auto* araR = tidx < (int) snap->clipRenderers.size()
+                                 ? snap->clipRenderers[(size_t) tidx].get() : nullptr;
+                const bool chainOk = chain.getActivePluginCountAtomic() > 0       // プラグイン無し = 触らない
+                                  && ! (monActive && &chain == monChain)          // モニタ経路で処理済み (二重処理回避)
+                                  && chain.isPreparedFor(currentSampleRate, currentBufferSize);  // 未 prepare は安全にスキップ
+                if (araR == nullptr && ! chainOk) continue;
 
                 auto& buf = snap->trackBuffers[(size_t) tidx];   // 停止中は未使用のスクラッチを流用
                 buf.setSize(2, numSamples, false, false, true);
                 buf.clear();                                     // 無音入力 (プラグインの自前生成音のみ拾う)
+                if (araR != nullptr)
+                    araR->renderBlock(buf, numSamples, &playHead);
+                if (trk->isMuted()) continue;                    // ミュートは位置だけ伝えて鳴らさない
                 emptyMidi.clear();
-                chain.processBlock(buf, emptyMidi, &playHead);
+                if (chainOk)
+                    chain.processBlock(buf, emptyMidi, &playHead);
 
                 // トラックの Vol/Pan を反映して出力へ (synth プレビューと同じ扱い・マスターは通さない)
                 const float vol  = juce::Decibels::decibelsToGain(trk->getVolume(), -60.0f);
