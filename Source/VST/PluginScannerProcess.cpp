@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PluginScannerProcess.h"
+#include <cstdlib>
 
 #include <mutex>
 #include <condition_variable>
@@ -47,8 +48,10 @@ private:
 
     void handleConnectionLost() override
     {
-        // 親が終了/キャンセルした → 自分も終了
-        juce::JUCEApplicationBase::quit();
+        // 親が終了/キャンセルした → 自分も終了。後片付け (静的オブジェクトの破棄) をせず即終了する:
+        // 読み込んだプラグインの終了処理 (ライセンス部品等) がプロセス終了時に落ちることがあり、
+        // そのたびに OS のクラッシュ報告が出るため。結果は送信済みで保存するものは無い
+        std::_Exit(0);
     }
 
     void handleAsyncUpdate() override
