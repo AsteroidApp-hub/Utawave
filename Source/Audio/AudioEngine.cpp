@@ -806,6 +806,7 @@ void AudioEngine::preparePlayback(TrackManager& tm)
             pc.fileSampleRate = sharedReader->sampleRate;
             pc.reader         = sharedReader;
             pc.voice          = voice;
+            pc.externallyRendered = clip->getAra().isRendered() && track->getClipRenderer() != nullptr;
             newClips.push_back(std::move(pc));
         }
     }
@@ -981,6 +982,16 @@ void AudioEngine::preparePlayback(TrackManager& tm)
         lst.push_back(ci);
     }
 
+    // ARA の再生役をトラック別に載せる (準備もここで済ませる = message thread)。
+    snap->clipRenderers.assign((size_t)tm.getTrackCount(), nullptr);
+    for (int ti = 0; ti < tm.getTrackCount(); ++ti)
+        if (auto r = tm.getTrack(ti)->getClipRenderer())
+        {
+            if (currentSampleRate > 0.0 && currentBufferSize > 0)
+                r->prepareIfNeeded(currentSampleRate, currentBufferSize);
+            snap->clipRenderers[(size_t)ti] = std::move(r);
+        }
+
     // 次回 preparePlayback で流用するため、実際に使った reader だけを pool に残す
     // (もう参照されないファイルのハンドルは解放される)。
     // キーは (トラック, ファイル) 単位 (上の clip ループと一致させること)。同一ファイルを複数
@@ -1152,6 +1163,8 @@ void AudioEngine::preparePlayback(TrackManager& tm)
                 auto* tr = (ti < nTracks) ? tm.getTrack(ti) : nullptr;
                 if (!tr) continue;
                 trackLats[(size_t)ti] = tr->getPluginChain().getTotalLatencySamples();
+                if (ti < (int)snap->clipRenderers.size() && snap->clipRenderers[(size_t)ti])
+                    trackLats[(size_t)ti] += snap->clipRenderers[(size_t)ti]->getLatencySamples();
             }
             std::vector<int> totalLats((size_t)(maxIdx + 1), 0);
             for (int ti = 0; ti <= maxIdx; ++ti)
@@ -2616,8 +2629,14 @@ void AudioEngine::renderActiveTrack(PlaybackSnapshot& snap, int ai,
     auto& scratch = snap.clipScratch[(size_t) tidx];
     if (tidx < (int) snap.clipsByTrack.size())
         for (int ci : snap.clipsByTrack[(size_t) tidx])
-            renderClip(snap.clips[(size_t) ci], trackBuf, scratch, posStart, numSamples,
-                       /*preFader*/ true, /*allowStreaming*/ true);
+            if (! snap.clips[(size_t) ci].externallyRendered)
+                renderClip(snap.clips[(size_t) ci], trackBuf, scratch, posStart, numSamples,
+                           /*preFader*/ true, /*allowStreaming*/ true);
+
+    // ARA: プラグインが鳴らすクリップの音をここで足す (INS チェーンの前 = クリップ音と同じ位置)。
+    if (tidx < (int) snap.clipRenderers.size())
+        if (auto* r = snap.clipRenderers[(size_t) tidx].get())
+            r->renderBlock(trackBuf, numSamples, &playHead);
 
     // プラグインチェーン。二重処理ガード (入力モニタ対象トラックは mixInputMonitoring が叩く)。
     auto* track = activeTracks[(size_t) ai];

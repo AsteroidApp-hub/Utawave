@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
+#include "ARA/AraHost.h"
 #include <JuceHeader.h>
 #include "Audio/AudioEngine.h"
 #include "Audio/StreamMirrorOutput.h"
@@ -569,6 +570,8 @@ private:
     AudioFileImporter fileImporter  { audioEngine.getFormatManager() };
     std::unique_ptr<AudioDeviceSettings::AutoSaver> deviceAutoSaver;
     PluginManager     pluginManager;
+    // ARA (Melodyne 等) のクリップ単位の適用。pluginManager / trackManager より後に宣言 = 先に破棄
+    AraHost           araHost { pluginManager, trackManager };
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<GlobalKeyMonitor> globalKeyMonitor;
 

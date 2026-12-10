@@ -596,6 +596,18 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
             juce::Justification::bottomRight);
     }
 
+    // ── ARA バッジ (左下・バイパス中は暗く) ──
+    if (clip.getAra().isActive() && clipRect.getWidth() >= 36 && clipRect.getHeight() >= 28)
+    {
+        auto badge = clipRect.withTrimmedLeft(4).withTrimmedBottom(3).removeFromBottom(13).removeFromLeft(30);
+        const bool byp = clip.getAra().bypass;
+        g.setColour(juce::Colour(0xff7a5aa5).withAlpha(byp ? 0.35f : 0.9f));
+        g.fillRoundedRectangle(badge.toFloat(), 3.0f);
+        TextImageCache::getInstance().drawText(g, "ARA", badge,
+            sharedClipNameFont(), juce::Colours::white.withAlpha(byp ? 0.45f : 0.95f),
+            juce::Justification::centred);
+    }
+
     // ── クリップゲインライン（GAIN ON のときのみ表示） ──
     if (appSettings.showClipGain)
     {

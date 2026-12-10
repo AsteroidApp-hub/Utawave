@@ -174,6 +174,7 @@ target_sources(Utawave PRIVATE
     Source/VST/PluginManager.cpp
     Source/VST/PluginScannerProcess.cpp
     Source/VST/PluginChain.cpp
+    Source/ARA/AraHost.cpp
     Source/MIDI/MidiImporter.cpp
     Source/MIDI/MidiExporter.cpp
     Source/MIDI/MidiImportDialog.cpp

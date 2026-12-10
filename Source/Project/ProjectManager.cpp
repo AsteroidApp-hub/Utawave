@@ -231,6 +231,8 @@ bool ProjectManager::save(const juce::File& projectFile, const State& s)
         trackEl->setAttribute("insertSlotsVisible", tr->isInsertSlotsVisible() ? 1 : 0);
         trackEl->setAttribute("isMidiTrack",     tr->isMidiTrack() ? 1 : 0);
         trackEl->setAttribute("isFolderTrack",   tr->isFolderTrack() ? 1 : 0);
+        if (tr->getAraUid().isNotEmpty())
+            trackEl->setAttribute("araUid", tr->getAraUid());
         if (tr->isFolderTrack())
             trackEl->setAttribute("folderOpen",  tr->isFolderOpen() ? 1 : 0);
         trackEl->setAttribute("isAppTrack",      tr->isAppCaptureTrack() ? 1 : 0);
@@ -331,6 +333,11 @@ bool ProjectManager::save(const juce::File& projectFile, const State& s)
                 clipEl->setAttribute("fadeOut",       c->getFadeOutSecs());
                 clipEl->setAttribute("fadeInCurve",   (int)c->getFadeInCurve());
                 clipEl->setAttribute("fadeOutCurve",  (int)c->getFadeOutCurve());
+                if (const auto& ar = c->getAra(); ar.isActive())
+                {
+                    clipEl->setAttribute("araPlugin", ar.pluginId);
+                    if (ar.bypass) clipEl->setAttribute("araBypass", 1);
+                }
                 if (const auto& st = c->getStretch(); st.isActive())
                 {
                     auto* stEl = clipEl->createNewChildElement("Stretch");
@@ -582,6 +589,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
             tr->setInsertSlotsVisible(trackEl->getIntAttribute("insertSlotsVisible", 0) != 0);
             tr->setMidiTrack(trackEl->getIntAttribute("isMidiTrack", 0) != 0);
             tr->setFolderTrack(trackEl->getIntAttribute("isFolderTrack", 0) != 0);
+            tr->setAraUid(trackEl->getStringAttribute("araUid"));
             if (tr->isFolderTrack())
                 tr->setFolderOpen(trackEl->getIntAttribute("folderOpen", 1) != 0);
             tr->setAppCaptureTrack(trackEl->getIntAttribute("isAppTrack", 0) != 0);
@@ -762,6 +770,13 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         clip->setFadeOutSecs(timeAttr(clipEl, "fadeOut", 0.010));
                         clip->setFadeInCurve (enumAttr(clipEl, "fadeInCurve",  FadeCurve::Linear, (int) FadeCurve::SCurve + 1));
                         clip->setFadeOutCurve(enumAttr(clipEl, "fadeOutCurve", FadeCurve::Linear, (int) FadeCurve::SCurve + 1));
+                        if (clipEl->hasAttribute("araPlugin"))
+                        {
+                            ClipAra ar;
+                            ar.pluginId = clipEl->getStringAttribute("araPlugin");
+                            ar.bypass   = clipEl->getBoolAttribute("araBypass", false);
+                            clip->setAra(ar);
+                        }
                         if (auto* stEl = clipEl->getChildByName("Stretch"))
                         {
                             ClipStretch st;

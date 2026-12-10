@@ -780,10 +780,10 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
             {
                 auto* left = ref.lane->addClip(ref.clip->getFile(), cs,
                                                 splitSecs - cs, fmt, cache);
-                if (left) { left->setFileOffset(ref.clip->getFileOffset()); left->setStretch(ref.clip->getStretch()); }
+                if (left) { left->setFileOffset(ref.clip->getFileOffset()); left->setStretch(ref.clip->getStretch()); left->setAra(ref.clip->getAra()); }
                 auto* right = ref.lane->addClip(ref.clip->getFile(), splitSecs,
                                                  ce - splitSecs, fmt, cache);
-                if (right) { right->setFileOffset(ref.clip->getFileOffset() + (splitSecs - cs)); right->setStretch(ref.clip->getStretch()); }
+                if (right) { right->setFileOffset(ref.clip->getFileOffset() + (splitSecs - cs)); right->setStretch(ref.clip->getStretch()); right->setAra(ref.clip->getAra()); }
                 auto& clips = ref.lane->clips;
                 clips.erase(std::remove_if(clips.begin(), clips.end(),
                     [&](const auto& c){ return c.get() == ref.clip; }), clips.end());
@@ -1391,6 +1391,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
             p.colour  = clip->getColour();
             p.customColour = clip->hasCustomColour();   // トラック色追従なら追従のまま移す
             p.stretch = clip->getStretch();
+            p.ara = clip->getAra();
             return p;
         };
 
@@ -1550,6 +1551,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
                                 RightPart rp;
                                 rp.params.file       = c->getFile();
                                 rp.params.stretch    = c->getStretch();
+                                rp.params.ara    = c->getAra();
                                 rp.params.startPos   = plan.rightStart;
                                 rp.params.duration   = plan.rightDuration;
                                 rp.params.fileOffset = before.fileOffset + plan.rightFileOffsetDelta;
@@ -1898,6 +1900,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
                         rc.lane              = lane;
                         rc.params.file       = c->getFile();
                         rc.params.stretch    = c->getStretch();
+                        rc.params.ara    = c->getAra();
                         rc.params.startPos   = dE;
                         rc.params.duration   = juce::jmax(0.01, cE - dE);
                         rc.params.fileOffset = origFO + splitLocal;

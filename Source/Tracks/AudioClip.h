@@ -33,6 +33,20 @@ struct ClipStretch
     bool operator!=(const ClipStretch& o) const { return !(*this == o); }
 };
 
+// ARA (Melodyne 等) をこのクリップに適用しているか。pluginId は KnownPluginList の
+// createIdentifierString (空 = 非適用)。bypass 中は Utawave が元ファイルで鳴らす (修正は保持)。
+// 分割/コピー/複製の片は引き継ぐ (同じファイルなら同じ修正を共有する)。
+struct ClipAra
+{
+    juce::String pluginId;
+    bool         bypass { false };
+
+    bool isActive()   const { return pluginId.isNotEmpty(); }
+    bool isRendered() const { return isActive() && ! bypass; }   // プラグインが鳴らすか
+    bool operator==(const ClipAra& o) const { return pluginId == o.pluginId && bypass == o.bypass; }
+    bool operator!=(const ClipAra& o) const { return !(*this == o); }
+};
+
 // ファイル内容 (ファイル名 + サイズ + 更新日時) から算出するサムネイルキャッシュ用ハッシュ。
 // 同一パスでも内容が差し替わるとハッシュが変わるので、AudioThumbnailCache がそのファイル
 // だけ自動的にミス → 再デコードする (ファイル単位の stale 判定)。逆に「同一内容の確定済み
@@ -146,6 +160,8 @@ public:
 
     const ClipStretch& getStretch() const          { return stretch; }
     void setStretch(const ClipStretch& st)         { stretch = st.isActive() ? st : ClipStretch{}; }
+    const ClipAra& getAra() const                  { return ara; }
+    void setAra(const ClipAra& a)                  { ara = a.isActive() ? a : ClipAra{}; }
     void resetColour()                   { customColour = false; }
 
     // フェード
@@ -222,6 +238,7 @@ private:
 
     std::vector<GainPoint> gainPoints;  // クリップゲインエンベロープ
     ClipStretch stretch;
+    ClipAra     ara;
 
     juce::AudioThumbnail thumbnail;
     std::unique_ptr<juce::AudioFormatReader> cachedReader;

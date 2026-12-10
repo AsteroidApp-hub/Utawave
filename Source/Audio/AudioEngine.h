@@ -3,6 +3,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include "ExternalClipRenderer.h"
 #include <unordered_map>
 #include "../Recording/LiveRecordingBuffer.h"
 #include "../AppSettings.h"
@@ -171,6 +172,7 @@ public:
     bool isCurrentlyPlaying() const { return playing.load(); }
     double getCurrentPositionSeconds() const { return currentPosition.load(); }
     double getSampleRate() const { return currentSampleRate; }
+    int    getBufferSize() const { return currentBufferSize; }
     // ループラップ回数（録音中の Take 自動積み上げ用）
     int    getLoopWrapCount() const { return loopWrapCount.load(); }
     void   resetLoopWrapCount()      { loopWrapCount.store(0); }
@@ -378,6 +380,9 @@ private:
         // renderClip はこれ経由で読み (ヒット時 I/O ゼロ)、ミス時はボイス内部で reader 相当の同期読み。
         // null (= 生成失敗 / ストリーミング OFF) なら上の reader を直接使う。
         std::shared_ptr<FileStreamVoice> voice;
+        // ARA プラグインが鳴らすクリップ (トラックの ExternalClipRenderer が描く)。renderActiveTrack は
+        // renderClip を飛ばす。クリップ自体は clipTracks のアクティブ判定のため snapshot に残す。
+        bool externallyRendered { false };
 
         // 「同一の連続した音声」(= Alt+Click 分割など) か。同一ファイルかつ
         // タイムライン↔ファイル の対応 (fileOffset - clipStart) が一致する場合のみ true。
@@ -819,6 +824,9 @@ private:
         // チェーン (EQ 等) に通すために保持する。clipTracks の Track* と同じく clearPlayback()
         // の drain バリアで保護される (トラック削除時に空スナップショットへ遷移してから破棄)。
         Track*                                      clickTrack { nullptr };
+        // ARA の再生役 (index = trackIdx・null = 無し)。shared_ptr を握るので、AraHost が外しても
+        // このスナップショットが回収されるまで生きる (回収は message thread = audio で解放しない)。
+        std::vector<std::shared_ptr<ExternalClipRenderer>> clipRenderers;
 
         // ── フォルダトラック (グループバス) ──
         // フォルダ配下の子トラック出力 (vol/pan 後) はマスターでなくフォルダバスへ加算し、

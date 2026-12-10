@@ -33,6 +33,7 @@ MainComponent::~MainComponent()
    #endif
     // プラグインエディタは trackManager より先に閉じる必要がある（editor がプラグインを参照しているため）
     pluginEditorWindows.clear();
+    araHost.clear();       // ARA インスタンスを trackManager / pluginManager より先に破棄
     closeLyricsWindow();   // 開いたまま終了しても位置/大きさを次回へ引き継ぐ
     stopTimer();
     if (autoSaveTimer) autoSaveTimer->stopTimer();

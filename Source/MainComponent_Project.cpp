@@ -250,6 +250,9 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
     }
     currentProjectFile = f;
     clearProjectDirty();
+    // ARA の編集データ (Melodyne の修正等) を ARA/ フォルダへ保存
+    if (! araHost.saveArchives(f.getParentDirectory().getChildFile("ARA")))
+        statusBar.setMessage(tr(u8"ARA の編集データの保存に失敗しました"), 5000);
     // 世代バックアップは履歴として残す（手動保存で本体の更新時刻が最新になるため、
     // 次回起動の復旧プロンプトは出ない）。
     // 波形ディスクキャッシュを保存 → 次回読み込み時に WAV デコードをスキップできる。
@@ -281,6 +284,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // 破棄する (旧クリップへのダングリング = use-after-free を防ぐ。オーディオ/MIDI 両方に有効)。
     undoManager.clearUndoHistory();
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる（古い Plugin が破棄される前に）
+    araHost.clear();               // 旧プロジェクトの ARA (編集データ/インスタンス) を破棄
     // 既存マスターチェーンをクリア（新規読み込み前に古いプラグインを破棄）
     while (audioEngine.getMasterChain().getNumPlugins() > 0)
         audioEngine.getMasterChain().removePlugin(0);
@@ -322,6 +326,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     }
     currentProjectFile = f;
     clearProjectDirty();
+    // ARA の編集データ (Melodyne の修正等) は次の sync でドキュメントを作る時に流し込む
+    araHost.loadArchives(f.getParentDirectory().getChildFile("ARA"));
 
     // UI と AudioEngine に反映
     toolbar.setBpm(bpm);
@@ -799,6 +805,7 @@ bool MainComponent::createNewProject(const juce::File& projectFile,
     pendingPluginRestores.clear();   // 前プロジェクトの遅延復元を破棄 (旧 Track* 向けジョブの適用防止)
     audioEngine.clearPlayback();
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる
+    araHost.clear();
     while (trackManager.getTrackCount() > 0)
         trackManager.removeTrack(0);
     // マスターチェーンもクリア

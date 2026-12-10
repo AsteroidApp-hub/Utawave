@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2025-2026 Utawave
+
+#pragma once
+#include <JuceHeader.h>
+#include "../AppSettings.h"
+
+class PluginManager;
+class TrackManager;
+class Track;
+
+/**
+    ARA (Melodyne 等) をクリップ単位で使うためのホスト側管理 (message thread 専用)。
+
+    モデル対応:
+      - プラグイン種別ごとに DocumentController 1 つ (+ MusicalContext = テンポ/拍子)
+      - ARA クリップを持つトラックごとに内部プラグインインスタンス 1 つ (INS には出さない) +
+        RegionSequence。インスタンスは ExternalClipRenderer として Track に載せ、エンジンが鳴らす
+      - ファイルごとに AudioSource、(トラック, ファイル) ごとに AudioModification
+        (分割片・コピーは同じ修正を共有する)
+      - 再生レーンの ARA クリップごとに PlaybackRegion
+
+    同期は sync() が TrackManager と ARA 側の差分を合わせる (20Hz タイマーから呼ぶ想定・
+    編集/Undo/読み込みの全経路を個別にフックしない)。UTAWAVE_ARA_ENABLED でない
+    ビルドでは全メソッドが何もしない。
+*/
+class AraHost
+{
+public:
+    AraHost(PluginManager& pluginManager, TrackManager& trackManager);
+    ~AraHost();
+
+    static bool isCompiledIn();
+
+    struct PluginChoice { juce::String pluginId; juce::String name; };
+    // スキャン済みで ARA 対応のプラグイン (KnownPluginList の hasARAExtension)。
+    std::vector<PluginChoice> getAraPlugins() const;
+    juce::String getPluginName(const juce::String& pluginId) const;
+
+    // TrackManager → ARA の差分同期。トラックの再生役 (renderer) を付け外ししたら true
+    // (呼び出し側は再生スナップショットを作り直す)。
+    bool sync(const AppSettings& settings, double sampleRate, int blockSize);
+
+    // そのトラックの ARA プラグインインスタンス (エディタ表示用)。未同期なら nullptr。
+    juce::AudioPluginInstance* getEditorInstance(Track* track);
+
+    // 全 ARA オブジェクトを破棄する (プロジェクト遷移 / 終了時)。
+    void clear();
+
+    // 編集データ (ARA archive) の保存/読み込み。ファイルは araDir/<n>.araarchive。
+    // load は次の sync でドキュメントを作った時に流し込むよう保留する。
+    bool saveArchives(const juce::File& araDir);
+    void loadArchives(const juce::File& araDir);
+
+    // プラグインインスタンス破棄の直前 (エディタ窓を閉じる用)。
+    std::function<void(juce::AudioPluginInstance*)> onInstanceWillBeDestroyed;
+    // 生成失敗などのユーザー向け通知 (プラグイン種別ごとに 1 回)。
+    std::function<void(const juce::String& message)> onError;
+
+    struct Impl;
+private:
+    std::unique_ptr<Impl> impl;
+
+    JUCE_DECLARE_NON_COPYABLE(AraHost)
+};

@@ -371,6 +371,7 @@ Track* TrackManager::duplicateTrack(int sourceIdx, bool includeTakeLanes)
             for (auto& gp : srcClip->getGainPoints())
                 nc->getGainPointsRW().push_back(gp);
             nc->setStretch(srcClip->getStretch());
+            nc->setAra(srcClip->getAra());
         }
     }
 

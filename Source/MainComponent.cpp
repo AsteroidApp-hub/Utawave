@@ -447,6 +447,34 @@ MainComponent::MainComponent()
     {
         openPianoRollFor(mc, t);
     };
+    // ── ARA ──
+    timelineView.getAraPluginChoices = [this]
+    {
+        std::vector<std::pair<juce::String, juce::String>> out;
+        for (auto& c : araHost.getAraPlugins())
+            out.emplace_back(c.pluginId, c.name);
+        return out;
+    };
+    timelineView.onOpenAraEditor = [this](Track* t, AudioClip*)
+    {
+        // 適用直後はまだ同期前のことがあるので、その場で同期してからインスタンスを取る
+        if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
+            audioEngine.invalidatePlayback();
+        if (auto* inst = araHost.getEditorInstance(t))
+        {
+            closePluginEditorFor(inst);   // 二重に開かない (開いていれば前面へ出し直す)
+            showPluginEditorWindow(*inst);
+        }
+    };
+    araHost.onInstanceWillBeDestroyed = [this](juce::AudioPluginInstance* p) { closePluginEditorFor(p); };
+    araHost.onError = [](const juce::String& msg)
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle("ARA")
+            .withMessage(msg)
+            .withButton("OK", 0), nullptr);
+    };
     // MIDI クリップ破棄前 (分割等) に、そのクリップを参照しているピアノロールを閉じる
     timelineView.onMidiClipWillBeRemoved = [this](MidiClip* mc)
     {
@@ -1128,6 +1156,11 @@ void MainComponent::timerCallback()
     // アプリケーショントラック ↔ キャプチャ実体の同期 (同じく毎 tick で全経路を吸収。
     // 構造が不変なら voice の atomic 更新のみで軽量)
     syncAppCaptureTracks();
+
+    // ARA クリップ ↔ ARA プラグインの同期 (同じく毎 tick で編集/Undo/読み込みの全経路を吸収)。
+    // 再生役を付け外ししたら再生スナップショットを作り直す
+    if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
+        audioEngine.invalidatePlayback();
 
     // Metering: アイドル時 (再生/録音/入力モニターのいずれも無し) はメーター計算を省く。
     // 直後の数 tick は猶予として計算を続け、メーターが無音まで滑らかに減衰してから止める。

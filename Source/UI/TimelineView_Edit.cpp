@@ -158,6 +158,7 @@ void TimelineView::deleteSelectionRange()
                 EditActions::ClipParams rp;
                 rp.file       = c->getFile();
                 rp.stretch    = c->getStretch();
+                rp.ara    = c->getAra();
                 rp.startPos   = plan.rightStart;
                 rp.duration   = plan.rightDuration;
                 rp.fileOffset = before.fileOffset + plan.rightFileOffsetDelta;
@@ -415,6 +416,7 @@ void TimelineView::copySelectedClips()
                     e.params.colour     = clip->getColour();
                     e.params.customColour = clip->hasCustomColour();
                     e.params.stretch      = clip->getStretch();
+                    e.params.ara      = clip->getAra();
                     e.sourceTrack       = track;
                     e.sourceLane        = lane;
                     clipboard.push_back(e);
@@ -446,6 +448,7 @@ void TimelineView::copySelectedClips()
         e.params.colour     = r.clip->getColour();
         e.params.customColour = r.clip->hasCustomColour();
         e.params.stretch      = r.clip->getStretch();
+        e.params.ara      = r.clip->getAra();
         e.sourceTrack       = r.track;
         e.sourceLane        = r.lane;
         clipboard.push_back(e);
@@ -551,6 +554,7 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
                 EditActions::ClipParams rp;
                 rp.file       = c->getFile();
                 rp.stretch    = c->getStretch();
+                rp.ara    = c->getAra();
                 rp.startPos   = plan.rightStart;
                 rp.duration   = plan.rightDuration;
                 rp.fileOffset = before.fileOffset + plan.rightFileOffsetDelta;
@@ -656,6 +660,7 @@ void TimelineView::duplicateSelectedClips()
         p.colour     = c->getColour();
         p.customColour = c->hasCustomColour();
         p.stretch      = c->getStretch();
+        p.ara      = c->getAra();
 
         if (undoManager)
         {
@@ -948,6 +953,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             rightClip->setName(origName);
             if (origHasCustomCol) rightClip->setColour(origColour);
             rightClip->setStretch(clip->getStretch());
+            rightClip->setAra(clip->getAra());
             rightClip->setFadeInSecs(juce::jmin(kXfade, rightClip->getDuration() * 0.5));
             appended.push_back(std::move(rightClip));
 
@@ -1003,6 +1009,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             // 持っていない場合はトラック色に従わせるため何もしない (デフォルト)。
             if (src->hasCustomColour()) nc->setColour(src->getColour());
             nc->setStretch(src->getStretch());
+            nc->setAra(src->getAra());
             // フェードは後段の「境界一元パス」が決める。ここでは小さなデフォルト
             // (クリック防止) だけ。隣がいない端はこの小フェード、隣がいる境界は一元パスが
             // クロスフェードに上書きする (重ねられない側に 30ms の単独三角を残さない)。
@@ -1394,6 +1401,7 @@ AudioClip* TimelineView::makeSplitTail(Lane* lane, const EditActions::ClipParams
             tail->setGain(params.gain);
             if (params.name.isNotEmpty()) tail->setName(params.name);
             tail->setStretch(params.stretch);
+            tail->setAra(params.ara);
         }
     }
     if (tail != nullptr)

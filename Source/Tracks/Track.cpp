@@ -161,6 +161,7 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
             // デフォルト色 (青) が固定化されてしまうため。
             if (c->hasCustomColour()) right->setColour(c->getColour());
             right->setStretch(c->getStretch());
+            right->setAra(c->getAra());
             const double rf = juce::jmin(kPunchXfade, right->getDuration() * 0.5, newHalf);
             right->setFadeInSecs(rf);
             rightFade = juce::jmin(rightFade, rf);   // newClip 右端と同値に

@@ -236,6 +236,21 @@ public:
     class PluginChain& getPluginChain() { return *pluginChain; }
     const class PluginChain& getPluginChain() const { return *pluginChain; }
 
+    // ARA の再生役 (このトラックに ARA クリップがある間だけ AraHost が設定する・message thread)。
+    // 再生スナップショットが shared_ptr を握るので、外しても audio thread 側は回収まで生きる。
+    std::shared_ptr<class ExternalClipRenderer> getClipRenderer() const { return clipRenderer; }
+    void setClipRenderer(std::shared_ptr<class ExternalClipRenderer> r) { clipRenderer = std::move(r); }
+
+    // ARA の編集データ (AudioModification) をトラックに結びつける永続 ID。ARA を初めて使う時に
+    // 発番し .uta に保存する (並べ替えても対応が切れない)。複製トラックには引き継がない。
+    const juce::String& getAraUid() const { return araUid; }
+    void setAraUid(const juce::String& u) { araUid = u; }
+    const juce::String& ensureAraUid()
+    {
+        if (araUid.isEmpty()) araUid = juce::Uuid().toString();
+        return araUid;
+    }
+
 private:
     static const juce::Colour trackColours[8];
 
@@ -285,6 +300,8 @@ private:
     LiveRecordingBuffer liveBuffer;
 
     std::unique_ptr<class PluginChain> pluginChain;
+    std::shared_ptr<class ExternalClipRenderer> clipRenderer;
+    juce::String araUid;
 
     juce::AudioFormatManager&  formatManager;
     juce::AudioThumbnailCache& thumbnailCache;

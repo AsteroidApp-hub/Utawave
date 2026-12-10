@@ -251,6 +251,11 @@ public:
     std::function<void(double /*bpm*/)> onApplyDetectedBpm;
     // MIDI クリップをダブルクリックした時のコールバック (ピアノロール起動用)
     std::function<void(class MidiClip* /*clip*/, Track* /*track*/)> onMidiClipDoubleClicked;
+    // ── ARA (クリップ単位) ──
+    // 右クリック「ARA」サブメニューに出すプラグイン (pluginId, 表示名)。空なら再スキャンを案内
+    std::function<std::vector<std::pair<juce::String, juce::String>>()> getAraPluginChoices;
+    // ARA 適用済みクリップの波形部分をダブルクリック / メニュー「ARA エディタを開く」
+    std::function<void(Track* /*track*/, AudioClip* /*clip*/)> onOpenAraEditor;
     // MIDI クリップを破棄する直前に通知 (開いているピアノロールを閉じる等)
     std::function<void(class MidiClip* /*clip*/)> onMidiClipWillBeRemoved;
     // MIDI クリップのシーケンス内容がタイムライン側の編集 (クォンタイズ等) で書き換わった時の
@@ -709,6 +714,8 @@ private:
     void beginClipStretch(const ClipRef& ref, bool anchorEnd);
     void updateClipStretch(const juce::MouseEvent& e);
     void finishClipStretch();
+    void handleAraMenuResult(const ClipRef& rcRef, int result,
+                             const std::vector<std::pair<juce::String, juce::String>>& choices);
     void drawStretchPreview(juce::Graphics& g, juce::Rectangle<int> area);
     void finishSwipeComp();
     void swipeRange(double& t1, double& t2) const;

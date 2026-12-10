@@ -152,19 +152,56 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
         pitchMenu.addItem(it);
         if (s == 0) pitchMenu.addSeparator();
     }
-    m.addSubMenu(tr(u8"キーを変更..."), pitchMenu);
+    // ARA 適用中はファイルを差し替える処理 (キー変更/伸縮) を出さない (差し替えると ARA の修正が外れる)
+    const bool clipAra = rcRef.clip && rcRef.clip->getAra().isActive();
+    m.addSubMenu(tr(u8"キーを変更..."), pitchMenu, ! clipAra);
     if (clipStretched)
-        m.addItem(520, tr(u8"元の長さに戻す (100%)"));
+        m.addItem(520, tr(u8"元の長さに戻す (100%)"), ! clipAra);
+
+    // ── ARA (Melodyne 等をクリップ単位で使う) ──
+    std::vector<std::pair<juce::String, juce::String>> araChoices;
+    if (getAraPluginChoices) araChoices = getAraPluginChoices();
+    {
+        juce::PopupMenu araMenu;
+        if (clipAra)
+        {
+            araMenu.addItem(600, tr(u8"ARA エディタを開く"));
+            araMenu.addItem(601, tr(u8"バイパス"), true, rcRef.clip->getAra().bypass);
+            araMenu.addSeparator();
+            araMenu.addItem(603, tr(u8"解除 (元の音に戻す)"));
+        }
+        else if (araChoices.empty())
+        {
+            araMenu.addItem(699, tr(u8"ARA 対応プラグインがありません (プラグインの管理で再スキャン)"), false);
+        }
+        else
+        {
+            for (int i = 0; i < (int) araChoices.size() && i < 80; ++i)
+                araMenu.addItem(610 + i, araChoices[(size_t) i].second);
+        }
+        m.addSeparator();
+        juce::String araTitle = "ARA";
+        if (clipAra)
+            for (auto& c : araChoices)
+                if (c.first == rcRef.clip->getAra().pluginId) { araTitle << " (" << c.second << ")"; break; }
+        m.addSubMenu(araTitle, araMenu);
+    }
+
     m.addSeparator();
     m.addItem(400, tr(u8"削除"));
 
     // メニュー表示中に view/クリップが破棄されることがあるため、SafePointer で
     // 自身の生存を、clipStillExists で rcRef.clip の生存を確認してから処理 (UAF 防止)
     m.showMenuAsync(juce::PopupMenu::Options(),
-        [this, safe = juce::Component::SafePointer<TimelineView>(this), rcRef](int result) {
+        [this, safe = juce::Component::SafePointer<TimelineView>(this), rcRef, araChoices](int result) {
             if (safe.getComponent() == nullptr) return;
             if (result <= 0) return;
             if (!clipStillExists(rcRef.clip)) return;
+            if (result >= 600 && result < 700)
+            {
+                handleAraMenuResult(rcRef, result, araChoices);
+                return;
+            }
             if (result >= 100 && result <= 107)
             {
                 // 色変更
@@ -485,4 +522,90 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                 return;
             }
         });
+}
+
+// ── ARA メニュー (600: エディタ / 601: バイパス / 603: 解除 / 610+: 適用するプラグイン) ──
+// 対象は選択中の全クリップ (無ければ右クリックしたクリップ)。適用/バイパス/解除は 1 Undo。
+void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
+                                       const std::vector<std::pair<juce::String, juce::String>>& choices)
+{
+    if (result == 600)
+    {
+        if (onOpenAraEditor) onOpenAraEditor(rcRef.track, rcRef.clip);
+        return;
+    }
+
+    std::vector<ClipRef> targets;
+    if (isClipInSelection(rcRef.clip))
+    {
+        if (selectedClip.valid()) targets.push_back(selectedClip);
+        for (auto& r : extraSelections) targets.push_back(r);
+    }
+    if (targets.empty()) targets.push_back(rcRef);
+
+    juce::String applyId;
+    if (result >= 610)
+    {
+        const int idx = result - 610;
+        if (idx < 0 || idx >= (int) choices.size()) return;
+        applyId = choices[(size_t) idx].first;
+    }
+    const bool newBypass = ! rcRef.clip->getAra().bypass;
+
+    // 1 トラックで使える ARA プラグインは 1 種類 (内部インスタンスがトラックに 1 つのため)
+    auto trackHasOtherAra = [&](Track* t, const juce::String& pid)
+    {
+        for (int li = 0; li < t->getLaneCount(); ++li)
+            for (auto& c : t->getLane(li)->clips)
+                if (c->getAra().isActive() && c->getAra().pluginId != pid)
+                    return true;
+        return false;
+    };
+
+    std::vector<EditActions::ClipState> before, after;
+    bool skippedOther = false;
+    for (auto& r : targets)
+    {
+        if (! clipStillExists(r.clip)) continue;
+        auto ara = r.clip->getAra();
+        if (result >= 610)
+        {
+            if (trackHasOtherAra(r.track, applyId)) { skippedOther = true; continue; }
+            ara.pluginId = applyId;
+            ara.bypass = false;
+        }
+        else if (result == 601)
+        {
+            if (! ara.isActive()) continue;
+            ara.bypass = newBypass;
+        }
+        else if (result == 603)
+        {
+            ara = {};
+        }
+        if (ara == r.clip->getAra()) continue;
+
+        EditActions::ClipState b; b.capture(r.clip); before.push_back(b);
+        r.clip->setAra(ara);
+        EditActions::ClipState a; a.capture(r.clip); after.push_back(a);
+    }
+
+    if (! before.empty() && undoManager)
+    {
+        undoManager->beginNewTransaction();
+        undoManager->perform(new EditActions::ClipsPropertyAction(
+            std::move(before), std::move(after), editChangeCb, clipAliveValidator()));
+    }
+    else if (! before.empty() && editChangeCb)
+    {
+        editChangeCb();
+    }
+    repaint();
+
+    if (skippedOther)
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::InfoIcon)
+            .withTitle("ARA")
+            .withMessage(tr(u8"1 つのトラックで使える ARA プラグインは 1 種類です。別のプラグインを使うクリップは別のトラックに置いてください。"))
+            .withButton("OK", 0), nullptr);
 }

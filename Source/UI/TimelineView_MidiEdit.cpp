@@ -522,7 +522,14 @@ void TimelineView::mouseDoubleClick(const juce::MouseEvent& e)
     int lTop2      = trackTop2 + (ref.laneIdx == 0 ? 0
                       : ref.track->getMainHeight() + (ref.laneIdx - 1) * ref.track->getLaneHeight());
     if (e.y >= lTop2 + 1 && e.y <= lTop2 + 16)
+    {
         beginNameEditing(ref);
+        return;
+    }
+
+    // ARA 適用済みクリップの波形部分 → ARA エディタ (Melodyne 等)
+    if (ref.clip->getAra().isActive() && onOpenAraEditor)
+        onOpenAraEditor(ref.track, ref.clip);
 }
 
 void TimelineView::beginNameEditing(const ClipRef& ref)

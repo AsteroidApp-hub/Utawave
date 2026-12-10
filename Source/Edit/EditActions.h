@@ -62,6 +62,7 @@ struct ClipParams
     // 必ず customColour = src->hasCustomColour() を入れること
     bool         customColour { false };
     ClipStretch  stretch;   // ソースクリップから作る時は src->getStretch() を渡す (伸縮情報の継承)
+    ClipAra     ara;
 };
 
 // クリップ全プロパティのスナップショット
@@ -70,6 +71,7 @@ struct ClipState
     AudioClip* clip       { nullptr };
     juce::File file;          // タイムストレッチ / キー変更でファイルが差し替わるため保持
     ClipStretch stretch;
+    ClipAra ara;
     double     startPos   { 0.0 };
     double     duration   { 0.0 };
     double     fileOffset { 0.0 };
@@ -87,6 +89,7 @@ struct ClipState
         if (!c) return;
         file         = c->getFile();
         stretch      = c->getStretch();
+        ara      = c->getAra();
         startPos     = c->getStartPosition();
         duration     = c->getDuration();
         fileOffset   = c->getFileOffset();
@@ -109,6 +112,7 @@ struct ClipState
             clip->refreshThumbnail();
         }
         clip->setStretch(stretch);
+        clip->setAra(ara);
         clip->setStartPosition(startPos);
         clip->setDuration(duration);
         clip->setFileOffset(fileOffset);
@@ -125,6 +129,7 @@ struct ClipState
     {
         if (file         != other.file
          || stretch      != other.stretch
+         || ara      != other.ara
          || startPos     != other.startPos
          || duration     != other.duration
          || fileOffset   != other.fileOffset
@@ -213,6 +218,7 @@ public:
                 // (既定はトラック色追従のまま = 移動/コピーで色が変わらない)
                 if (params.customColour) addedPtr->setColour(params.colour);
                 addedPtr->setStretch(params.stretch);
+                addedPtr->setAra(params.ara);
             }
         }
         if (onChange) onChange();
@@ -309,6 +315,7 @@ public:
             origColour        = original->getColour();
             origHasCustomCol  = original->hasCustomColour();
             origStretch       = original->getStretch();
+            origAra       = original->getAra();
         }
     }
 
@@ -350,6 +357,7 @@ public:
             // 元がカスタム色を持つ場合のみ引き継ぐ (トラック色追従を壊さないため)
             if (origHasCustomCol) leftPtr->setColour(origColour);
             leftPtr->setStretch(origStretch);
+            leftPtr->setAra(origAra);
 
             // ゲインエンベロープを継承（境界に補間ポイントを追加）
             auto& leftPts = leftPtr->getGainPointsRW();
@@ -370,6 +378,7 @@ public:
             rightPtr->setFadeOutCurve(origState.fadeOutCurve);
             if (origHasCustomCol) rightPtr->setColour(origColour);
             rightPtr->setStretch(origStretch);
+            rightPtr->setAra(origAra);
 
             // 右クリップ: 境界のポイント（時刻 0）と分割時刻以降のポイントを時刻シフトしてコピー
             auto& rightPts = rightPtr->getGainPointsRW();
@@ -430,6 +439,7 @@ private:
     juce::Colour                   origColour;
     bool                           origHasCustomCol { false };
     ClipStretch                    origStretch;   // 分割片も同じレンダー/元ファイル対応を保つ
+    ClipAra                       origAra;
 
     std::unique_ptr<AudioClip>     storedOriginal;
     AudioClip*                     leftPtr  { nullptr };
@@ -463,6 +473,7 @@ public:
             origColour        = original->getColour();
             origHasCustomCol  = original->hasCustomColour();
             origStretch       = original->getStretch();
+            origAra       = original->getAra();
         }
     }
 
@@ -503,6 +514,7 @@ public:
             nc->setName(origName);
             if (origHasCustomCol) nc->setColour(origColour);
             nc->setStretch(origStretch);
+            nc->setAra(origAra);
 
             // フェード: 先頭/末尾セグメントは元のフェード値を継承、内側境界には短いフェードを当てる
             const bool isFirst = (i == 0);
@@ -572,6 +584,7 @@ private:
     juce::Colour                   origColour;
     bool                           origHasCustomCol { false };
     ClipStretch                    origStretch;   // 分割片も同じレンダー/元ファイル対応を保つ
+    ClipAra                       origAra;
 
     std::unique_ptr<AudioClip>     storedOriginal;
     std::vector<AudioClip*>        createdClips;
@@ -598,6 +611,7 @@ public:
         FadeCurve    fadeOutCurve { FadeCurve::Linear };
         std::vector<GainPoint> gainPoints;
         ClipStretch  stretch;
+        ClipAra     ara;
 
         static ClipSnap capture(AudioClip* c)
         {
@@ -616,6 +630,7 @@ public:
             s.fadeOutCurve    = c->getFadeOutCurve();
             s.gainPoints      = c->getGainPoints();  // クリップゲインエンベロープも保存 (テイク採用で消えるのを防ぐ)
             s.stretch         = c->getStretch();
+            s.ara         = c->getAra();
             return s;
         }
     };
@@ -659,6 +674,7 @@ private:
             c->setFadeOutSecs(s.fadeOut);
             c->getGainPointsRW() = s.gainPoints;  // ゲインエンベロープを復元
             c->setStretch(s.stretch);
+            c->setAra(s.ara);
         }
         if (onChange) onChange();
     }
