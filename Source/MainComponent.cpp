@@ -1099,6 +1099,7 @@ MainComponent::MainComponent()
     // オーディオのマルチコア処理 (トラック描画を複数コアへ分散) の ON/OFF を反映
     audioEngine.setMulticoreAudioEnabled(appPrefs.multicoreAudio);
     timelineView.setSwipeCompEnabled(appPrefs.swipeComping);
+    applyUsedTakeHighlightFromPrefs();
     timelineView.setTimeStretchEnabled(appPrefs.enableTimeStretch);
     // 配信ミラー出力 (最終ミックスを別デバイスへ複製) を設定に応じて開始。起動時の失敗
     // (デバイス取り外し等) は稀だが配信前に気付けるようダイアログで知らせる
@@ -2752,11 +2753,12 @@ void MainComponent::applyToggleToSelectedTracks(int clickedIdx, bool value, bool
 }
 
 bool MainComponent::computeLoudnessTargetVol(const juce::File& file, double fileOffset,
-                                             double duration, float& outVolDb)
+                                             double duration, float& outVolDb,
+                                             const std::function<bool(double)>& onProgress)
 {
     // クリップのゲインは触らず、ファイル単体のラウドネスを測定 (gain=1.0)
     const double measuredLufs = LufsMeter::measureFileSegment(
-        file, trackManager.getFormatManager(), fileOffset, duration, /*gain*/ 1.0f);
+        file, trackManager.getFormatManager(), fileOffset, duration, /*gain*/ 1.0f, onProgress);
     if (!std::isfinite(measuredLufs)) return false;
 
     // 出力ラウドネス = measured + trackVol となるように trackVol を決定

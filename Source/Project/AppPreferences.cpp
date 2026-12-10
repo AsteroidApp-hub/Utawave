@@ -65,6 +65,7 @@ AppPreferences AppPreferences::load()
             xml->getDoubleAttribute("recLatencyManualMs", p.recLatencyManualMs));
         p.retakeKeepsTake    = xml->getBoolAttribute("retakeKeepsTake", p.retakeKeepsTake);
         p.swipeComping       = xml->getBoolAttribute("swipeComping", p.swipeComping);
+        p.highlightUsedTakes = xml->getBoolAttribute("highlightUsedTakes", p.highlightUsedTakes);
         p.enableTimeStretch  = xml->getBoolAttribute("enableTimeStretch", p.enableTimeStretch);
         p.araRecheckDone     = xml->getBoolAttribute("araRecheckDone", p.araRecheckDone);
         p.monitorThroughInserts = xml->getBoolAttribute("monitorThroughInserts", p.monitorThroughInserts);
@@ -105,6 +106,7 @@ bool AppPreferences::save() const
     xml.setAttribute("recLatencyManualMs", recLatencyManualMs);
     xml.setAttribute("retakeKeepsTake", retakeKeepsTake);
     xml.setAttribute("swipeComping", swipeComping);
+    xml.setAttribute("highlightUsedTakes", highlightUsedTakes);
     xml.setAttribute("enableTimeStretch", enableTimeStretch);
     xml.setAttribute("araRecheckDone", araRecheckDone);
     xml.setAttribute("monitorThroughInserts", monitorThroughInserts);

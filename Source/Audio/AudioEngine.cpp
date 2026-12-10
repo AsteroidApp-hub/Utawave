@@ -2086,7 +2086,66 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     std::vector<int>    activeIdx;
     std::vector<Track*> activeTracks;
     juce::AudioBuffer<float> trackBuf(2, blockSize);
-    juce::AudioBuffer<float> offlineScratch(2, blockSize);   // 書き出しは単一スレッド = ローカル 1 本で十分
+
+    // ── オーディオトラックの処理を複数コアへ分ける (2026-12) ──
+    // 再生と同じく「トラックごとのクリップ読み出し → プラグイン → 遅延補正」だけを並列にし、
+    // 音量/パン/送りの合算は下の直列ループでトラック順に行う = 出力はスレッド数に依らずビット同一。
+    // 再生用の workerPool は audio thread 専用なので使わず、書き出しの間だけ専用のワーカーを起こす。
+    // 設定「オーディオのマルチコア処理」が OFF なら書き出しも 1 本 (スレッド非対応プラグイン向け)。
+    AudioWorkerPool exportPool;
+    if (multicoreEnabled.load())
+        exportPool.start(forcedWorkerCount >= 0 ? forcedWorkerCount
+                                                : juce::jmax(0, juce::SystemStats::getNumCpus() - 2));
+    std::vector<juce::AudioBuffer<float>> exportTrackBufs;     // アクティブトラックごと (ai 添字)
+    std::vector<juce::AudioBuffer<float>> exportScratchBufs;   // renderClip のスクラッチもトラックごと
+    struct ExportJobCtx
+    {
+        AudioEngine*                           self;
+        PlaybackSnapshot*                      snap;
+        const std::vector<int>*                idx;
+        const std::vector<Track*>*             trks;
+        std::vector<juce::AudioBuffer<float>>* bufs;
+        std::vector<juce::AudioBuffer<float>>* scratches;
+        std::vector<TrackDelay>*               delays;
+        EnginePlayHead*                        head;
+        double                                 posStart;
+        int                                    n;
+        bool                                   preFader;
+    };
+    // 1 トラック分 (並列ジョブ)。触るのは ai / tidx ごとに独立した状態だけ
+    // (自分のバッファ・スクラッチ・遅延ライン・自分のチェーン・トラック単位の reader)
+    const AudioWorkerPool::JobFn exportTrackJob = [](void* ctxPtr, int ai)
+    {
+        auto& c = *static_cast<ExportJobCtx*>(ctxPtr);
+        auto& buf = (*c.bufs)[(size_t) ai];
+        auto& scratch = (*c.scratches)[(size_t) ai];
+        buf.setSize(2, c.n, false, false, true);
+        scratch.setSize(2, c.n, false, false, true);
+        buf.clear();
+        const int tidx = (*c.idx)[(size_t) ai];
+        if (tidx < (int) c.snap->clipsByTrack.size())
+            for (int ci : c.snap->clipsByTrack[(size_t) tidx])
+                if (! c.snap->clips[(size_t) ci].externallyRendered)
+                    c.self->renderClip(c.snap->clips[(size_t) ci], buf, scratch, c.posStart, c.n,
+                                       /*preFader*/ true, /*allowStreaming*/ false);
+        // ARA: プラグインが鳴らすクリップの音 (再生と同じくチェーンの前・トラックごとの再生役)
+        if (tidx < (int) c.snap->clipRenderers.size())
+            if (auto* r = c.snap->clipRenderers[(size_t) tidx].get())
+                r->renderBlockOffline(buf, c.n, c.head);
+
+        // Pre-Fader は「波形のみ」= プラグイン (Melodyne 等) を通さない (Vol/Pan/Rev/master も
+        // 通さないのは addTrackOut 側)。Post-Fader のときだけチェーンを通す。
+        auto* track = (*c.trks)[(size_t) ai];
+        if (!c.preFader && track && track->getPluginChain().getNumPlugins() > 0)
+        {
+            juce::MidiBuffer midi;
+            track->getPluginChain().processBlock(buf, midi, c.head);
+        }
+
+        // PDC: 自分より遅いトラックに合わせて遅延させミックスに揃える (再生時と同じ)。
+        // Pre-Fader は上でプラグインを通さない = 遅延補正も無効 (noteLat で lat=0)。
+        c.self->applyTrackDelay(*c.delays, tidx, buf, c.n);
+    };
 
     int feedPos = 0;
     while (feedPos < renderSamp)
@@ -2125,7 +2184,6 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
             }
 
             trackBuf.setSize(2, n, false, false, true);
-            offlineScratch.setSize(2, n, false, false, true);
             bool sendActive = false;                          // このブロックにリバーブ送りがあるか
 
             // トラックのドライを blockBuf へ、リバーブ送り (Rev スライダー) を sendBuf へ加算。
@@ -2184,35 +2242,23 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
                 }
             };
 
-            for (size_t ai = 0; ai < activeIdx.size(); ++ai)
+            // 1) トラックごとの処理 (並列)。バッファはアクティブトラック数まで増やして使い回す
+            while (exportTrackBufs.size() < activeIdx.size())
             {
-                trackBuf.clear();
-                const int tidx = activeIdx[ai];
-                if (tidx < (int)snap->clipsByTrack.size())
-                    for (int ci : snap->clipsByTrack[(size_t)tidx])
-                        if (! snap->clips[(size_t)ci].externallyRendered)
-                            renderClip(snap->clips[(size_t)ci], trackBuf, offlineScratch, posStart, n,
-                                       /*preFader*/ true, /*allowStreaming*/ false);
-                // ARA: プラグインが鳴らすクリップの音 (再生と同じくチェーンの前)
-                if (tidx < (int) snap->clipRenderers.size())
-                    if (auto* r = snap->clipRenderers[(size_t) tidx].get())
-                        r->renderBlockOffline(trackBuf, n, &exportHead);
-
-                // Pre-Fader は「波形のみ」= プラグイン (Melodyne 等) を通さない (Vol/Pan/Rev/master も
-                // 通さないのは addTrackOut 側)。Post-Fader のときだけチェーンを通す。
-                auto* track = activeTracks[ai];
-                if (!preFader && track && track->getPluginChain().getNumPlugins() > 0)
-                {
-                    juce::MidiBuffer midi;
-                    track->getPluginChain().processBlock(trackBuf, midi, &exportHead);
-                }
-
-                // PDC: 自分より遅いトラックに合わせて遅延させミックスに揃える (再生時と同じ)。
-                // Pre-Fader は上でプラグインを通さない = 遅延補正も無効 (noteLat で lat=0)。
-                applyTrackDelay(trackDelays, tidx, trackBuf, n);
-
-                addTrackOut(tidx, track, trackBuf);
+                exportTrackBufs.emplace_back(2, blockSize);
+                exportScratchBufs.emplace_back(2, blockSize);
             }
+            ExportJobCtx jctx { this, snap.get(), &activeIdx, &activeTracks, &exportTrackBufs,
+                                &exportScratchBufs, &trackDelays, &exportHead, posStart, n, preFader };
+            const int nActive = (int) activeIdx.size();
+            if (exportPool.getNumWorkers() > 0 && nActive >= kMinTracksForThreads)
+                exportPool.parallelFor(nActive, exportTrackJob, &jctx);
+            else
+                for (int ai = 0; ai < nActive; ++ai) exportTrackJob(&jctx, ai);
+
+            // 2) 合算はトラック順に直列 (加算順が固定 = 出力はスレッド数に依らず同じ)
+            for (size_t ai = 0; ai < activeIdx.size(); ++ai)
+                addTrackOut(activeIdx[ai], activeTracks[ai], exportTrackBufs[ai]);
 
             // ── MIDI トラック (内蔵シンセ / INS 音源) のレンダリング ──
             // 従来はここが無く、MIDI トラックの書き出しが常に無音になっていた (2026-07 修正)。

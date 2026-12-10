@@ -282,6 +282,11 @@ private:
     void propagatePlayheadToPianoRolls(double playheadSecs);
     // 開いている全ピアノロールへ自動ページング設定 (appPrefs.midiPagingEnabled) を反映
     void applyMidiPagingToOpenEditors();
+    // テイクレーンの採用中ハイライト (appPrefs.highlightUsedTakes) をタイムラインへ反映
+    void applyUsedTakeHighlightFromPrefs()
+    {
+        timelineView.setHighlightUsedTakes(appPrefs.highlightUsedTakes);
+    }
     // appPrefs.showTooltips に応じて TooltipWindow を生成 / 破棄する (OFF で説明を出さない)
     void applyTooltipVisibility();
     // appPrefs.streamMirror* に応じて配信ミラー出力を開始 / 停止する (起動時と環境設定変更時)。
@@ -384,8 +389,10 @@ private:
                             Lane* srcLane, AudioClip* srcClip);
     // ファイル単体のラウドネスを測定し、target に合わせる track vol(dB) を outVolDb に返す。
     // 測定不能なら false (autoNormalizeOnImport の判定は呼び出し側)。
+    // onProgress (0..1) が false を返すと中断して false を返す。
     bool computeLoudnessTargetVol(const juce::File& file, double fileOffset,
-                                  double duration, float& outVolDb);
+                                  double duration, float& outVolDb,
+                                  const std::function<bool(double)>& onProgress = {});
 
     // AudioThumbnail はバックグラウンドで非同期に読み込まれるため、
     // 録音停止直後 / プロジェクト読み込み直後の repaint では波形が空状態になる。

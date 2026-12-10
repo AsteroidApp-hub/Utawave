@@ -3,6 +3,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <memory>
 
 // クリップゲインのブレークポイント（時間, dB値）
 struct GainPoint
@@ -71,9 +72,46 @@ struct ContentHashedFileSource : juce::FileInputSource
     juce::File theFile;
 };
 
+// 波形の作成を複数スレッドへ分ける補助キャッシュ (TrackManager が所有)。JUCE の波形キャッシュは
+// 1 つにつきスレッド 1 本で 1 ファイルずつ順に作るため、別々のファイルが多いと遅い (13 ステムで
+// 約 5 秒)。新しい波形を補助キャッシュへ振り分けて並行に作り、作り終えたら本体のキャッシュにも
+// 入れる (保存ファイル thumbnails.bin は本体側にまとまる)。手元に無い波形は本体を探しに行くので、
+// 前回保存した波形もそのまま使える。ロックの向きは補助 → 本体のみ (逆は無い)
+class ThumbnailShardCache : public juce::AudioThumbnailCache
+{
+public:
+    explicit ThumbnailShardCache(juce::AudioThumbnailCache& mainCache)
+        : juce::AudioThumbnailCache(8), main(mainCache)
+    {
+        // JUCE は低い優先度で起動する。Apple Silicon では低優先度のスレッドが省電力コアへ回され、
+        // 並行にしても伸びないため通常の優先度で起動し直す (音声のスレッドはさらに上なので影響しない)
+        getTimeSliceThread().stopThread(1000);
+        getTimeSliceThread().startThread(juce::Thread::Priority::normal);
+    }
+
+protected:
+    void saveNewlyFinishedThumbnail(const juce::AudioThumbnailBase& t, juce::int64 hash) override
+    {
+        main.storeThumb(t, hash);
+    }
+    bool loadNewThumb(juce::AudioThumbnailBase& t, juce::int64 hash) override
+    {
+        return main.loadThumb(t, hash);
+    }
+
+private:
+    juce::AudioThumbnailCache& main;
+};
+
 class AudioClip
 {
 public:
+    // 本体のキャッシュに対応する補助キャッシュを登録する (TrackManager の構築/破棄で呼ぶ)。
+    // 登録が無いキャッシュ (テストで単独に作ったもの等) は本体のスレッドだけで作る
+    static void registerThumbnailShards(juce::AudioThumbnailCache& mainCache,
+                                        std::vector<juce::AudioThumbnailCache*> shards);
+    static void unregisterThumbnailShards(juce::AudioThumbnailCache& mainCache);
+
     AudioClip(const juce::File& file, double startPos, double durationSecs,
               juce::AudioFormatManager& fmtMgr, juce::AudioThumbnailCache& cache);
 
@@ -84,7 +122,7 @@ public:
     float                getGain()          const { return gain; }
     const juce::String&  getName()          const { return name; }
     juce::Colour         getColour()        const { return colour; }
-    juce::AudioThumbnail& getThumbnail()          { return thumbnail; }
+    juce::AudioThumbnail& getThumbnail()          { return *thumbnail; }
 
     // 2 クリップが「同一の連続した音声」か (= Alt+Click 分割など)。同一ファイルかつ
     // タイムライン↔ファイル の対応 (fileOffset - startPosition) が一致する場合のみ true。
@@ -124,7 +162,12 @@ public:
         if (auto* reader = formatManager->createReaderFor(file))
         {
             const juce::int64 hash = contentHashForFile(file);
-            thumbnail.setReader(reader, hash);
+            // 波形は同じファイルのクリップ間で共有している。録音の確定では lane0 とテイクの両方が
+            // 呼ぶので、相方が既に新しい内容で読み直していれば二重に読まない
+            if (thumbnail->getHashCode() != hash)
+                thumbnail->setReader(reader, hash);
+            else
+                delete reader;
         }
         // 波形が変わったのでキャッシュも破棄
         waveformCache.width = -1;
@@ -152,7 +195,7 @@ public:
     void setFile(const juce::File& f)
     {
         file = f;
-        thumbnail.setSource(new ContentHashedFileSource(f));
+        thumbnail = acquireThumbnail(f);   // 共有中の波形は書き換えず、新しいファイルの波形へ付け替える
         cachedReader.reset();
         cachedSampleRate = 0.0;
     }
@@ -240,7 +283,12 @@ private:
     ClipStretch stretch;
     ClipAra     ara;
 
-    juce::AudioThumbnail thumbnail;
+    // 波形 (全体の縮小データ)。同じファイル (場所と内容が同じ) のクリップ間で 1 つを共有する。
+    // 分割クリップやテイクがクリップごとにファイル全体を読み直さないように (計測で、ファイル数が
+    // 同じでもクリップ数に比例して読み込みが遅くなっていた)
+    juce::AudioThumbnailCache*               thumbCache { nullptr };
+    std::shared_ptr<juce::AudioThumbnail>    thumbnail;
+    std::shared_ptr<juce::AudioThumbnail>    acquireThumbnail(const juce::File& f);
     std::unique_ptr<juce::AudioFormatReader> cachedReader;
     double                                   cachedSampleRate { 0.0 };
 
@@ -285,6 +333,23 @@ public:
         juce::uint32 bigColourARGB { 0 };
         juce::int64  bigSamplesFinished { -1 };
         float        bigPixelScale { 0.0f };
+
+        // メモリ上限 (WaveformImageBudget) 用: 最後に描いた時刻と、持っている画像のバイト数
+        juce::uint32 lastDrawnMs { 0 };
+        size_t imageBytes() const
+        {
+            auto sz = [](const juce::Image& im)
+            { return im.isValid() ? (size_t) im.getWidth() * (size_t) im.getHeight() * 4 : (size_t) 0; };
+            return sz(image) + sz(bigImage);
+        }
+        // 画像を捨てる (次に描くとき作り直される)
+        void releaseImages()
+        {
+            image = juce::Image();
+            width = -1;
+            bigImage = juce::Image();
+            bigBandR = -1.0;
+        }
     };
     WaveformCache& getWaveformCache() { return waveformCache; }
     // width=-1 で useCache 経路を、bigBandR=-1 + bigImage 解放で巨大クリップ経路を無効化する。

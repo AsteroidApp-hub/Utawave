@@ -43,6 +43,9 @@ public:
     // Lane 0 へ採用される。テイクレーン上でクリップを動かす従来操作と衝突するため任意設定。
     bool swipeComping { false };
 
+    // テイクレーンで Lane 0 に採用中の区間を強調表示する (既定: ON・表示のみ)。
+    bool highlightUsedTakes { true };
+
     // タイムストレッチ (既定: OFF)。ON の間だけ波形クリップの下側の角ドラッグで伸縮できる。
     // OFF でも伸縮済みクリップの再生・キー変更・「元の長さに戻す」は使える (操作の入口だけ消える)
     bool enableTimeStretch { false };

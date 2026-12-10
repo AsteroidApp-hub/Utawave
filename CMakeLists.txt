@@ -510,6 +510,9 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/UpdateCheckerTests.cpp
         Tests/CrashReporterTests.cpp
         Tests/PitchEngineTests.cpp
+        Tests/VocalCoreTests.cpp
+        Tests/WaveformImageBudgetTests.cpp
+        Source/Audio/vocalcore/VocalCore.cpp
         Tests/BuiltInEffectsTests.cpp
         Tests/FileStreamVoiceTests.cpp
         Tests/AudioWorkerPoolTests.cpp
@@ -593,6 +596,86 @@ if(UTAWAVE_BUILD_TESTS)
         juce::juce_events
         juce::juce_recommended_config_flags
     )
+    # ── 歌声のピッチ編集 CLI ツール (開発用・ピッチ編集の試作) ──
+    # 自社製エンジン vocalcore の解析 (音符一覧) と音程編集の書き出しを単発で行う。
+    # 使い方は Tests/VocalToolMain.cpp 冒頭
+    juce_add_console_app(UtawaveVocalTool PRODUCT_NAME "UtawaveVocalTool")
+    juce_generate_juce_header(UtawaveVocalTool)
+    target_sources(UtawaveVocalTool PRIVATE
+        Tests/VocalToolMain.cpp
+        Source/Audio/vocalcore/VocalCore.cpp
+    )
+    target_compile_definitions(UtawaveVocalTool PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_APPLICATION_NAME_STRING="UtawaveVocalTool"
+        JUCE_APPLICATION_VERSION_STRING="0.1.0"
+        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0
+    )
+    if(MSVC)
+        target_compile_options(UtawaveVocalTool PRIVATE /utf-8 /wd4819)
+        target_compile_definitions(UtawaveVocalTool PRIVATE NOMINMAX=1 _USE_MATH_DEFINES=1)
+    endif()
+    target_link_libraries(UtawaveVocalTool PRIVATE
+        juce::juce_audio_basics
+        juce::juce_audio_formats
+        juce::juce_core
+        juce::juce_events
+        juce::juce_recommended_config_flags
+    )
+
+    # ── 処理時間の計測ツール (UtawaveBench・開発用) ──
+    # 重いプロジェクトで「開く / 波形 / 保存 / 再生の準備 / 再生 1 ブロックの処理時間 / 書き出し /
+    # 取り込み」の時間を、オーディオ機器なしで測る。数字を見るときは Release でビルドすること。
+    # 使い方は Tests/BenchMain.cpp 冒頭
+    juce_add_console_app(UtawaveBench PRODUCT_NAME "UtawaveBench")
+    juce_generate_juce_header(UtawaveBench)
+    target_sources(UtawaveBench PRIVATE
+        Tests/BenchMain.cpp
+        # タイムラインの描画を測るため本物の TimelineView をリンクする
+        Source/UI/TimelineView.cpp
+        Source/UI/TimelineView_Drawing.cpp
+        Source/UI/TimelineView_Mouse.cpp
+        Source/UI/TimelineView_ContextMenu.cpp
+        Source/UI/TimelineView_MidiEdit.cpp
+        Source/UI/TimelineView_Edit.cpp
+        Source/UI/TimelineView_EditOps.cpp
+        Source/UI/TimelineView_Markers.cpp
+        Source/UI/TimelineView_Stretch.cpp
+        ${UTAWAVE_HEADLESS_SOURCES}
+    )
+    target_include_directories(UtawaveBench SYSTEM PRIVATE Source/ThirdParty/r8brain)
+    target_compile_definitions(UtawaveBench PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_PLUGINHOST_AU=0
+        JUCE_APPLICATION_NAME_STRING="UtawaveBench"
+        JUCE_APPLICATION_VERSION_STRING="0.1.0"
+        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0
+    )
+    if(MSVC)
+        target_compile_options(UtawaveBench PRIVATE /utf-8 /wd4819)
+        target_compile_definitions(UtawaveBench PRIVATE NOMINMAX=1 _USE_MATH_DEFINES=1)
+    endif()
+    target_link_libraries(UtawaveBench PRIVATE
+        juce::juce_audio_basics
+        juce::juce_audio_devices
+        juce::juce_audio_formats
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_core
+        juce::juce_data_structures
+        juce::juce_events
+        juce::juce_graphics
+        juce::juce_gui_basics
+        juce::juce_gui_extra
+        juce::juce_recommended_config_flags
+        lame_static
+    )
+
     # ── ファジング (UtawaveFuzz・テスト/検証専用) ──
     # 外部から入るデータ (.uta / 音声ファイル / MIDI / 内蔵エフェクトの状態 / ネットワーク JSON) を
     # 壊した入力で叩く。Sanitizer ビルド (UTAWAVE_SANITIZE) と組み合わせて使う。CI は ASan ジョブで回す。

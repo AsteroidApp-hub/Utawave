@@ -9,6 +9,7 @@
 #include "TimelineView.h"
 #include "../AppColours.h"
 #include "../Tracks/MidiClip.h"
+#include "../Tracks/TakeUsage.h"
 #include "TextImageCache.h"
 #include <map>
 
@@ -227,6 +228,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
             // 巨大すぎる場合 (長尺 × 高 DPI) はキャッシュせず g 直描画 (これも物理解像度で鮮明)
             const bool useCache = (needW > 0 && needH > 0 && scaledW <= 8192 && scaledH <= 512);
 
+            clip.getWaveformCache().lastDrawnMs = juce::Time::getMillisecondCounter();
             if (useCache)
             {
                 auto& cache = clip.getWaveformCache();
@@ -259,6 +261,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
                     cache.pixelScale = pixelScale;
                     // 物理ピクセルサイズで Image を確保 → Retina でも 1:1 でシャープ
                     cache.image      = juce::Image(juce::Image::ARGB, scaledW, scaledH, true);
+                    waveImagesGrew   = true;
 
                     juce::Graphics ig(cache.image);
                     drawClipWaveform(ig, clip, { 0, 0, scaledW, scaledH },
@@ -356,6 +359,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
                         cache.bigColourARGB = colourArgb; cache.bigSamplesFinished = samplesDone;
                         cache.bigPixelScale = pixelScale;
                         cache.bigImage = juce::Image(juce::Image::ARGB, sW, sH, true);
+                        waveImagesGrew = true;
                         juce::Graphics ig(cache.bigImage);
                         // 帯 [bandL, bandR] (絶対 px) に対応するファイル時刻範囲を Image 全体に描く
                         const double pxPerSec     = pixelsPerBeat * (bpm / 60.0);
@@ -739,7 +743,14 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
     {
         int midY = clipRect.getCentreY();
         g.setColour(juce::Colours::white.withAlpha(isSelected ? 0.18f : 0.08f));
-        for (float x = (float)clipRect.getX() + 4; x < (float)clipRect.getRight() - 4; x += 6.0f)
+        // 描き直す範囲だけ描く (6px 間隔の位置はクリップ左端基準のまま = 見た目は不変)。
+        // 旧実装はクリップの全長を描いており、数分のクリップは拡大すると数万〜数百万本の線になって
+        // 再生中の再生バー付近の描き直しだけで 1 フレーム 18ms かかっていた (UtawaveBench で発見)
+        const auto cb = g.getClipBounds();
+        const float x0 = (float) clipRect.getX() + 4.0f;
+        const float xEnd = (float) juce::jmin(clipRect.getRight() - 4, cb.getRight() + 1);
+        const float xFirst = x0 + 6.0f * juce::jmax(0.0f, std::floor(((float) cb.getX() - 3.0f - x0) / 6.0f));
+        for (float x = xFirst; x < xEnd; x += 6.0f)
             g.drawLine(x, (float)midY, x + 3.0f, (float)midY, 0.6f);
     }
 
@@ -793,15 +804,24 @@ void TimelineView::drawClipWaveform(juce::Graphics& g, AudioClip& clip, juce::Re
         }
 
         // 塗りつぶしシルエット: 上辺 (max) を左→右、下辺 (min) を右→左で閉じる。
-        // フロート Path なのでフチがアンチエイリアスされ、櫛状のギザギザが消える
-        juce::Path silhouette;
-        silhouette.startNewSubPath((float) cx0, top[0]);
-        for (int i = 1; i < cols; ++i)
-            silhouette.lineTo((float)(cx0 + i), top[(size_t) i]);
-        for (int i = cols - 1; i >= 0; --i)
-            silhouette.lineTo((float)(cx0 + i), bot[(size_t) i]);
-        silhouette.closeSubPath();
-        g.fillPath(silhouette);
+        // フロート Path なのでフチがアンチエイリアスされ、櫛状のギザギザが消える。
+        // 256 列ずつに区切って塗る: CoreGraphics のアンチエイリアス塗りは頂点の多い 1 つの図形で
+        // 急に重くなり (幅の 2 乗程度)、数分のクリップ全体を 1 枚に描くと 1 回 0.5 秒固まっていた
+        // (UtawaveBench で発見)。区切りは整数の x なので境目に隙間も重なりも出ない
+        constexpr int kChunkCols = 256;
+        for (int c0 = 0; c0 < cols - 1 || c0 == 0; c0 += kChunkCols)
+        {
+            const int c1 = juce::jmin(cols - 1, c0 + kChunkCols);
+            juce::Path silhouette;
+            silhouette.startNewSubPath((float) (cx0 + c0), top[(size_t) c0]);
+            for (int i = c0 + 1; i <= c1; ++i)
+                silhouette.lineTo((float)(cx0 + i), top[(size_t) i]);
+            for (int i = c1; i >= c0; --i)
+                silhouette.lineTo((float)(cx0 + i), bot[(size_t) i]);
+            silhouette.closeSubPath();
+            g.fillPath(silhouette);
+            if (c1 >= cols - 1) break;
+        }
     }
 }
 
@@ -1076,6 +1096,37 @@ void TimelineView::drawCrossfadeOverlay(juce::Graphics& g, Lane* lane,
                    (float)xL, (float)(laneBounds.getBottom() - 2), lineW);
         g.drawLine((float)xR, (float)(laneBounds.getY() + 2),
                    (float)xR, (float)(laneBounds.getBottom() - 2), lineW);
+    }
+}
+
+void TimelineView::drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane,
+                                      const Lane& lane0, juce::Rectangle<int> laneBounds)
+{
+    const double pxPerSec = (bpm / 60.0) * pixelsPerBeat;
+    const auto clipBounds = g.getClipBounds();
+    if (!laneBounds.intersects(clipBounds)) return;
+    for (const auto& clip : takeLane.clips)
+    {
+        if (clip == nullptr) continue;
+        // 再生中は再生バー付近だけを毎フレーム描き直すので、見えていないクリップは判定しない
+        const double cx1 = clip->getStartPosition() * pxPerSec - scrollX;
+        const double cx2 = (clip->getStartPosition() + clip->getDuration()) * pxPerSec - scrollX;
+        if (cx2 < clipBounds.getX() || cx1 > clipBounds.getRight()) continue;
+        for (const auto& r : TakeUsage::usedRanges(*clip, lane0))
+        {
+            const int x1 = (int) std::floor(r.start * pxPerSec - scrollX);
+            const int x2 = (int) std::ceil (r.end   * pxPerSec - scrollX);
+            juce::Rectangle<int> rect { x1, laneBounds.getY() + 1,
+                                        juce::jmax(2, x2 - x1), laneBounds.getHeight() - 2 };
+            if (!rect.intersects(clipBounds)) continue;
+
+            g.setColour(AppColours::takeInUse.withAlpha(0.07f));
+            g.fillRect(rect);
+            g.setColour(AppColours::takeInUse.withAlpha(0.55f));
+            g.fillRect(rect.withHeight(2));
+            g.setColour(AppColours::takeInUse.withAlpha(0.45f));
+            g.drawRect(rect, 1);
+        }
     }
 }
 
@@ -1399,6 +1450,8 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
                         bool sel = isClipInSelection(clip.get());
                         drawClip(g, *clip, laneBounds, track->getColour(), sel, lane);
                     }
+                    if (li > 0 && highlightUsedTakes)
+                        drawUsedTakeRanges(g, *lane, *track->getLane(0), laneBounds);
                     // 全クリップ描画後に重なり部分の X 字クロスフェードを上書き描画
                     // (ドラッグ中も表示してリアルタイムに overlap 位置を確認できる)
                     drawCrossfadeOverlay(g, lane, laneBounds);

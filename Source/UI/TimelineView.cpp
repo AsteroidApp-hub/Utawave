@@ -11,6 +11,7 @@
 #include "../Audio/LufsMeter.h"
 #include "TextImageCache.h"
 #include "RulerRangeMath.h"
+#include "WaveformImageBudget.h"
 #include <set>
 #include <map>
 #include <utility>
@@ -1231,6 +1232,25 @@ void TimelineView::setBpm(double b)
 // クリップを laneBounds に厳密にクリップして描画する
 
 //==============================================================================
+void TimelineView::trimWaveformImages()
+{
+    std::vector<WaveformImageBudget::Entry> entries;
+    std::vector<AudioClip::WaveformCache*> caches;
+    trackManager.forEachAudioClip([&](AudioClip& c)
+    {
+        auto& wc = c.getWaveformCache();
+        if (const auto bytes = wc.imageBytes(); bytes > 0)
+        {
+            entries.push_back({ wc.lastDrawnMs, bytes });
+            caches.push_back(&wc);
+        }
+        return true;
+    });
+    for (auto i : WaveformImageBudget::chooseEvictions(entries, waveformImageBudgetBytes,
+                                                       juce::Time::getMillisecondCounter()))
+        caches[i]->releaseImages();
+}
+
 void TimelineView::paint(juce::Graphics& g)
 {
     g.fillAll(AppColours::trackBg);
@@ -1244,6 +1264,13 @@ void TimelineView::paint(juce::Graphics& g)
     g.reduceClipRegion(content);
     drawTrackRows(g, content);
     g.restoreState();
+
+    // 新しく波形画像を作った描画のあとだけ、合計がメモリ上限を超えていないか確かめる
+    if (waveImagesGrew)
+    {
+        waveImagesGrew = false;
+        trimWaveformImages();
+    }
 
     // カットラインプレビュー（Cmd ホールド中）
     if (showCutLine && content.contains(cutLineX, content.getCentreY()))
