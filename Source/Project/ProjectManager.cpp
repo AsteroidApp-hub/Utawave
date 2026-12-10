@@ -14,7 +14,8 @@ juce::String relPath(const juce::File& projectDir, const juce::File& f)
 {
     if (!f.exists()) return f.getFullPathName();
     auto rel = f.getRelativePathFrom(projectDir);
-    return rel.isEmpty() ? f.getFullPathName() : rel;
+    // Windows では区切りがバックスラッシュになり、Mac で開くとファイル名の一部とみなされ見つからないため '/' で保存する
+    return rel.isEmpty() ? f.getFullPathName() : rel.replaceCharacter('\\', '/');
 }
 
 juce::File resolveFile(const juce::File& projectDir, const juce::String& path)
@@ -25,7 +26,9 @@ juce::File resolveFile(const juce::File& projectDir, const juce::String& path)
         // 絶対パスはそのまま返す (欠損していれば missingFiles 警告に元のパスが出る)
         return juce::File(path);
     }
-    return projectDir.getChildFile(path);
+    // Windows で保存した旧プロジェクトは区切りがバックスラッシュ。Mac ではファイル名の一部に
+    // なってしまうので '/' に直す (Windows は '/' も区切りとして受け付ける)
+    return projectDir.getChildFile(path.replaceCharacter('\\', '/'));
 }
 
 // 破損/手編集されたプロジェクトの不正値でテンポ計算 (60/bpm 等) が壊れないよう

@@ -63,6 +63,7 @@ public:
         testSettingsFallback();
         testLegacyRootTag();
         testRelativePathAndMissingFile();
+        testWindowsSeparators();
         testAtomicAndGuards();
         testLyrics();
         testDeferredPluginRestore();
@@ -436,6 +437,7 @@ public:
         expect(savedFileAttr.isNotEmpty(), "clip file attribute present");
         expect(! juce::File::isAbsolutePath(savedFileAttr), "saved clip path is relative (not absolute)");
         expect(savedFileAttr.contains("a.wav"), "relative path points at the audio file");
+        expect(savedFileAttr == "Audio/a.wav", "relative path uses '/' on every OS");
 
         // 音声ファイルを消す → load で missingFiles に積まれ、プレースホルダクリップは作られる
         wav.deleteFile();
@@ -449,6 +451,44 @@ public:
         expect(missing.size() == 1, "missing file recorded");
         expect(tm2.getTrack(0) != nullptr && ! tm2.getTrack(0)->getLane(0)->clips.empty(),
                "placeholder clip still created for missing file");
+    }
+
+    // ── Windows で保存した区切り (バックスラッシュ) のプロジェクトも読める ──
+    void testWindowsSeparators()
+    {
+        beginTest("load: clip path saved with backslash separators (Windows) resolves");
+        auto projDir = dir.getChildFile("ProjWin");
+        projDir.createDirectory();
+        auto wav = writeWav(projDir.getChildFile("Audio").getChildFile("b.wav"), 48000.0, 1.0);
+        auto projFile = projDir.getChildFile("ProjWin.uta");
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        {
+            TrackManager tm(fmt);
+            auto* t = tm.addTrack("T", false);
+            t->getLane(0)->addClip(wav, 0.0, 1.0, t->getFormatManager(), t->getThumbnailCache());
+            AppSettings set;
+            ProjectManager::State s;
+            s.trackManager = &tm; s.appSettings = &set;
+            s.pluginManager = nullptr; s.masterChain = nullptr;
+            expect(ProjectManager::save(projFile, s), "save");
+        }
+        // Windows 版が書いた形に書き換える
+        auto text = projFile.loadFileAsString().replace("Audio/b.wav", "Audio\\b.wav");
+        expect(text.contains("Audio\\b.wav"), "project rewritten with backslash path");
+        projFile.replaceWithText(text);
+
+        TrackManager tm2(fmt);
+        AppSettings set2;
+        std::vector<juce::String> missing;
+        ProjectManager::State s2;
+        s2.trackManager = &tm2; s2.appSettings = &set2;
+        s2.pluginManager = nullptr; s2.masterChain = nullptr; s2.missingFiles = &missing;
+        expect(ProjectManager::load(projFile, s2), "load");
+        expect(missing.empty(), "backslash path is not reported missing");
+        auto* tr = tm2.getTrack(0);
+        expect(tr != nullptr && ! tr->getLane(0)->clips.empty()
+               && tr->getLane(0)->clips[0]->getFile() == wav, "clip resolves to the real file");
     }
 
     // ── アトミック性 + null ガード / 不正ファイル ──
