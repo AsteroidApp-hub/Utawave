@@ -13,6 +13,7 @@
  #include <ARA_Library/Dispatch/ARAHostDispatch.h>
  #include <map>
  #include <set>
+ #include <optional>
  #include <mutex>
 
 namespace
@@ -150,7 +151,28 @@ struct TrackAra
     std::unique_ptr<AHM::RegionSequence> sequence;
     std::string seqName;
     std::map<AudioClip*, std::unique_ptr<RegionEntry>> regions;
+    // エディタに何を表示するかは「選択」として伝える (ARA の EditorView)。
+    // JUCE の PlugInExtensionInstance は EditorView を公開しないので生ポインタから作る
+    std::unique_ptr<ARA::Host::EditorView> editorView;
 };
+
+// 切り分け用の統計 (プラグインのスレッドからも更新される)
+struct AraStats
+{
+    std::atomic<int> readersCreated { 0 }, readerOpenFailures { 0 }, reads { 0 }, readFailures { 0 };
+};
+AraStats& araStats() { static AraStats s; return s; }
+
+// JUCE の PlugInExtensionInstance は ARAPlugInExtensionInstance* を 1 つだけ持つ (private)。
+// EditorView を作るためにそのポインタを取り出す
+const ARA::ARAPlugInExtensionInstance* rawExtension(const AHM::PlugInExtensionInstance& ext)
+{
+    static_assert(sizeof(AHM::PlugInExtensionInstance) == sizeof(const ARA::ARAPlugInExtensionInstance*),
+                  "PlugInExtensionInstance layout changed");
+    const ARA::ARAPlugInExtensionInstance* p = nullptr;
+    std::memcpy(&p, &ext, sizeof(p));
+    return p;
+}
 
 //==============================================================================
 // プラグインのスレッドから呼ばれる。reader ごとに専用の AudioFormatReader を持ち、
@@ -170,6 +192,8 @@ public:
             const std::lock_guard<std::mutex> g(formatsLock);
             r->reader.reset(formats.createReaderFor(fs->file));
         }
+        ++araStats().readersCreated;
+        if (r->reader == nullptr) ++araStats().readerOpenFailures;
         auto* raw = r.release();
         return Converter::toHostRef(raw);
     }
@@ -178,7 +202,8 @@ public:
                           ARA::ARASampleCount count, void* const buffers[]) noexcept override
     {
         auto* r = Converter::fromHostRef(ref);
-        if (r == nullptr || r->reader == nullptr || r->use64 || count < 0) return false;
+        ++araStats().reads;
+        if (r == nullptr || r->reader == nullptr || r->use64 || count < 0) { ++araStats().readFailures; return false; }
         auto* const* dst = reinterpret_cast<float* const*>(buffers);
         const int ch = r->channels;
         if (ch <= 0 || ch > 64) return false;
@@ -188,7 +213,7 @@ public:
         {
             const int n = (int) juce::jmin<ARA::ARASampleCount>(count - done, 1 << 20);
             for (int c = 0; c < ch; ++c) ptrs[c] = dst[c] + done;
-            if (! r->reader->read(ptrs, ch, pos + done, n)) return false;
+            if (! r->reader->read(ptrs, ch, pos + done, n)) { ++araStats().readFailures; return false; }
             done += n;
         }
         return true;
@@ -372,11 +397,12 @@ struct AraHost::Impl
     Impl(PluginManager& p, TrackManager& t, AraHost& o) : pm(p), tm(t), owner(o) {}
     ~Impl() { clearAll(); }
 
-    const PluginDescription* findDesc(const juce::String& pluginId) const
+    // getTypes() は一覧のコピーを返すので、要素へのポインタではなく値で返す
+    std::optional<PluginDescription> findDesc(const juce::String& pluginId) const
     {
         for (const auto& d : pm.getKnownPluginList().getTypes())
-            if (d.createIdentifierString() == pluginId) return &d;
-        return nullptr;
+            if (d.createIdentifierString() == pluginId) return d;
+        return std::nullopt;
     }
 
     void reportOnce(const juce::String& pluginId, const juce::String& msg)
@@ -392,8 +418,8 @@ struct AraHost::Impl
         if (auto it = docs.find(pluginId); it != docs.end()) return it->second.get();
         if (failedPlugins.count(pluginId) != 0) return nullptr;
 
-        auto* desc = findDesc(pluginId);
-        if (desc == nullptr)
+        const auto desc = findDesc(pluginId);
+        if (! desc.has_value())
         {
             reportOnce(pluginId, tr(u8"ARA プラグインが見つかりません。プラグインの管理で「全て再スキャン」してください。"));
             return nullptr;
@@ -486,6 +512,8 @@ struct AraHost::Impl
         ta->playback = ext.getPlaybackRendererInterface();
         ta->editor   = ext.getEditorRendererInterface();
         ta->renderer = std::make_shared<AraTrackRenderer>(std::move(instance));
+        if (auto* raw = rawExtension(ext); raw != nullptr && raw->editorViewInterface != nullptr)
+            ta->editorView = std::make_unique<ARA::Host::EditorView>(raw);
         ta->seqName  = track->getName().toStdString();
         {
             const ARAEditGuard g(doc.controller());
@@ -650,6 +678,7 @@ struct AraHost::Impl
         auto& ta = *it->second;
         if (auto* inst = ta.renderer->getInstance())
             if (owner.onInstanceWillBeDestroyed) owner.onInstanceWillBeDestroyed(inst);
+        ta.editorView.reset();
         {
             const ARAEditGuard g(doc.controller());
             ta.renderer->deactivate();
@@ -742,8 +771,11 @@ struct AraHost::Impl
 
             doc->content->setMusic(settings);
             if (doc->content->takeChanged())
+            {
+                const ARAEditGuard g(doc->controller());   // 内容更新の通知は編集中に送る決まり
                 doc->controller().updateMusicalContextContent(doc->context->getPluginRef(), nullptr,
                                                               ARA::ContentUpdateScopes::timelineIsAffected());
+            }
 
             for (auto& [track, clips] : trackMap)
             {
@@ -760,6 +792,9 @@ struct AraHost::Impl
             }
 
             pruneMissingSources(*doc);
+            // プラグインが溜めた更新 (解析の進み具合など) を受け取る。ARA ではホストが
+            // message thread で定期的に呼ぶ決まり
+            doc->controller().notifyModelUpdates();
 
             // 保存されていた編集データの流し込み (オブジェクトが揃った最初の sync で 1 回)
             if (doc->pendingArchive.getSize() > 0)
@@ -857,6 +892,60 @@ struct AraHost::Impl
         }
     }
 
+    // エディタを開く前に、そのトラックの ARA クリップを選択として伝える (Melodyne はこれを表示する)
+    void selectForEditor(Track* t, AudioClip* focus)
+    {
+        for (auto& [pid, doc] : docs)
+        {
+            auto it = doc->tracks.find(t);
+            if (it == doc->tracks.end() || it->second->editorView == nullptr) continue;
+            auto& ta = *it->second;
+            std::vector<ARA::ARAPlaybackRegionRef> refs;
+            if (auto r = ta.regions.find(focus); r != ta.regions.end())
+                refs.push_back(r->second->region->getPluginRef());
+            for (auto& [c, re] : ta.regions)
+                if (c != focus) refs.push_back(re->region->getPluginRef());
+            ARA::ARARegionSequenceRef seq = ta.sequence->getPluginRef();
+            ARA::ARAViewSelection sel {};
+            sel.structSize = sizeof(ARA::ARAViewSelection);
+            sel.playbackRegionRefsCount = refs.size();
+            sel.playbackRegionRefs = refs.data();
+            sel.regionSequenceRefsCount = 1;
+            sel.regionSequenceRefs = &seq;
+            sel.timeRange = nullptr;
+            ta.editorView->notifySelection(&sel);
+        }
+    }
+
+    juce::String debugStatus()
+    {
+        juce::String out;
+        auto& st = araStats();
+        out << "readers=" << st.readersCreated.load() << " openFail=" << st.readerOpenFailures.load()
+            << " reads=" << st.reads.load() << " readFail=" << st.readFailures.load();
+        for (auto& [pid, doc] : docs)
+        {
+            out << "\n[" << doc->desc.name << "] sources=" << (int) doc->sources.size()
+                << " mods=" << (int) doc->mods.size() << " tracks=" << (int) doc->tracks.size();
+            for (auto& [t, ta] : doc->tracks)
+            {
+                int inPlay = 0;
+                for (auto& [c, re] : ta->regions) inPlay += re->inPlayback ? 1 : 0;
+                out << "\n  track regions=" << (int) ta->regions.size() << " playing=" << inPlay
+                    << " editorView=" << (ta->editorView != nullptr ? 1 : 0);
+            }
+            for (auto& [k, fs] : doc->sources)
+            {
+                const auto incomplete = doc->controller().isAudioSourceContentAnalysisIncomplete(
+                    fs->source->getPluginRef(), ARA::kARAContentTypeNotes);
+                out << "\n  source " << fs->file.getFileName() << " ch=" << fs->channels
+                    << " sr=" << fs->sampleRate << " len=" << fs->length
+                    << " notesAnalysisIncomplete=" << (incomplete ? 1 : 0);
+            }
+        }
+        return out;
+    }
+
     AudioPluginInstance* editorInstance(Track* t)
     {
         for (auto& [pid, doc] : docs)
@@ -882,12 +971,14 @@ std::vector<AraHost::PluginChoice> AraHost::getAraPlugins() const
 
 juce::String AraHost::getPluginName(const juce::String& pluginId) const
 {
-    if (auto* d = impl->findDesc(pluginId)) return d->name;
+    if (auto d = impl->findDesc(pluginId)) return d->name;
     return "ARA";
 }
 
 bool AraHost::sync(const AppSettings& s, double sr, int bs) { return impl->sync(s, sr, bs); }
 juce::AudioPluginInstance* AraHost::getEditorInstance(Track* t) { return impl->editorInstance(t); }
+void AraHost::selectForEditor(Track* t, AudioClip* c) { impl->selectForEditor(t, c); }
+juce::String AraHost::getDebugStatus() { return impl->debugStatus(); }
 void AraHost::clear() { impl->clearAll(); impl->pendingArchives.clear(); }
 bool AraHost::saveArchives(const juce::File& d) { return impl->saveArchives(d); }
 void AraHost::loadArchives(const juce::File& d) { impl->loadArchives(d); }
@@ -902,6 +993,8 @@ std::vector<AraHost::PluginChoice> AraHost::getAraPlugins() const { return {}; }
 juce::String AraHost::getPluginName(const juce::String&) const { return {}; }
 bool AraHost::sync(const AppSettings&, double, int) { return false; }
 juce::AudioPluginInstance* AraHost::getEditorInstance(Track*) { return nullptr; }
+void AraHost::selectForEditor(Track*, AudioClip*) {}
+juce::String AraHost::getDebugStatus() { return {}; }
 void AraHost::clear() {}
 bool AraHost::saveArchives(const juce::File&) { return true; }
 void AraHost::loadArchives(const juce::File&) {}

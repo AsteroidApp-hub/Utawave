@@ -43,6 +43,11 @@ public:
 
     // そのトラックの ARA プラグインインスタンス (エディタ表示用)。未同期なら nullptr。
     juce::AudioPluginInstance* getEditorInstance(Track* track);
+    // エディタを開く前に、そのトラックの ARA クリップを「選択」として伝える
+    // (Melodyne は選択された範囲を表示する。focus を先頭にする)
+    void selectForEditor(Track* track, class AudioClip* focus);
+    // 切り分け用の状態 (読み込み回数・解析状況など)
+    juce::String getDebugStatus();
 
     // 全 ARA オブジェクトを破棄する (プロジェクト遷移 / 終了時)。
     void clear();

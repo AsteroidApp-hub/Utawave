@@ -150,6 +150,7 @@ public:
         testEngineRendererLatencyInPdc();
         testMusicMath();
         testHostWithoutAraPlugins();
+        testRealPluginOptIn();
 
         tempDir.deleteRecursively();
     }
@@ -503,6 +504,91 @@ private:
         host.clear();
         host.clear();
         expect(true, "clear twice is safe");
+    }
+
+    // 本物の ARA プラグインでの結合確認 (手元専用・CI では動かない)。
+    //   UTAWAVE_ARA_PLUGIN=/Library/Audio/Plug-Ins/VST3/Melodyne.vst3 UtawaveTests
+    // プラグインが音声を読みに来るか・解析が終わるか・再生で音が出るかを見る。
+    void testRealPluginOptIn()
+    {
+        const auto path = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_PLUGIN", {});
+        if (path.isEmpty() || ! AraHost::isCompiledIn()) return;
+        beginTest("real ARA plug-in (opt-in): reads audio, analyses, renders");
+
+        // 歌に近い音 (倍音を持つ音を 3 音)
+        auto wav = tempDir.getChildFile("real_vox.wav");
+        {
+            const int n = (int) (kSR * 4.0);
+            juce::AudioBuffer<float> b(1, n);
+            const double notes[] = { 220.0, 246.94, 261.63 };
+            double ph = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const double f = notes[juce::jmin(2, i / (n / 3))];
+                ph += juce::MathConstants<double>::twoPi * f / kSR;
+                double v = 0.0;
+                for (int h = 1; h <= 6; ++h) v += std::sin(ph * h) / h;
+                const double env = std::min(1.0, std::min(i, n - i) / (kSR * 0.02));
+                b.setSample(0, i, (float) (0.25 * v * env));
+            }
+            juce::WavAudioFormat waf;
+            using SF = juce::AudioFormatWriterOptions::SampleFormat;
+            auto wopts = juce::AudioFormatWriterOptions{}.withSampleRate(kSR).withNumChannels(1)
+                             .withBitsPerSample(32).withSampleFormat(SF::floatingPoint);
+            wav.deleteFile();
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(wav);
+            std::unique_ptr<juce::AudioFormatWriter> w(waf.createWriterFor(os, wopts));
+            expect(w != nullptr && w->writeFromAudioSampleBuffer(b, 0, n), "write vocal-like wav");
+        }
+
+        PluginManager pm;
+        juce::addDefaultFormatsToManager(pm.getFormatManager());
+        juce::VST3PluginFormat vst3;
+        juce::OwnedArray<juce::PluginDescription> found;
+        vst3.findAllTypesForFile(found, path);
+        expect(! found.isEmpty() && found[0]->hasARAExtension, "plug-in found and reports ARA");
+        if (found.isEmpty()) return;
+        pm.getKnownPluginListRW().addType(*found[0]);
+        const auto pid = found[0]->createIdentifierString();
+
+        Scene s;
+        auto* t = s.tm->addTrack("Vox");
+        auto* c = t->addClip(wav, 0.5, 4.0);
+        c->setFadeInSecs(0.0); c->setFadeOutSecs(0.0);
+        t->setVolume(0.0f);
+        c->setAra(makeAra(pid));
+
+        AraHost host(pm, *s.tm);
+        juce::String err;
+        host.onError = [&](const juce::String& m) { err = m; };
+        AppSettings set;
+        expect(host.sync(set, kSR, kBlock), "renderer attached");
+        expect(err.isEmpty(), "no error: " + err);
+        expect(t->getClipRenderer() != nullptr, "track has the ARA renderer");
+
+        // 解析待ち (message thread で同期を回す)
+        juce::String status;
+        for (int i = 0; i < 300; ++i)   // 最大 ~15 秒
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+            host.sync(set, kSR, kBlock);
+            status = host.getDebugStatus();
+            if (status.contains("notesAnalysisIncomplete=0") && ! status.contains("reads=0 ")) break;
+        }
+        logMessage("ARA status:\n" + status);
+        expect(! status.contains("reads=0 "), "plug-in read audio samples");
+        expect(status.contains("readFail=0"), "no read failures");
+        expect(status.contains("notesAnalysisIncomplete=0"), "analysis finished");
+
+        // 再生でプラグインの音が出るか
+        s.start();
+        s.engine.play();
+        auto out = captureL(s.engine, (int) (kSR * 3.0 / kBlock));
+        const float before = maxAbs(out, 0, (size_t) (kSR * 0.4));
+        const float during = maxAbs(out, (size_t) (kSR * 0.8), out.size());
+        logMessage("peak before clip=" + juce::String(before) + " during clip=" + juce::String(during));
+        expect(during > 0.01f, "plug-in renders the clip while playing");
+        host.clear();
     }
 };
 

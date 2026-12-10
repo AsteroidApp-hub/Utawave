@@ -455,7 +455,7 @@ MainComponent::MainComponent()
             out.emplace_back(c.pluginId, c.name);
         return out;
     };
-    timelineView.onOpenAraEditor = [this](Track* t, AudioClip*)
+    timelineView.onOpenAraEditor = [this](Track* t, AudioClip* clip)
     {
         // 適用直後はまだ同期前のことがあるので、その場で同期してからインスタンスを取る
         if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
@@ -464,6 +464,7 @@ MainComponent::MainComponent()
         {
             closePluginEditorFor(inst);   // 二重に開かない (開いていれば前面へ出し直す)
             showPluginEditorWindow(*inst);
+            araHost.selectForEditor(t, clip);   // 表示するクリップを伝える (窓を開いた後)
         }
     };
     timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
