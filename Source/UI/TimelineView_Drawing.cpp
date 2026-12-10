@@ -596,10 +596,11 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
             juce::Justification::bottomRight);
     }
 
-    // ── ARA バッジ (左下・バイパス中は暗く) ──
+    // ── ARA バッジ (右下・左下のゲイン値と重ならないように。伸縮の倍率表示があればその左) ──
     if (clip.getAra().isActive() && clipRect.getWidth() >= 36 && clipRect.getHeight() >= 28)
     {
-        auto badge = clipRect.withTrimmedLeft(4).withTrimmedBottom(3).removeFromBottom(13).removeFromLeft(30);
+        const int rightPad = (clip.getStretch().isActive() && clipRect.getWidth() >= 60) ? 52 : 4;
+        auto badge = clipRect.withTrimmedRight(rightPad).withTrimmedBottom(3).removeFromBottom(13).removeFromRight(30);
         const bool byp = clip.getAra().bypass;
         g.setColour(juce::Colour(0xff7a5aa5).withAlpha(byp ? 0.35f : 0.9f));
         g.fillRoundedRectangle(badge.toFloat(), 3.0f);
