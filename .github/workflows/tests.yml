@@ -38,13 +38,20 @@ jobs:
       - name: Configure (Debug + ASan/UBSan)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DUTAWAVE_SANITIZE=address,undefined -DUTAWAVE_BUILD_FUZZ=ON
 
-      - name: Build UtawaveTests + UtawaveFuzz
-        run: cmake --build build --target UtawaveTests UtawaveFuzz -j 4
+      - name: Build UtawaveTests + UtawaveFuzz + UtawaveBench
+        run: cmake --build build --target UtawaveTests UtawaveFuzz UtawaveBench -j 4
 
       - name: Run UtawaveTests
         run: |
           T=$(find build -type f -perm -u+x -name UtawaveTests | head -1)
           "$T"
+
+      # 計測ツールを小さなプロジェクトで一通り動かす (数字は見ない)。ツール自体が壊れていないことと、
+      # 開く → 波形 (共有) → 保存 → 再生 (マルチコア) → 書き出し → 取り込み の一連を ASan/UBSan 下で通す
+      - name: Bench smoke run (ASan/UBSan)
+        run: |
+          B=$(find build -type f -perm -u+x -name UtawaveBench | head -1)
+          "$B" --tracks 6 --seconds 15 --play 2 --fast
 
       # 壊れた入力 (.uta / 音声 / MIDI / エフェクト状態 / JSON) を各ターゲット 45 秒ずつ流し込む。
       # seed は実行ごとに変える (毎回別の入力を試す)。見つかった入力は artifact の fuzz-findings に入り、

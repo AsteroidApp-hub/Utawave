@@ -126,6 +126,16 @@ public:
             expect(AppPreferences::load().swipeComping == true, "swipeComping round trips true");
         }
 
+        beginTest("used-take highlight toggle: default on and round trip");
+        {
+            // 既定 ON (表示のみの設定)。OFF を保存 → load で OFF のまま (既定値に戻らない)
+            expect(AppPreferences{}.highlightUsedTakes == true, "default is true");
+            AppPreferences p;
+            p.highlightUsedTakes = false;
+            expect(p.save(), "save succeeds");
+            expect(AppPreferences::load().highlightUsedTakes == false, "highlightUsedTakes round trips false");
+        }
+
         beginTest("time stretch toggle: default off and round trip");
         {
             expect(AppPreferences{}.enableTimeStretch == false, "default is false");

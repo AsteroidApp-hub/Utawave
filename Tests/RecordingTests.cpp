@@ -420,6 +420,16 @@ public:
                        + " lane0loaded=" + juce::String((int)lane0clip->getThumbnail().isFullyLoaded())
                        + " takeloaded=" + juce::String((int)takeClip->getThumbnail().isFullyLoaded()));
             expect(maxDiff < 0.02f, "lane0 and take thumbnails match across the whole clip");
+            // 同じファイルの波形は 1 つを共有する (確定で二重に読まない)
+            expect(&lane0clip->getThumbnail() == &takeClip->getThumbnail(), "lane0 and take share one thumbnail");
+            // 録音直後のテイクは Lane 0 に同じ音声があるので「採用中」
+            int takeLane = -1;
+            for (int li = 1; li < t->getLaneCount(); ++li)
+                for (auto& c : t->getLane(li)->clips) if (c.get() == takeClip) takeLane = li;
+            expect(TakeUsage::laneHasUsedTake(*t, takeLane), "fresh take is shown as in use");
+            const auto used = TakeUsage::usedRanges(*takeClip, *t->getLane(0));
+            expect(used.size() == 1 && approxEq(used[0].start, 1.0, 1e-9) && approxEq(used[0].end, 5.0, 1e-9),
+                   "the whole take [1,5] is in use");
         }
         dir.deleteRecursively();
     }

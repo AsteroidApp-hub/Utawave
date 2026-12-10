@@ -255,6 +255,8 @@ public:
         testDecodeTranscodeErrorPaths(fmt);
         testImplausibleHeaderLength(fmt);
         testWavDeclaredLengthRepair(fmt);
+        testStripCopyProgressAndCancel(fmt);
+        testRepairThenResample(fmt);
 
         dir.deleteRecursively();
     }
@@ -892,6 +894,56 @@ public:
         auto rn = importer.importFile(normal, 48000.0);
         expect(rn.success && !rn.wasResampled && rn.file == normal, "normal WAV is not rewritten");
         expectEquals(cache.getNumberOfChildFiles(juce::File::findFiles), 0, "no leftover cache files");
+    }
+
+    // ── タグ除去コピーの進捗と中断 (取り込みの 70〜90% の区間) ──
+    void testStripCopyProgressAndCancel(juce::AudioFormatManager& fmt)
+    {
+        beginTest("copyStrippingMetadata: progress rises to 1, cancel removes the partial file");
+        juce::StringPairArray meta;
+        auto src = writeWavInt("strip_progress.wav", 48000.0, 2, 24, 4.0, meta);   // 4 ブロック分
+        AudioFileImporter importer(fmt);
+        auto dst = dir.getChildFile("strip_progress_out.wav");
+
+        double last = -1.0; bool monotonic = true; int calls = 0;
+        juce::String err;
+        expect(importer.copyStrippingMetadata(src, dst, err, [&](double p)
+               { monotonic = monotonic && p >= last; last = p; ++calls; return true; }), "copy succeeds");
+        expect(calls >= 2 && monotonic && std::abs(last - 1.0) < 1.0e-9, "progress increases to 1");
+        expect(dst.existsAsFile(), "output written");
+
+        dst.deleteFile();
+        int n = 0;
+        expect(! importer.copyStrippingMetadata(src, dst, err, [&](double) { return ++n < 2; }), "cancel returns false");
+        expectEquals(err, juce::String("cancelled"), "reported as cancelled");
+        expect(! dst.existsAsFile(), "partial file removed");
+    }
+
+    // ── 壊れた長さの WAV + レート変換: 書き直し → 変換が続いても進捗が後戻りしない ──
+    void testRepairThenResample(juce::AudioFormatManager& fmt)
+    {
+        beginTest("importFile: repaired WAV that also needs resampling keeps progress monotonic");
+        auto cache = dir.getChildFile("cache_repair_rs");
+        cache.deleteRecursively(); cache.createDirectory();
+        AudioFileImporter importer(fmt);
+        importer.getCacheFolderCb = [cache] { return cache; };
+
+        auto src = writeWav16Declared("repair_44k.wav", 44100.0, 1, 44100, 0xFFFFFFFFu);   // 1 秒・書きかけ
+        double last = -1.0; bool monotonic = true;
+        auto r = importer.importFile(src, 48000.0, 32, [&](double p)
+                 { monotonic = monotonic && p >= last - 1.0e-9; last = p; return true; });
+        expect(r.success && r.wasResampled, "repaired and resampled");
+        expect(monotonic, "progress never goes backwards");
+        expect(std::abs(r.durationSec - 1.0) < 0.001, "duration is the real 1 s");
+        if (r.success)
+        {
+            std::unique_ptr<juce::AudioFormatReader> rd(fmt.createReaderFor(r.file));
+            expect(rd != nullptr && std::abs(rd->sampleRate - 48000.0) < 0.5, "output is 48 kHz");
+            expect(rd != nullptr && std::abs((double) rd->lengthInSamples - 48000.0) < 50.0, "about 48000 samples");
+            rd.reset();
+            r.file.deleteFile();
+        }
+        expectEquals(cache.getNumberOfChildFiles(juce::File::findFiles), 0, "intermediate repaired file removed");
     }
 
     // ── importFile: 欠損ファイルは success=false ──

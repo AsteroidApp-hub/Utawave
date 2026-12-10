@@ -85,6 +85,26 @@ public:
             a1.refreshThumbnail();
             expectEquals(a1.getThumbnail().getHashCode(), contentHashForFile(fa), "refresh picks up new contents");
         }
+
+        // 先に作ったクリップが消えても、残ったクリップの波形は生きていて読み終わる
+        {
+            auto first  = std::make_unique<AudioClip>(fb, 0.0, 0.5, fmt, cache);
+            auto second = std::make_unique<AudioClip>(fb, 0.0, 0.5, fmt, cache);
+            expect(&first->getThumbnail() == &second->getThumbnail(), "shared before the first owner dies");
+            first.reset();
+            bool loaded = false;
+            for (int i = 0; i < 400 && ! loaded; ++i)
+            {
+                loaded = second->getThumbnail().isFullyLoaded();
+                if (! loaded) juce::Thread::sleep(10);
+            }
+            expect(loaded, "remaining clip's thumbnail still finishes loading");
+            expect(second->getThumbnail().getTotalLength() > 0.4, "and has the file's length");
+            // 全員が消えた後に作り直すと新しい波形になる (古い登録を使い回さない)
+            second.reset();
+            AudioClip third(fb, 0.0, 0.5, fmt, cache);
+            expect(third.getThumbnail().getHashCode() == contentHashForFile(fb), "fresh thumbnail after all owners died");
+        }
         dir.deleteRecursively();
     }
 
