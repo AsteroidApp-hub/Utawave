@@ -46,7 +46,35 @@ public:
     bool renderBlock(AudioBuffer<float>& out, int numSamples, AudioPlayHead* playHead) noexcept override
     {
         const SpinLock::ScopedTryLockType l(lock);
-        if (! l.isLocked() || ! prepared || instance == nullptr
+        if (! l.isLocked()) return false;
+        return renderLocked(out, numSamples, playHead);
+    }
+
+    bool renderBlockOffline(AudioBuffer<float>& out, int numSamples, AudioPlayHead* playHead) override
+    {
+        const SpinLock::ScopedLockType l(lock);
+        return renderLocked(out, numSamples, playHead);
+    }
+
+    void setOfflineRenderMode(bool offline, double sampleRate, int maxBlockSize) override
+    {
+        const SpinLock::ScopedLockType l(lock);
+        if (instance == nullptr || sampleRate <= 0.0 || maxBlockSize <= 0) return;
+        if (prepared) instance->releaseResources();
+        prepared = false;
+        instance->setNonRealtime(offline);
+        preparedSr = sampleRate;
+        preparedBs = maxBlockSize;
+        if (! deactivated)
+            prepareLocked();
+    }
+
+    int getLatencySamples() const noexcept override { return latency.load(); }
+
+private:
+    bool renderLocked(AudioBuffer<float>& out, int numSamples, AudioPlayHead* playHead) noexcept
+    {
+        if (! prepared || instance == nullptr
             || numSamples <= 0 || numSamples > work.getNumSamples())
             return false;
 
@@ -63,8 +91,7 @@ public:
         return true;
     }
 
-    int getLatencySamples() const noexcept override { return latency.load(); }
-
+public:
     // renderer への region 追加/削除の前後に呼ぶ (ARA はプラグイン停止中にしか許さない)。
     void deactivate()
     {
@@ -418,6 +445,22 @@ juce::String sanitiseForFile(const juce::String& s)
 }
 
 constexpr const char* kArchiveMagic = "UTAWAVE-ARA-1";
+
+// レンダー用: 「再生中・この位置」だけを返す再生位置 (ARA の再生役は再生時間で region を描く)
+class RenderPlayHead final : public AudioPlayHead
+{
+public:
+    double sampleRate { 48000.0 };
+    int64  timeInSamples { 0 };
+    Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setTimeInSamples(timeInSamples);
+        p.setTimeInSeconds((double) timeInSamples / sampleRate);
+        p.setIsPlaying(true);
+        return p;
+    }
+};
 
 } // namespace
 
@@ -987,6 +1030,152 @@ struct AraHost::Impl
         return out;
     }
 
+    // 再生に使う (バイパスしていない) クリップの元音声の解析がまだ終わっていないか
+    bool analysisPending()
+    {
+        for (auto& [pid, doc] : docs)
+        {
+            if (doc->dc == nullptr) continue;
+            doc->controller().notifyModelUpdates();
+            std::set<FileSource*> used;
+            for (auto& [t, ta] : doc->tracks)
+                for (auto& [c, re] : ta->regions)
+                    if (re->inPlayback && re->mod != nullptr) used.insert(re->mod->source);
+            for (auto* fs : used)
+                if (fs->source != nullptr
+                    && doc->controller().isAudioSourceContentAnalysisIncomplete(
+                           fs->source->getPluginRef(), ARA::kARAContentTypeNotes))
+                    return true;
+        }
+        return false;
+    }
+
+    // 1 クリップの ARA の音を WAV に書き出す。そのクリップの region だけを持つ使い捨ての
+    // インスタンスで非リアルタイムに描く (隣のクリップの音が混ざらない・再生中のインスタンスに触れない)
+    bool renderClip(Track* t, AudioClip* c, const File& outFile, double sr, int bs, String& err)
+    {
+        if (sr <= 0.0) sr = 48000.0;
+        if (bs <= 0)   bs = 512;
+        Doc* doc = nullptr;
+        RegionEntry* re = nullptr;
+        for (auto& [pid, d] : docs)
+            if (auto it = d->tracks.find(t); it != d->tracks.end())
+                if (auto r = it->second->regions.find(c); r != it->second->regions.end())
+                { doc = d.get(); re = r->second.get(); break; }
+        if (doc == nullptr || re == nullptr || re->region == nullptr)
+        {
+            err = tr(u8"ARA の準備ができていません。少し待ってからもう一度お試しください。");
+            return false;
+        }
+        doc->controller().notifyModelUpdates();
+        if (re->mod != nullptr && re->mod->source != nullptr
+            && doc->controller().isAudioSourceContentAnalysisIncomplete(
+                   re->mod->source->source->getPluginRef(), ARA::kARAContentTypeNotes))
+        {
+            err = tr(u8"ARA プラグインの解析が終わっていません。少し待ってからもう一度お試しください。");
+            return false;
+        }
+
+        String e;
+        auto inst = pm.getFormatManager().createPluginInstance(doc->desc, sr, bs, e);
+        if (inst == nullptr)
+        {
+            err = tr(u8"ARA プラグインを読み込めませんでした: ") + doc->desc.name;
+            return false;
+        }
+        // knownRoles はホストが扱える役割すべて (ARA の決まり)、割り当てるのは再生役だけ
+        const auto knownRoles = ARA::kARAPlaybackRendererRole | ARA::kARAEditorRendererRole | ARA::kARAEditorViewRole;
+        auto ext = doc->dc->bindDocumentToPluginInstance(*inst, knownRoles, ARA::kARAPlaybackRendererRole);
+        if (! ext.isValid())
+        {
+            err = tr(u8"ARA の初期化に失敗しました: ") + doc->desc.name;
+            return false;
+        }
+        auto pb = ext.getPlaybackRendererInterface();
+        {
+            const ARAEditGuard g(doc->controller());
+            pb.add(*re->region);
+        }
+
+        inst->setNonRealtime(true);
+        inst->setRateAndBufferSizeDetails(sr, bs);
+        inst->prepareToPlay(sr, bs);
+        const int lat = juce::jmax(0, inst->getLatencySamples());
+        const int procCh = juce::jmax(2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+        const int outCh  = (re->mod != nullptr && re->mod->source != nullptr && re->mod->source->channels == 1) ? 1 : 2;
+        const int64 total = (int64) std::llround(c->getDuration() * sr);
+        const int64 startSample = (int64) std::llround(c->getStartPosition() * sr);
+
+        bool ok = total > 0;
+        {
+            std::unique_ptr<AudioFormatWriter> writer;
+            if (ok)
+            {
+                outFile.getParentDirectory().createDirectory();
+                outFile.deleteFile();
+                std::unique_ptr<OutputStream> os = std::make_unique<FileOutputStream>(outFile);
+                if (! static_cast<FileOutputStream*>(os.get())->openedOk()) ok = false;
+                else
+                {
+                    using SF = AudioFormatWriterOptions::SampleFormat;
+                    WavAudioFormat wav;
+                    writer = wav.createWriterFor(os, AudioFormatWriterOptions{}
+                                                         .withSampleRate(sr).withNumChannels(outCh)
+                                                         .withBitsPerSample(32).withSampleFormat(SF::floatingPoint));
+                    ok = writer != nullptr;
+                }
+            }
+
+            RenderPlayHead ph;
+            ph.sampleRate = sr;
+            inst->setPlayHead(&ph);
+            AudioBuffer<float> buf(procCh, bs);
+            MidiBuffer midi;
+            int64 rendered = 0, written = 0;
+            const int64 needed = total + lat;
+            while (ok && rendered < needed)
+            {
+                const int n = (int) juce::jmin<int64>(bs, needed - rendered);
+                AudioBuffer<float> view(buf.getArrayOfWritePointers(), procCh, n);
+                view.clear();
+                ph.timeInSamples = startSample - lat + rendered;   // 遅延ぶん前から描いて頭を揃える
+                inst->processBlock(view, midi);
+                const int skip = (int) juce::jlimit<int64>(0, n, lat - rendered);
+                const int keep = (int) juce::jmin<int64>(n - skip, total - written);
+                if (keep > 0)
+                {
+                    // 異常値 (NaN/Inf/巨大値) は書かない
+                    for (int ch = 0; ch < procCh; ++ch)
+                    {
+                        auto* d = view.getWritePointer(ch);
+                        for (int i = skip; i < skip + keep; ++i)
+                            if (! (std::abs(d[i]) <= 8.0f)) d[i] = 0.0f;
+                    }
+                    const float* ptrs[2] = { view.getReadPointer(0) + skip,
+                                             view.getReadPointer(juce::jmin(1, procCh - 1)) + skip };
+                    ok = writer->writeFromFloatArrays(ptrs, outCh, keep);
+                    written += keep;
+                }
+                rendered += n;
+            }
+            inst->setPlayHead(nullptr);
+        }
+        inst->releaseResources();
+        {
+            const ARAEditGuard g(doc->controller());
+            pb.remove(*re->region);
+        }
+        pb = {};
+        inst.reset();
+
+        if (! ok)
+        {
+            outFile.deleteFile();
+            err = tr(u8"音声ファイルを書き出せませんでした。ディスクの空き容量を確認してください。");
+        }
+        return ok;
+    }
+
     AudioPluginInstance* editorInstance(Track* t)
     {
         for (auto& [pid, doc] : docs)
@@ -1024,6 +1213,11 @@ juce::String AraHost::getDebugStatus() { return impl->debugStatus(); }
 void AraHost::clear() { impl->clearAll(); impl->pendingArchives.clear(); }
 bool AraHost::saveArchives(const juce::File& d) { return impl->saveArchives(d); }
 void AraHost::loadArchives(const juce::File& d) { impl->loadArchives(d); }
+bool AraHost::isAnalysisPending() { return impl->analysisPending(); }
+bool AraHost::renderClipToFile(Track* t, AudioClip* c, const juce::File& f, double sr, int bs, juce::String& err)
+{
+    return impl->renderClip(t, c, f, sr, bs, err);
+}
 
 #else // ── ARA 無しビルド ──────────────────────────────────────────────────
 
@@ -1041,5 +1235,11 @@ juce::String AraHost::getDebugStatus() { return {}; }
 void AraHost::clear() {}
 bool AraHost::saveArchives(const juce::File&) { return true; }
 void AraHost::loadArchives(const juce::File&) {}
+bool AraHost::isAnalysisPending() { return false; }
+bool AraHost::renderClipToFile(Track*, AudioClip*, const juce::File&, double, int, juce::String& err)
+{
+    err = "ARA is not available in this build";
+    return false;
+}
 
 #endif

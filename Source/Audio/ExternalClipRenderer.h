@@ -29,4 +29,15 @@ public:
 
     // PDC 用の遅延 (サンプル)。
     virtual int getLatencySamples() const noexcept = 0;
+
+    // 書き出し用: 非リアルタイムへ切り替えて指定サイズで準備し直す (false で realtime へ戻す)。
+    // 書き出しスレッドから呼ぶ。audio thread はこの間 renderBlock を呼ばない (offlineRenderActive)。
+    virtual void setOfflineRenderMode(bool /*offline*/, double /*sampleRate*/, int /*maxBlockSize*/) {}
+
+    // 書き出しスレッド用の renderBlock (準備中の取りこぼし = 無音ブロックを作らないよう待つ)。
+    virtual bool renderBlockOffline(juce::AudioBuffer<float>& out, int numSamples,
+                                    juce::AudioPlayHead* playHead)
+    {
+        return renderBlock(out, numSamples, playHead);
+    }
 };

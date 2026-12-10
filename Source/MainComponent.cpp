@@ -468,6 +468,18 @@ MainComponent::MainComponent()
         }
     };
     timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
+    timelineView.renderAraClip = [this](Track* t, AudioClip* clip, juce::String& err) -> juce::File
+    {
+        if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
+            audioEngine.invalidatePlayback();
+        const auto out = getProjectAudioFolder().getNonexistentChildFile(
+            clip->getFile().getFileNameWithoutExtension() + "_ara", ".wav", false);
+        juce::MouseCursor::showWaitCursor();
+        const bool ok = araHost.renderClipToFile(t, clip, out, audioEngine.getSampleRate(),
+                                                 audioEngine.getBufferSize(), err);
+        juce::MouseCursor::hideWaitCursor();
+        return ok ? out : juce::File();
+    };
     // Melodyne 等からの再生操作の依頼 (小節バーのクリック = 位置移動 / 再生 / 停止 / ループ)。
     // 録音中は seekTo / ループ変更と同じくトランスポートを凍結する
     {
@@ -1185,8 +1197,9 @@ void MainComponent::timerCallback()
     syncAppCaptureTracks();
 
     // ARA クリップ ↔ ARA プラグインの同期 (同じく毎 tick で編集/Undo/読み込みの全経路を吸収)。
-    // 再生役を付け外ししたら再生スナップショットを作り直す
-    if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
+    // 再生役を付け外ししたら再生スナップショットを作り直す。書き出し中は書き出しスレッドが
+    // 再生役を使っているので止めない (region の付け外しでプラグインを止めると音が欠ける)
+    if (! exportInProgress && araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
         audioEngine.invalidatePlayback();
 
     // Metering: アイドル時 (再生/録音/入力モニターのいずれも無し) はメーター計算を省く。

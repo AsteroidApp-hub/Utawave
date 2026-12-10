@@ -57,6 +57,14 @@ public:
     bool saveArchives(const juce::File& araDir);
     void loadArchives(const juce::File& araDir);
 
+    // 再生に使う ARA クリップの元音声の解析が終わっていなければ true (書き出し前の確認用)
+    bool isAnalysisPending();
+
+    // 1 クリップの ARA の音 (修正済み) を 32bit float WAV に書き出す。sync 済みであること。
+    // 失敗したら false + err (ユーザー向け文言)。message thread 専用
+    bool renderClipToFile(Track* track, class AudioClip* clip, const juce::File& outFile,
+                          double sampleRate, int blockSize, juce::String& err);
+
     // プラグイン (Melodyne の小節バー/再生ボタン等) からの再生操作の依頼。
     // どのスレッドから来ても message thread へ移してから呼ぶ。
     struct TransportRequests

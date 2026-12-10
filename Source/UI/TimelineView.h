@@ -259,6 +259,8 @@ public:
     // 再生中/録音中か。ARA の適用・バイパス・解除はプラグインを一時停止して音が途切れるため
     // その間はメニューで押せないようにする
     std::function<bool()> isTransportRunning;
+    // ARA レンダー: クリップの修正済みの音を書き出したファイルを返す (失敗は空 File + err)
+    std::function<juce::File(Track*, AudioClip*, juce::String& err)> renderAraClip;
     // MIDI クリップを破棄する直前に通知 (開いているピアノロールを閉じる等)
     std::function<void(class MidiClip* /*clip*/)> onMidiClipWillBeRemoved;
     // MIDI クリップのシーケンス内容がタイムライン側の編集 (クォンタイズ等) で書き換わった時の
@@ -719,6 +721,7 @@ private:
     void finishClipStretch();
     void handleAraMenuResult(const ClipRef& rcRef, int result,
                              const std::vector<std::pair<juce::String, juce::String>>& choices);
+    void renderAraClips(const std::vector<ClipRef>& targets);
     void drawStretchPreview(juce::Graphics& g, juce::Rectangle<int> area);
     void finishSwipeComp();
     void swipeRange(double& t1, double& t2) const;

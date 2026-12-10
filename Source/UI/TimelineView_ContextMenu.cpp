@@ -169,6 +169,8 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
             araMenu.addItem(600, tr(u8"ARA エディタを開く"));
             araMenu.addItem(601, tr(u8"バイパス"), ! running, rcRef.clip->getAra().bypass);
             araMenu.addSeparator();
+            araMenu.addItem(602, tr(u8"レンダー (修正した音を音声ファイルにする)"),
+                            ! running && rcRef.clip->getAra().isRendered() && renderAraClip != nullptr);
             araMenu.addItem(603, tr(u8"解除 (元の音に戻す)"), ! running);
         }
         else if (araChoices.empty())
@@ -530,7 +532,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
         });
 }
 
-// ── ARA メニュー (600: エディタ / 601: バイパス / 603: 解除 / 610+: 適用するプラグイン) ──
+// ── ARA メニュー (600: エディタ / 601: バイパス / 602: レンダー / 603: 解除 / 610+: 適用するプラグイン) ──
 // 対象は選択中の全クリップ (無ければ右クリックしたクリップ)。適用/バイパス/解除は 1 Undo。
 void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
                                        const std::vector<std::pair<juce::String, juce::String>>& choices)
@@ -551,6 +553,12 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         for (auto& r : extraSelections) targets.push_back(r);
     }
     if (targets.empty()) targets.push_back(rcRef);
+
+    if (result == 602)
+    {
+        renderAraClips(targets);
+        return;
+    }
 
     juce::String applyId;
     if (result >= 610)
@@ -616,5 +624,56 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
             .withIconType(juce::MessageBoxIconType::InfoIcon)
             .withTitle("ARA")
             .withMessage(tr(u8"1 つのトラックで使える ARA プラグインは 1 種類です。別のプラグインを使うクリップは別のトラックに置いてください。"))
+            .withButton("OK", 0), nullptr);
+}
+
+// ── ARA レンダー: 修正した音を新しい WAV に書き出してクリップを差し替え、ARA を外す ──
+// 位置・長さ・フェード・ゲインはそのまま。新しいファイルはクリップの範囲ちょうどなので fileOffset は 0。
+// 全クリップで 1 つの Undo (戻すと ARA 適用中に戻る)。
+void TimelineView::renderAraClips(const std::vector<ClipRef>& targets)
+{
+    if (renderAraClip == nullptr) return;
+    std::vector<EditActions::ClipState> before, after;
+    juce::String firstError;
+    int failed = 0;
+    for (auto& r : targets)
+    {
+        if (! clipStillExists(r.clip) || ! r.clip->getAra().isRendered()) continue;
+        juce::String err;
+        const auto f = renderAraClip(r.track, r.clip, err);
+        if (f == juce::File())
+        {
+            ++failed;
+            if (firstError.isEmpty()) firstError = err;
+            continue;
+        }
+        EditActions::ClipState b; b.capture(r.clip); before.push_back(b);
+        r.clip->setFile(f);
+        r.clip->setFileOffset(0.0);
+        r.clip->setStretch({});
+        r.clip->setAra({});
+        r.clip->invalidateWaveformCache();
+        r.clip->refreshThumbnail();
+        EditActions::ClipState a; a.capture(r.clip); after.push_back(a);
+    }
+
+    if (! before.empty() && undoManager)
+    {
+        undoManager->beginNewTransaction("ARA render");
+        undoManager->perform(new EditActions::ClipsPropertyAction(
+            std::move(before), std::move(after), editChangeCb, clipAliveValidator()));
+    }
+    else if (! before.empty() && editChangeCb)
+    {
+        editChangeCb();
+    }
+    if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
+    repaint();
+
+    if (failed > 0)
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle("ARA")
+            .withMessage(tr(u8"レンダーできなかったクリップがあります。") + "\n" + firstError)
             .withButton("OK", 0), nullptr);
 }

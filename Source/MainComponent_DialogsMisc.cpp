@@ -572,6 +572,20 @@ void MainComponent::showExportDialog()
     // プラグインの遅延復元が残っていたら先に確定する (チェーンの欠けたバウンスを防ぐ)
     flushPendingPluginRestores();
 
+    // ARA (Melodyne 等) の状態を揃え、解析が終わっていなければ書き出さない
+    // (解析途中だと修正前の音や無音が書き出される)
+    if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
+        audioEngine.invalidatePlayback();
+    if (araHost.isAnalysisPending())
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::InfoIcon)
+            .withTitle(tr(u8"書き出し"))
+            .withMessage(tr(u8"ARA プラグインの解析が終わっていません。少し待ってからもう一度お試しください。"))
+            .withButton("OK", 0), nullptr);
+        return;
+    }
+
     // 1. Context を集める
     ExportDialog::Context ctx;
 

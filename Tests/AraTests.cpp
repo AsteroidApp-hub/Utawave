@@ -84,7 +84,20 @@ public:
         return true;
     }
     int getLatencySamples() const noexcept override { return latency; }
+    void setOfflineRenderMode(bool offline, double, int) override
+    {
+        (offline ? offlineOnCalls : offlineOffCalls)++;
+        isOffline = offline;
+    }
+    bool renderBlockOffline(juce::AudioBuffer<float>& out, int n, juce::AudioPlayHead* ph) override
+    {
+        ++offlineRenderCalls;
+        if (! isOffline) return false;   // 非リアルタイムへ切り替えてから呼ぶ契約
+        return renderBlock(out, n, ph);
+    }
 
+    int  offlineOnCalls { 0 }, offlineOffCalls { 0 }, offlineRenderCalls { 0 };
+    bool isOffline { false };
     float value;
     int   latency;
     double preparedSr { 0.0 };
@@ -157,6 +170,7 @@ public:
         testEngineBypassPlaysOriginal();
         testEngineRendererLatencyInPdc();
         testEngineStoppedTellsPosition();
+        testExportUsesRenderer();
         testMusicMath();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
@@ -467,6 +481,48 @@ private:
         expect(approxEq(r->lastTimeSec, 0.5, 1e-6), "muted track still gets the position");
     }
 
+    void testExportUsesRenderer()
+    {
+        beginTest("export: ARA clips are written from the renderer (offline mode), Pre and Post fader");
+        auto wav = tempDir.getChildFile("eng_e.wav");
+        expect(writeMonoConstWav(wav, (int) kSR * 2, 0.5f), "write");
+
+        Scene s;
+        auto* t = s.addConstTrack(wav, 1.0);
+        t->getLane(0)->clips[0]->setAra(makeAra("fake"));
+        auto r = std::make_shared<FakeRenderer>(0.125f, 0);
+        t->setClipRenderer(r);
+        s.start();
+
+        for (const bool pre : { false, true })
+        {
+            juce::AudioBuffer<float> out;
+            s.engine.renderOfflineRange(0.0, 0.5, out, {}, {}, pre);
+            float peak = 0.0f, low = 1.0f;
+            for (int i = 0; i < out.getNumSamples(); ++i)
+            {
+                peak = juce::jmax(peak, std::abs(out.getSample(0, i)));
+                low  = juce::jmin(low,  std::abs(out.getSample(0, i)));
+            }
+            // 0.5 (元の音) が混ざれば 0.625、再生役が書き出しで呼ばれなければ 0
+            expect(approxEq(peak, 0.125, 1e-4) && approxEq(low, 0.125, 1e-4),
+                   juce::String(pre ? "pre" : "post") + ": only the renderer output is exported");
+        }
+        expect(r->offlineRenderCalls > 0, "renderer used on the export thread path");
+        expect(r->offlineOnCalls == 2 && r->offlineOffCalls == 2 && ! r->isOffline,
+               "switched to offline for each export and back to realtime afterwards");
+
+        // 書き出しフラグ中は audio thread が再生役に触らない (同じインスタンスの二重処理を防ぐ)
+        s.engine.play();
+        const int before = r->renderCalls.load();
+        s.engine.setOfflineRenderActiveForTests(true);
+        captureL(s.engine, 2);
+        expect(r->renderCalls.load() == before, "audio thread leaves the renderer alone during export");
+        s.engine.setOfflineRenderActiveForTests(false);
+        captureL(s.engine, 2);
+        expect(r->renderCalls.load() > before, "and uses it again afterwards");
+    }
+
     void testMusicMath()
     {
         beginTest("AraMusicMath: tempo map and bar signatures in quarters");
@@ -540,6 +596,14 @@ private:
         host.loadArchives(araDir);
         host.sync(set, kSR, kBlock);
         expect(host.saveArchives(tempDir.getChildFile("ARA_out")), "save with no documents is ok");
+        {
+            juce::String rerr;
+            auto* clip0 = t->getLane(0)->clips[0].get();
+            const auto outF = tempDir.getChildFile("no_render.wav");
+            expect(! host.renderClipToFile(t, clip0, outF, kSR, kBlock, rerr) && rerr.isNotEmpty()
+                   && ! outF.existsAsFile(), "render without a plug-in fails with a message, no file");
+            expect(! host.isAnalysisPending(), "nothing to analyse");
+        }
         host.clear();
         host.clear();
         expect(true, "clear twice is safe");
@@ -636,6 +700,59 @@ private:
         const float afterFade = maxAbs(stopped, (size_t) kBlock, stopped.size());
         logMessage("peak while stopped (after the first block)=" + juce::String(afterFade));
         expect(afterFade < 1.0e-4f, "plug-in is silent while stopped");
+
+        // 書き出し: 非リアルタイムで修正後 (ここでは無修正) の音が書かれる
+        expect(! host.isAnalysisPending(), "analysis is not pending");
+        for (const bool pre : { false, true })
+        {
+            juce::AudioBuffer<float> ex;
+            s.engine.renderOfflineRange(0.0, 4.5, ex, {}, {}, pre);
+            float exBefore = 0.0f, exDuring = 0.0f;
+            for (int i = 0; i < ex.getNumSamples(); ++i)
+            {
+                const float v = std::abs(ex.getSample(0, i));
+                if (i < (int) (kSR * 0.4)) exBefore = juce::jmax(exBefore, v);
+                else if (i > (int) (kSR * 0.8)) exDuring = juce::jmax(exDuring, v);
+            }
+            logMessage(juce::String(pre ? "pre" : "post") + " export peak before=" + juce::String(exBefore)
+                       + " during=" + juce::String(exDuring));
+            expect(exDuring > 0.1f && exBefore < 1.0e-3f, "export contains the plug-in's sound at the clip");
+        }
+
+        // レンダー: クリップの範囲ちょうどの WAV
+        {
+            juce::String rerr;
+            const auto rf = tempDir.getChildFile("real_vox_ara.wav");
+            expect(host.renderClipToFile(t, c, rf, kSR, kBlock, rerr), "render ok: " + rerr);
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rr(fm.createReaderFor(rf));
+            expect(rr != nullptr, "rendered file is readable");
+            if (rr != nullptr)
+            {
+                expect(rr->numChannels == 1, "mono source -> mono file");
+                expect(std::abs(rr->lengthInSamples - (juce::int64) (4.0 * kSR)) <= 1, "length = clip duration");
+                juce::AudioBuffer<float> rb((int) rr->numChannels, (int) rr->lengthInSamples);
+                rr->read(&rb, 0, rb.getNumSamples(), 0, true, true);
+                const float peak = rb.getMagnitude(0, rb.getNumSamples());
+                logMessage("rendered peak=" + juce::String(peak));
+                expect(peak > 0.1f, "rendered file has the plug-in's sound");
+                // 書き出し (同じ位置) とサンプル単位で揃っている = 位置ずれなし
+                juce::AudioBuffer<float> ex;
+                s.engine.renderOfflineRange(0.5, 4.5, ex, {}, {}, true);
+                float maxDiff = 0.0f;
+                const int cmpN = juce::jmin(rb.getNumSamples(), ex.getNumSamples());
+                for (int i = 0; i < cmpN; ++i)
+                    maxDiff = juce::jmax(maxDiff, std::abs(rb.getSample(0, i) - ex.getSample(0, i)));
+                logMessage("render vs export maxDiff=" + juce::String(maxDiff));
+                expect(maxDiff < 1.0e-3f, "rendered file lines up with the export");
+            }
+            // 再生中のインスタンスは無事 (レンダーは使い捨てインスタンス)
+            s.engine.play();
+            s.engine.setPosition(1.5);
+            auto again = captureL(s.engine, (int) (kSR * 0.5 / kBlock));
+            expect(maxAbs(again, (size_t) kBlock * 2, again.size()) > 0.01f, "playback still works after render");
+            s.engine.stop();
+        }
         host.clear();
     }
 };

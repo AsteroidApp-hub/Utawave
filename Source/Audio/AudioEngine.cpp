@@ -1899,6 +1899,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     { const juce::SpinLock::ScopedLockType l(monConfigLock);
       if (activeMonConfig) monChainNow = activeMonConfig->chain; }
     std::vector<PluginChain*> bouncedChains;   // setNonRealtime(true) にしたチェーン (復帰用)
+    std::vector<std::shared_ptr<ExternalClipRenderer>> bouncedRenderers;   // 同じく ARA の再生役
     const int restoreBlock = (currentBufferSize > 0) ? currentBufferSize : blockSize;
     auto bouncePrepareChain = [&](PluginChain& chain)
     {
@@ -1984,14 +1985,25 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
         folderChainLats[folder] = l;
         return l;
     };
+    // ARA (Melodyne 等) の再生役も非リアルタイムで準備し直す (チェーンと同じ書き出し作法)。
+    // ARA の修正はクリップの中身なので Pre-Fader でも通す (キー変更/伸縮と同じ扱い)
+    auto araLatFor = [&](int ti) -> int
+    {
+        if (ti < 0 || ti >= (int) snap0->clipRenderers.size()) return 0;
+        auto& r = snap0->clipRenderers[(size_t) ti];
+        if (r == nullptr) return 0;
+        r->setOfflineRenderMode(true, sr, blockSize);
+        bouncedRenderers.push_back(r);
+        return r->getLatencySamples();
+    };
     {
         auto noteLat = [&](int ti, Track* trk, Track* folder)
         {
             if (!exportTrackActive(ti, trk, explicitFilter, includeSet, anySolo, folder)) return;
             // Pre-Fader は素のクリップ音のみ (プラグインを掛けない) なので遅延補正も不要 = 0。
             // フォルダ配下の子は「自身のチェーン + 親フォルダのチェーン」が合計経路遅延
-            // (再生の preparePlayback と同じ式)。
-            const int lat = preFader ? 0 : (prepareAndLat(trk) + folderLatFor(folder));
+            // (再生の preparePlayback と同じ式)。ARA の再生役の遅延は Pre/Post とも乗る。
+            const int lat = araLatFor(ti) + (preFader ? 0 : (prepareAndLat(trk) + folderLatFor(folder)));
             pdcTrackLatById[ti] = lat;
             pdcMaxLat      = juce::jmax(pdcMaxLat, lat);
             pdcMaxTrackIdx = juce::jmax(pdcMaxTrackIdx, ti);
@@ -2031,14 +2043,16 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     // まま次の preparePlayback まで残る。停止中 (現在値 0) は開始時値へフォールバック。
     struct BounceRestore
     {
-        AudioEngine& eng; std::vector<PluginChain*>& chains; double fbSr; int fbBs;
+        AudioEngine& eng; std::vector<PluginChain*>& chains;
+        std::vector<std::shared_ptr<ExternalClipRenderer>>& renderers; double fbSr; int fbBs;
         ~BounceRestore()
         {
             const double s = eng.currentSampleRate > 0.0 ? eng.currentSampleRate : fbSr;
             const int    b = eng.currentBufferSize  > 0  ? eng.currentBufferSize  : fbBs;
             for (auto* c : chains) if (c) c->setOfflineRenderMode(false, s, b);
+            for (auto& r : renderers) if (r) r->setOfflineRenderMode(false, s, b);
         }
-    } bounceRestore { *this, bouncedChains, sr, restoreBlock };
+    } bounceRestore { *this, bouncedChains, bouncedRenderers, sr, restoreBlock };
 
     // 各トラックの遅延ライン (index = 絶対トラック index)。delaySamples = pdcMaxLat - 自身の遅延。
     std::vector<TrackDelay> trackDelays;
@@ -2176,8 +2190,13 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
                 const int tidx = activeIdx[ai];
                 if (tidx < (int)snap->clipsByTrack.size())
                     for (int ci : snap->clipsByTrack[(size_t)tidx])
-                        renderClip(snap->clips[(size_t)ci], trackBuf, offlineScratch, posStart, n,
-                                   /*preFader*/ true, /*allowStreaming*/ false);
+                        if (! snap->clips[(size_t)ci].externallyRendered)
+                            renderClip(snap->clips[(size_t)ci], trackBuf, offlineScratch, posStart, n,
+                                       /*preFader*/ true, /*allowStreaming*/ false);
+                // ARA: プラグインが鳴らすクリップの音 (再生と同じくチェーンの前)
+                if (tidx < (int) snap->clipRenderers.size())
+                    if (auto* r = snap->clipRenderers[(size_t) tidx].get())
+                        r->renderBlockOffline(trackBuf, n, &exportHead);
 
                 // Pre-Fader は「波形のみ」= プラグイン (Melodyne 等) を通さない (Vol/Pan/Rev/master も
                 // 通さないのは addTrackOut 側)。Post-Fader のときだけチェーンを通す。
@@ -2634,7 +2653,8 @@ void AudioEngine::renderActiveTrack(PlaybackSnapshot& snap, int ai,
                            /*preFader*/ true, /*allowStreaming*/ true);
 
     // ARA: プラグインが鳴らすクリップの音をここで足す (INS チェーンの前 = クリップ音と同じ位置)。
-    if (tidx < (int) snap.clipRenderers.size())
+    // 書き出し中は書き出しスレッドが同じインスタンスを使うので触らない
+    if (tidx < (int) snap.clipRenderers.size() && ! offlineRenderActive.load())
         if (auto* r = snap.clipRenderers[(size_t) tidx].get())
             r->renderBlock(trackBuf, numSamples, &playHead);
 
