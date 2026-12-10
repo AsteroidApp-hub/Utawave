@@ -425,6 +425,12 @@ void benchTimeline(TrackManager& tm, const AppSettings& settings, double songEnd
     tv.setPlayheadPosition(songEnd * 0.3);
     timePaints(tv, img, 1);   // 波形画像を作らせる
     reportDraw("draw.normal", "8 bars on screen", timePaints(tv, img, 20));
+    // 解析用: UTAWAVE_BENCH_FULL_LOOP=秒 で 8 小節表示の全体描き直しを回し続ける (ドラッグ中と同じ描き直し)
+    if (const auto fl = juce::SystemStats::getEnvironmentVariable("UTAWAVE_BENCH_FULL_LOOP", {}).getDoubleValue(); fl > 0)
+    {
+        const double until = nowMs() + fl * 1000.0;
+        while (nowMs() < until) timePaints(tv, img, 10);
+    }
 
     // 横スクロール (Shift+ホイール 1 回 = 100px)
     reportDraw("draw.scroll", "horizontal scrolling (60 steps)",
