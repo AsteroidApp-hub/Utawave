@@ -123,6 +123,11 @@ jobs:
           & "build\UtawaveTests_artefacts\Debug\UtawaveTests.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # アプリ本体も MSVC でコンパイルできるか確かめる (テストは MainComponent 等の GUI を
+      # ビルドしないため、MSVC だけが通さない書き方を配布ビルドまで見逃していた・2026-12)
+      - name: Build Utawave app (Debug)
+        run: cmake --build build --target Utawave --config Debug -- /m
+
       - name: Upload failed render artefacts
         if: failure()
         uses: actions/upload-artifact@v7
