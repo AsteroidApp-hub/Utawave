@@ -466,6 +466,7 @@ MainComponent::MainComponent()
             showPluginEditorWindow(*inst);
         }
     };
+    timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
     araHost.onInstanceWillBeDestroyed = [this](juce::AudioPluginInstance* p) { closePluginEditorFor(p); };
     araHost.onError = [](const juce::String& msg)
     {

@@ -162,13 +162,14 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
     std::vector<std::pair<juce::String, juce::String>> araChoices;
     if (getAraPluginChoices) araChoices = getAraPluginChoices();
     {
+        const bool running = isTransportRunning && isTransportRunning();
         juce::PopupMenu araMenu;
         if (clipAra)
         {
             araMenu.addItem(600, tr(u8"ARA エディタを開く"));
-            araMenu.addItem(601, tr(u8"バイパス"), true, rcRef.clip->getAra().bypass);
+            araMenu.addItem(601, tr(u8"バイパス"), ! running, rcRef.clip->getAra().bypass);
             araMenu.addSeparator();
-            araMenu.addItem(603, tr(u8"解除 (元の音に戻す)"));
+            araMenu.addItem(603, tr(u8"解除 (元の音に戻す)"), ! running);
         }
         else if (araChoices.empty())
         {
@@ -177,7 +178,12 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
         else
         {
             for (int i = 0; i < (int) araChoices.size() && i < 80; ++i)
-                araMenu.addItem(610 + i, araChoices[(size_t) i].second);
+                araMenu.addItem(610 + i, araChoices[(size_t) i].second, ! running);
+        }
+        if (running && (clipAra || ! araChoices.empty()))
+        {
+            araMenu.addSeparator();
+            araMenu.addItem(698, tr(u8"再生中は変更できません (停止してから操作してください)"), false);
         }
         m.addSeparator();
         juce::String araTitle = "ARA";
@@ -534,6 +540,9 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         if (onOpenAraEditor) onOpenAraEditor(rcRef.track, rcRef.clip);
         return;
     }
+
+    // メニューを開いた後に再生が始まった場合も変更しない
+    if (isTransportRunning && isTransportRunning()) return;
 
     std::vector<ClipRef> targets;
     if (isClipInSelection(rcRef.clip))

@@ -256,6 +256,9 @@ public:
     std::function<std::vector<std::pair<juce::String, juce::String>>()> getAraPluginChoices;
     // ARA 適用済みクリップの波形部分をダブルクリック / メニュー「ARA エディタを開く」
     std::function<void(Track* /*track*/, AudioClip* /*clip*/)> onOpenAraEditor;
+    // 再生中/録音中か。ARA の適用・バイパス・解除はプラグインを一時停止して音が途切れるため
+    // その間はメニューで押せないようにする
+    std::function<bool()> isTransportRunning;
     // MIDI クリップを破棄する直前に通知 (開いているピアノロールを閉じる等)
     std::function<void(class MidiClip* /*clip*/)> onMidiClipWillBeRemoved;
     // MIDI クリップのシーケンス内容がタイムライン側の編集 (クォンタイズ等) で書き換わった時の
