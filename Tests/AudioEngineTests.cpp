@@ -416,6 +416,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testAppCaptureMix();
         testDiskStreamingDeterminism();
         testMulticoreDeterminism();
+        testMulticoreExportDeterminism();
         testEmptyRangeOfflineRender();
         testFolderBus();
         testBufferSizeChangeWhilePlaying();
@@ -913,6 +914,50 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
                     { identical = false; break; }
         expect(identical, "multicore output must equal single-thread output sample-for-sample");
         expect(bOn.getMagnitude(0, 0, N * kBlock) > 0.1f, "multicore path actually renders audio");
+    }
+
+    // ── 書き出しの複数コア化: 出力は 1 本で書き出したものとビット同一 (2026-12) ──
+    // トラックごとの処理 (クリップ + プラグイン + 遅延補正) だけを並列にし、合算はトラック順に直列。
+    // プラグイン (ゲイン) と遅延補正 (片方にだけ遅延プラグイン) も経路に含める
+    void testMulticoreExportDeterminism()
+    {
+        beginTest("multicore export: output is bit-identical to single-thread export");
+        const int kTracks = 6;
+        std::vector<juce::File> wavs;
+        for (int k = 0; k < kTracks; ++k)
+        {
+            auto f = tempDir.getChildFile("mcx_" + juce::String(k) + ".wav");
+            expect(writeMonoSineWav(f, (int) (kSR * 1.5), 170.0 + 40.0 * k), "export source write");
+            wavs.push_back(f);
+        }
+        auto render = [&](bool multi, int workers)
+        {
+            Scene s;
+            for (int k = 0; k < kTracks; ++k)
+            {
+                auto* t = s.addConstTrack(wavs[(size_t) k], 1.5);
+                t->setVolume(-1.5f * (float) k);
+                t->setPan((k % 2) ? 0.4f : -0.25f);
+                if (k == 1) t->setReverbSend(0.3f);
+                if (k % 2 == 0) t->getPluginChain().addPlugin(std::make_unique<GainFakePlugin>(0.7f + 0.1f * (float) k));
+                if (k == 3) t->getPluginChain().addPlugin(std::make_unique<LatencyFakePlugin>(333));   // PDC を行使
+            }
+            s.engine.setForcedAudioWorkerCountForTests(workers);
+            s.engine.setMulticoreAudioEnabled(multi);
+            s.start();
+            juce::AudioBuffer<float> out;
+            s.engine.renderOfflineRange(0.0, 1.5, out);
+            return out;
+        };
+        const auto single = render(false, 0);
+        const auto multi  = render(true, 3);
+        expect(single.getNumSamples() == multi.getNumSamples() && single.getNumSamples() > 0, "same length");
+        bool identical = single.getNumSamples() == multi.getNumSamples();
+        for (int ch = 0; ch < 2 && identical; ++ch)
+            for (int i = 0; i < single.getNumSamples(); ++i)
+                if (single.getSample(ch, i) != multi.getSample(ch, i)) { identical = false; break; }
+        expect(identical, "multicore export must equal single-thread export bit-for-bit");
+        expect(multi.getMagnitude(0, 0, multi.getNumSamples()) > 0.1f, "export actually renders audio");
     }
 
     void testPlaybackRendersClip()
