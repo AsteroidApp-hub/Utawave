@@ -1062,9 +1062,14 @@ void TimelineView::drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane,
 {
     const double pxPerSec = (bpm / 60.0) * pixelsPerBeat;
     const auto clipBounds = g.getClipBounds();
+    if (!laneBounds.intersects(clipBounds)) return;
     for (const auto& clip : takeLane.clips)
     {
         if (clip == nullptr) continue;
+        // 再生中は再生バー付近だけを毎フレーム描き直すので、見えていないクリップは判定しない
+        const double cx1 = clip->getStartPosition() * pxPerSec - scrollX;
+        const double cx2 = (clip->getStartPosition() + clip->getDuration()) * pxPerSec - scrollX;
+        if (cx2 < clipBounds.getX() || cx1 > clipBounds.getRight()) continue;
         for (const auto& r : TakeUsage::usedRanges(*clip, lane0))
         {
             const int x1 = (int) std::floor(r.start * pxPerSec - scrollX);
