@@ -356,6 +356,44 @@ private:
 };
 
 //==============================================================================
+// プラグインからの再生操作の依頼 (Melodyne の小節バーのクリック = 位置移動 など)。
+// プラグインのどのスレッドから来ても message thread へ移す。AraHost が先に消えても
+// weak_ptr が切れるだけで安全
+using TransportRequestsPtr = std::shared_ptr<AraHost::TransportRequests>;
+
+class Playback final : public ARA::Host::PlaybackControllerInterface
+{
+public:
+    explicit Playback(std::weak_ptr<AraHost::TransportRequests> r) : requests(std::move(r)) {}
+
+    void requestStartPlayback() noexcept override { post([](auto& r) { if (r.play) r.play(); }); }
+    void requestStopPlayback() noexcept override  { post([](auto& r) { if (r.stop) r.stop(); }); }
+    void requestSetPlaybackPosition(ARA::ARATimePosition t) noexcept override
+    {
+        post([t](auto& r) { if (r.seek) r.seek(juce::jmax(0.0, (double) t)); });
+    }
+    void requestSetCycleRange(ARA::ARATimePosition start, ARA::ARATimeDuration dur) noexcept override
+    {
+        post([start, dur](auto& r) { if (r.setLoopRange && dur > 0) r.setLoopRange(juce::jmax(0.0, (double) start), (double) (start + dur)); });
+    }
+    void requestEnableCycle(bool enable) noexcept override
+    {
+        post([enable](auto& r) { if (r.enableLoop) r.enableLoop(enable); });
+    }
+
+private:
+    template <typename Fn>
+    void post(Fn fn)
+    {
+        MessageManager::callAsync([w = requests, fn]
+        {
+            if (auto r = w.lock()) fn(*r);
+        });
+    }
+    std::weak_ptr<AraHost::TransportRequests> requests;
+};
+
+//==============================================================================
 struct Doc
 {
     juce::String pluginId;
@@ -393,6 +431,7 @@ struct AraHost::Impl
     std::set<juce::String> failedPlugins;
     // loadArchives で読んだ (pluginId → archiveId, data)。ドキュメント生成時に流し込む
     std::map<juce::String, std::pair<std::string, MemoryBlock>> pendingArchives;
+    TransportRequestsPtr transport = std::make_shared<AraHost::TransportRequests>();
 
     Impl(PluginManager& p, TrackManager& t, AraHost& o) : pm(p), tm(t), owner(o) {}
     ~Impl() { clearAll(); }
@@ -451,7 +490,9 @@ struct AraHost::Impl
         doc->content   = content.get();
         doc->dc = ARAHostDocumentController::create(factory, "Utawave",
                                                     std::make_unique<AudioAccess>(),
-                                                    std::move(archiving), std::move(content));
+                                                    std::move(archiving), std::move(content),
+                                                    nullptr,
+                                                    std::make_unique<Playback>(transport));
         if (doc->dc == nullptr)
         {
             firstInstance.reset();
@@ -976,6 +1017,7 @@ juce::String AraHost::getPluginName(const juce::String& pluginId) const
 }
 
 bool AraHost::sync(const AppSettings& s, double sr, int bs) { return impl->sync(s, sr, bs); }
+void AraHost::setTransportRequests(TransportRequests r) { *impl->transport = std::move(r); }
 juce::AudioPluginInstance* AraHost::getEditorInstance(Track* t) { return impl->editorInstance(t); }
 void AraHost::selectForEditor(Track* t, AudioClip* c) { impl->selectForEditor(t, c); }
 juce::String AraHost::getDebugStatus() { return impl->debugStatus(); }
@@ -992,6 +1034,7 @@ bool AraHost::isCompiledIn() { return false; }
 std::vector<AraHost::PluginChoice> AraHost::getAraPlugins() const { return {}; }
 juce::String AraHost::getPluginName(const juce::String&) const { return {}; }
 bool AraHost::sync(const AppSettings&, double, int) { return false; }
+void AraHost::setTransportRequests(TransportRequests) {}
 juce::AudioPluginInstance* AraHost::getEditorInstance(Track*) { return nullptr; }
 void AraHost::selectForEditor(Track*, AudioClip*) {}
 juce::String AraHost::getDebugStatus() { return {}; }

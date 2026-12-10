@@ -57,6 +57,18 @@ public:
     bool saveArchives(const juce::File& araDir);
     void loadArchives(const juce::File& araDir);
 
+    // プラグイン (Melodyne の小節バー/再生ボタン等) からの再生操作の依頼。
+    // どのスレッドから来ても message thread へ移してから呼ぶ。
+    struct TransportRequests
+    {
+        std::function<void(double /*seconds*/)> seek;
+        std::function<void()> play;
+        std::function<void()> stop;
+        std::function<void(double /*start*/, double /*end*/)> setLoopRange;
+        std::function<void(bool)> enableLoop;
+    };
+    void setTransportRequests(TransportRequests r);
+
     // プラグインインスタンス破棄の直前 (エディタ窓を閉じる用)。
     std::function<void(juce::AudioPluginInstance*)> onInstanceWillBeDestroyed;
     // 生成失敗などのユーザー向け通知 (プラグイン種別ごとに 1 回)。

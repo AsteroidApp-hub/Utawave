@@ -468,6 +468,31 @@ MainComponent::MainComponent()
         }
     };
     timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
+    // Melodyne 等からの再生操作の依頼 (小節バーのクリック = 位置移動 / 再生 / 停止 / ループ)。
+    // 録音中は seekTo / ループ変更と同じくトランスポートを凍結する
+    {
+        AraHost::TransportRequests r;
+        r.seek = [this](double t) { seekTo(t); };
+        r.play = [this] { if (! isPlaying && ! isRecording) togglePlay(); };
+        r.stop = [this] { if (isPlaying && ! isRecording) togglePlay(); };
+        r.setLoopRange = [this](double st, double en)
+        {
+            if (isRecording || en <= st) return;
+            loopStartSecs = st;
+            loopEndSecs   = en;
+            timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
+            audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+        };
+        r.enableLoop = [this](bool on)
+        {
+            if (isRecording) return;
+            loopActive = on && (loopEndSecs > loopStartSecs + 0.001);
+            timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
+            audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+            toolbar.setLoopActive(loopActive);
+        };
+        araHost.setTransportRequests(std::move(r));
+    }
     araHost.onInstanceWillBeDestroyed = [this](juce::AudioPluginInstance* p) { closePluginEditorFor(p); };
     araHost.onError = [](const juce::String& msg)
     {
