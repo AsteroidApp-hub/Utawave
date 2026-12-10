@@ -434,6 +434,29 @@ void benchTimeline(TrackManager& tm, const AppSettings& settings, double songEnd
         while (nowMs() < until) timePaints(tv, img, 10, {}, { 700, 0, 12, H });
     }
 
+    // 描画用の波形画像のメモリ: 普通の拡大で曲の頭から終わりまでスクロールした後の合計
+    {
+        auto imageMB = [&tm]()
+        {
+            double bytes = 0.0;
+            tm.forEachAudioClip([&](AudioClip& c)
+            {
+                auto& wc = c.getWaveformCache();
+                if (wc.image.isValid())    bytes += (double) wc.image.getWidth() * wc.image.getHeight() * 4.0;
+                if (wc.bigImage.isValid()) bytes += (double) wc.bigImage.getWidth() * wc.bigImage.getHeight() * 4.0;
+                return true;
+            });
+            return bytes / (1024.0 * 1024.0);
+        };
+        tv.setHorizontalZoom(normalPpb);
+        // (画像は等倍で描くので、Retina 画面ではこの約 4 倍になる)
+        const double pxPerSec = normalPpb * (settings.initialBpm > 0 ? settings.initialBpm : 120.0) / 60.0;
+        const int steps = std::max(1, (int) (songEnd * pxPerSec / 100.0));
+        tv.zoomToFitAll(); tv.setHorizontalZoom(normalPpb);
+        for (int i = 0; i < steps; ++i) { wheel(-0.5f, 0.0f, juce::ModifierKeys::shiftModifier); timePaints(tv, img, 1); }
+        report("draw.waveform_images_mb", "waveform images in memory after scrolling the song", imageMB(), "MB");
+    }
+
     // テイクを全部展開して全体表示
     int expanded = 0;
     for (int i = 0; i < tm.getTrackCount(); ++i)
