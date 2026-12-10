@@ -176,6 +176,7 @@ public:
         testMusicMath();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
+        testRealPluginArchiveOptIn();
         testAraRecheckOptIn();
 
         tempDir.deleteRecursively();
@@ -705,6 +706,189 @@ private:
         for (int i = 0; i < 200 && ! done; ++i)
             juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
         expect(done && completed && count == 0, "second run has nothing to do");
+    }
+
+    // ── 本物の ARA プラグインで: 解析の再利用 / 保存データの中身 / 中身が変わったファイル (opt-in) ──
+    static int statNum(const juce::String& status, const juce::String& key)
+    {
+        return status.fromFirstOccurrenceOf(key + "=", false, false).getIntValue();
+    }
+
+    // 倍音を持つ音を並べた「歌に近い」モノ WAV (notes の音を等分に並べる)
+    void writeVoxWav(const juce::File& f, double secs, std::initializer_list<double> notes)
+    {
+        const std::vector<double> ns(notes);
+        const int n = (int) (kSR * secs);
+        juce::AudioBuffer<float> b(1, n);
+        double ph = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double fr = ns[(size_t) juce::jmin((int) ns.size() - 1, i / (n / (int) ns.size()))];
+            ph += juce::MathConstants<double>::twoPi * fr / kSR;
+            double v = 0.0;
+            for (int h = 1; h <= 6; ++h) v += std::sin(ph * h) / h;
+            const double env = std::min(1.0, std::min(i, n - i) / (kSR * 0.02));
+            b.setSample(0, i, (float) (0.25 * v * env));
+        }
+        juce::WavAudioFormat waf;
+        using SF = juce::AudioFormatWriterOptions::SampleFormat;
+        f.deleteFile();
+        std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(f);
+        std::unique_ptr<juce::AudioFormatWriter> w(waf.createWriterFor(os, juce::AudioFormatWriterOptions{}
+            .withSampleRate(kSR).withNumChannels(1).withBitsPerSample(32).withSampleFormat(SF::floatingPoint)));
+        if (w != nullptr) w->writeFromAudioSampleBuffer(b, 0, n);
+    }
+
+    // 保存ファイル (v2) の見出し: 音声ソースの persistentID 一覧と修正の数
+    static bool readArchiveHeader(const juce::File& f, juce::StringArray& sources, int& numMods)
+    {
+        juce::MemoryBlock mb;
+        if (! f.loadFileAsData(mb)) return false;
+        juce::MemoryInputStream in(mb, false);
+        if (in.readString() != "UTAWAVE-ARA-2") return false;
+        in.readString(); in.readString();
+        const int ns = in.readInt();
+        for (int i = 0; i < ns; ++i) { sources.add(in.readString()); in.readInt64(); }
+        numMods = in.readInt();
+        return true;
+    }
+
+    void testRealPluginArchiveOptIn()
+    {
+        const auto path = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_PLUGIN", {});
+        if (path.isEmpty() || ! AraHost::isCompiledIn()) return;
+        beginTest("real ARA plug-in (opt-in): analysis reuse, archive keeps only used data, changed files");
+
+        auto dir = tempDir.getChildFile("ara_archive_case");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto wavA = dir.getChildFile("voxA.wav"), wavB = dir.getChildFile("voxB.wav");
+        // 解析時間を実際の長さで見たいとき: UTAWAVE_ARA_TEST_SECONDS=180 (既定 6 秒)
+        const double len = juce::jmax(6.0, juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_TEST_SECONDS", "6").getDoubleValue());
+        writeVoxWav(wavA, len, { 220.0, 246.94, 261.63, 293.66, 329.63, 349.23 });
+        writeVoxWav(wavB, len, { 329.63, 293.66 });
+        auto araDir = dir.getChildFile("ARA");
+
+        PluginManager pm;
+        juce::addDefaultFormatsToManager(pm.getFormatManager());
+        juce::VST3PluginFormat vst3;
+        juce::OwnedArray<juce::PluginDescription> found;
+        vst3.findAllTypesForFile(found, path);
+        if (found.isEmpty()) { expect(false, "plug-in found"); return; }
+        pm.getKnownPluginListRW().addType(*found[0]);
+        const auto pid = found[0]->createIdentifierString();
+
+        Scene s;
+        auto* t = s.tm->addTrack("Vox");
+        auto addAra = [&](const juce::File& f, double at) { auto* c = t->addClip(f, at, len); c->setAra(makeAra(pid)); return c; };
+        auto removeClip = [&](AudioClip* c)
+        {
+            auto& clips = t->getLane(0)->clips;
+            for (auto it = clips.begin(); it != clips.end(); ++it)
+                if (it->get() == c) { clips.erase(it); return; }
+        };
+        AppSettings set;
+        auto waitAnalysis = [&](AraHost& h, double& msOut)
+        {
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            juce::String st;
+            for (int i = 0; i < 600; ++i)   // 最大 ~30 秒
+            {
+                h.sync(set, kSR, kBlock);
+                st = h.getDebugStatus();
+                if (! st.contains("notesAnalysisIncomplete=1") && h.getAnalysingFiles().empty()) break;
+                juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+            }
+            msOut = juce::Time::getMillisecondCounterHiRes() - t0;
+            return st;
+        };
+
+        auto host = std::make_unique<AraHost>(pm, *s.tm);
+        addAra(wavA, 0.0);
+        auto* cB = addAra(wavB, len + 1.0);
+        double msFirst = 0.0;
+        auto st = waitAnalysis(*host, msFirst);
+        logMessage("first analysis of 2 files: " + juce::String(msFirst, 0) + " ms\n" + st);
+        expect(! st.contains("notesAnalysisIncomplete=1"), "both files analysed");
+
+        // 1) 消して同じファイルを置き直す → 読み直さず (reads が増えず) すぐ使える
+        const int readsBefore = statNum(host->getDebugStatus(), "reads");
+        removeClip(cB);
+        host->sync(set, kSR, kBlock);
+        cB = addAra(wavB, len + 1.0);
+        host->sync(set, kSR, kBlock);
+        st = host->getDebugStatus();
+        expect(! st.contains("notesAnalysisIncomplete=1") && host->getAnalysingFiles().empty(),
+               "re-added clip of the same file is ready at once (no re-analysis)");
+        expectEquals(statNum(st, "reads"), readsBefore, "the plug-in did not read the audio again");
+
+        // 2) 保存は今あるクリップの分だけ: B を消して保存 → 見出しに A だけ
+        removeClip(cB);
+        host->sync(set, kSR, kBlock);
+        expect(host->saveArchives(araDir), "save ok");
+        auto arch = araDir.findChildFiles(juce::File::findFiles, false, "*.araarchive");
+        expectEquals(arch.size(), 1, "one archive file");
+        if (arch.size() == 1)
+        {
+            juce::StringArray srcs; int nm = 0;
+            expect(readArchiveHeader(arch[0], srcs, nm), "archive is the new format");
+            expect(srcs.size() == 1 && srcs[0] == "src:voxA.wav", "only the file still in the project is stored: " + srcs.joinIntoString(","));
+            expectEquals(nm, 1, "one modification stored");
+            logMessage("archive size with A only: " + juce::String(arch[0].getSize()) + " bytes");
+        }
+
+        // ARA のクリップが無くなれば保存ファイルは消える
+        auto* cA = t->getLane(0)->clips.front().get();
+        cA->setAra({});
+        host->sync(set, kSR, kBlock);
+        expect(host->saveArchives(araDir), "save ok (no ARA clips)");
+        expect(araDir.findChildFiles(juce::File::findFiles, false, "*.araarchive").isEmpty(),
+               "archive removed when no clip uses the plug-in");
+        cA->setAra(makeAra(pid));
+        host->sync(set, kSR, kBlock);
+        expect(host->saveArchives(araDir), "save ok (A again)");
+
+        // 3) 開き直し (新しいホスト + 保存データ) → すぐ使えるか / 読み直すか
+        host.reset();
+        const int readsBeforeReopen = statNum([&] { AraHost tmp(pm, *s.tm); return tmp.getDebugStatus(); }(), "reads");
+        host = std::make_unique<AraHost>(pm, *s.tm);
+        host->loadArchives(araDir);
+        double msReopen = 0.0;
+        st = waitAnalysis(*host, msReopen);
+        const int readsReopen = statNum(st, "reads") - readsBeforeReopen;
+        logMessage("reopen: ready after " + juce::String(msReopen, 0) + " ms, audio reads by the plug-in=" + juce::String(readsReopen)
+                   + " (first analysis took " + juce::String(msFirst, 0) + " ms)\n" + st);
+        expect(! st.contains("notesAnalysisIncomplete=1"), "analysis available after reopen");
+        expectEquals(statNum(st, "staleSkipped"), 0, "nothing skipped when the file is unchanged");
+
+        // 4) 開き直す前に同じ名前で中身を上書き → 古い保存データは戻さず、解析し直す
+        expect(host->saveArchives(araDir), "save before overwrite");
+        host.reset();
+        juce::Thread::sleep(1100);   // 更新日時を確実に変える
+        writeVoxWav(wavA, 5.0, { 392.0, 349.23 });
+        host = std::make_unique<AraHost>(pm, *s.tm);
+        host->loadArchives(araDir);
+        const int readsBeforeChanged = statNum(host->getDebugStatus(), "reads");
+        double msChanged = 0.0;
+        st = waitAnalysis(*host, msChanged);
+        logMessage("reopen after overwrite: " + juce::String(msChanged, 0) + " ms\n" + st);
+        expectEquals(statNum(st, "staleSkipped"), 1, "the overwritten file's old data is not restored");
+        expect(statNum(st, "reads") > readsBeforeChanged, "the plug-in reads the new audio");
+        expect(st.contains("len=240000"), "the new length (5 s) is used");
+
+        // 5) 開いている間に同じ名前で中身を上書き → 作り直して読み直す
+        juce::Thread::sleep(1100);
+        writeVoxWav(wavA, 4.0, { 440.0 });
+        const int readsBeforeLive = statNum(host->getDebugStatus(), "reads");
+        double msLive = 0.0;
+        st = waitAnalysis(*host, msLive);
+        logMessage("live overwrite: " + juce::String(msLive, 0) + " ms\n" + st);
+        expect(st.contains("len=192000"), "the new length (4 s) is used after a live overwrite");
+        expect(statNum(st, "reads") > readsBeforeLive, "the plug-in reads the new audio");
+        expect(st.contains("regions=1"), "the clip is still played by the plug-in");
+
+        host->clear();
+        host.reset();
+        dir.deleteRecursively();
     }
 
     void testRealPluginOptIn()
