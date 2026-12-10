@@ -505,6 +505,8 @@ private:
     void togglePluginBypassUndoable(int trackIdx, int slot);  // trackIdx<0 → マスター
 
     // プロジェクト管理
+    // いま前面 (キー入力を受ける) のウィンドウがプラグインの編集画面か
+    bool isPluginEditorWindowActive() const;
     void saveProject();        // 既存パスがあればそこへ、無ければ saveAs
     void saveProjectAs(std::function<void(bool savedOk)> onDone = {});  // 完了コールバック付き
     void openProject();        // ファイルチョーザでファイルを選択

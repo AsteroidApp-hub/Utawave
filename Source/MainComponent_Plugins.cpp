@@ -322,6 +322,15 @@ void MainComponent::LyricsWindow::closeButtonPressed()
     if (onClose) onClose(this);
 }
 
+bool MainComponent::isPluginEditorWindowActive() const
+{
+    auto* active = juce::TopLevelWindow::getActiveTopLevelWindow();
+    if (active == nullptr) return false;
+    for (auto* w : pluginEditorWindows)
+        if (w == active) return true;
+    return false;
+}
+
 void MainComponent::openLyricsWindow()
 {
     // 1 枚だけ持つ。既に開いていれば前面へ。

@@ -1080,6 +1080,22 @@ MainComponent::MainComponent()
                     return true;
                 case 's': case 'S':
                     if (mods == 0) { juce::MessageManager::callAsync([this] { stopTransport(); }); return true; }
+                    // プラグインの編集画面 (Melodyne 等) が前面のときの Cmd+S / Cmd+Shift+S は
+                    // プラグインのネイティブ画面に吸われて保存されないため、ここで受け取る
+                    // (メイン画面は keyPressed が処理するので触らない)
+                    if ((mods == juce::ModifierKeys::commandModifier
+                         || mods == (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier))
+                        && isPluginEditorWindowActive())
+                    {
+                        const bool saveAs = (mods & juce::ModifierKeys::shiftModifier) != 0;
+                        juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(this), saveAs]
+                        {
+                            if (sp == nullptr || sp->exportInProgress) return;
+                            if (saveAs) sp->saveProjectAs();
+                            else        sp->saveProject();
+                        });
+                        return true;
+                    }
                     return false;
                 case 'r': case 'R':
                     if (mods == 0) { juce::MessageManager::callAsync([this] { toggleRecord(); }); return true; }
