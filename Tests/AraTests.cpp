@@ -886,6 +886,36 @@ private:
         expect(statNum(st, "reads") > readsBeforeLive, "the plug-in reads the new audio");
         expect(st.contains("regions=1"), "the clip is still played by the plug-in");
 
+        // 計測: Melodyne のトラックをまとめて作る時間 (プロジェクトを開いた直後の固まり) と、
+        // 何も変わらないときの同期 1 回の時間 (タイマーで 1 秒に 20 回呼ばれる)
+        {
+            const int kTracks = 8;
+            for (int i = 0; i < kTracks; ++i)
+            {
+                auto* tt = s.tm->addTrack("T" + juce::String(i));
+                for (int k = 0; k < 6; ++k)
+                {
+                    auto* cc = tt->addClip(wavB, k * 1.0, 0.9);
+                    cc->setFileOffset(k * 0.5);
+                    cc->setAra(makeAra(pid));
+                }
+            }
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            host->sync(set, kSR, kBlock);
+            const auto t1 = juce::Time::getMillisecondCounterHiRes();
+            double idleMax = 0.0, idleSum = 0.0;
+            for (int i = 0; i < 40; ++i)
+            {
+                const auto a = juce::Time::getMillisecondCounterHiRes();
+                host->sync(set, kSR, kBlock);
+                const auto d = juce::Time::getMillisecondCounterHiRes() - a;
+                idleSum += d; idleMax = juce::jmax(idleMax, d);
+            }
+            logMessage("TIMING create " + juce::String(kTracks) + " ARA tracks (48 clips) in one sync: "
+                       + juce::String(t1 - t0, 1) + " ms; idle sync avg " + juce::String(idleSum / 40.0, 3)
+                       + " ms, max " + juce::String(idleMax, 3) + " ms");
+        }
+
         host->clear();
         host.reset();
         dir.deleteRecursively();
