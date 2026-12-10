@@ -8,6 +8,7 @@
 class TrackManager
 {
 public:
+    ~TrackManager();
     TrackManager(juce::AudioFormatManager& fmt);
 
     // insertAfter >= 0 ならそのインデックスの直後に挿入、-1 (既定) なら末尾に追加。
@@ -148,6 +149,9 @@ private:
     // 保持上限はトラック/クリップ数をカバーする大きさに。64 だと 200+ トラックで
     // スラッシング (再デコード) が起きて遅くなる。
     juce::AudioThumbnailCache  thumbnailCache { 1024 };
+    // 波形を並行に作る補助キャッシュ (AudioClip.h の ThumbnailShardCache)。本体より後・トラックより
+    // 前に宣言する = 破棄は「トラック (波形) → 補助 → 本体」の順になる (波形は作ったキャッシュを参照する)
+    std::vector<std::unique_ptr<ThumbnailShardCache>> thumbShards;
     std::vector<std::unique_ptr<Track>> tracks;
     // 新規トラック追加時に巡回的に色を割り当てるためのカウンタ。
     // (旧実装の Track::colourIndex は process-wide static でプロジェクトを開き直しても

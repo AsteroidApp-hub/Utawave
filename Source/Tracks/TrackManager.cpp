@@ -7,7 +7,25 @@
 
 TrackManager::TrackManager(juce::AudioFormatManager& fmt)
     : formatManager(fmt)
-{}
+{
+    // 波形の作成を並行させるスレッド数 (コア数 - 2・最大 4)。2 未満なら本体のスレッドだけで作る
+    const int n = juce::jlimit(0, 4, juce::SystemStats::getNumCpus() - 2);
+    if (n >= 2)
+    {
+        std::vector<juce::AudioThumbnailCache*> ptrs;
+        for (int i = 0; i < n; ++i)
+        {
+            thumbShards.push_back(std::make_unique<ThumbnailShardCache>(thumbnailCache));
+            ptrs.push_back(thumbShards.back().get());
+        }
+        AudioClip::registerThumbnailShards(thumbnailCache, std::move(ptrs));
+    }
+}
+
+TrackManager::~TrackManager()
+{
+    AudioClip::unregisterThumbnailShards(thumbnailCache);
+}
 
 Track* TrackManager::addTrack(const juce::String& name, bool stereo, int insertAfter, bool midi)
 {

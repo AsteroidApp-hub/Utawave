@@ -58,9 +58,46 @@ struct ContentHashedFileSource : juce::FileInputSource
     juce::File theFile;
 };
 
+// 波形の作成を複数スレッドへ分ける補助キャッシュ (TrackManager が所有)。JUCE の波形キャッシュは
+// 1 つにつきスレッド 1 本で 1 ファイルずつ順に作るため、別々のファイルが多いと遅い (13 ステムで
+// 約 5 秒)。新しい波形を補助キャッシュへ振り分けて並行に作り、作り終えたら本体のキャッシュにも
+// 入れる (保存ファイル thumbnails.bin は本体側にまとまる)。手元に無い波形は本体を探しに行くので、
+// 前回保存した波形もそのまま使える。ロックの向きは補助 → 本体のみ (逆は無い)
+class ThumbnailShardCache : public juce::AudioThumbnailCache
+{
+public:
+    explicit ThumbnailShardCache(juce::AudioThumbnailCache& mainCache)
+        : juce::AudioThumbnailCache(8), main(mainCache)
+    {
+        // JUCE は低い優先度で起動する。Apple Silicon では低優先度のスレッドが省電力コアへ回され、
+        // 並行にしても伸びないため通常の優先度で起動し直す (音声のスレッドはさらに上なので影響しない)
+        getTimeSliceThread().stopThread(1000);
+        getTimeSliceThread().startThread(juce::Thread::Priority::normal);
+    }
+
+protected:
+    void saveNewlyFinishedThumbnail(const juce::AudioThumbnailBase& t, juce::int64 hash) override
+    {
+        main.storeThumb(t, hash);
+    }
+    bool loadNewThumb(juce::AudioThumbnailBase& t, juce::int64 hash) override
+    {
+        return main.loadThumb(t, hash);
+    }
+
+private:
+    juce::AudioThumbnailCache& main;
+};
+
 class AudioClip
 {
 public:
+    // 本体のキャッシュに対応する補助キャッシュを登録する (TrackManager の構築/破棄で呼ぶ)。
+    // 登録が無いキャッシュ (テストで単独に作ったもの等) は本体のスレッドだけで作る
+    static void registerThumbnailShards(juce::AudioThumbnailCache& mainCache,
+                                        std::vector<juce::AudioThumbnailCache*> shards);
+    static void unregisterThumbnailShards(juce::AudioThumbnailCache& mainCache);
+
     AudioClip(const juce::File& file, double startPos, double durationSecs,
               juce::AudioFormatManager& fmtMgr, juce::AudioThumbnailCache& cache);
 

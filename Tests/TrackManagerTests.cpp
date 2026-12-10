@@ -44,6 +44,72 @@ public:
         testMoveClipToNewTrackUndo();
         testFolderTracks();
         testFolderAssignAction();
+        testParallelWaveforms();
+    }
+
+    // ── 波形を補助キャッシュで並行に作る: 全部読み終わる / 本体のキャッシュにも入る (保存して次回一瞬) ──
+    void testParallelWaveforms()
+    {
+        beginTest("waveforms built on helper threads finish and land in the main cache for next time");
+        auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveParallelThumbs");
+        dir.deleteRecursively(); dir.createDirectory();
+        juce::Array<juce::File> files;
+        for (int k = 0; k < 6; ++k)
+        {
+            auto f = dir.getChildFile("src" + juce::String(k) + ".wav");
+            std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
+            juce::WavAudioFormat wav;
+            auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(48000.0)
+                                                 .withNumChannels(1).withBitsPerSample(16));
+            juce::AudioBuffer<float> b(1, 48000 * 2);
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample(0, i, 0.3f * std::sin(0.01f * (float) (i * (k + 1))));
+            w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+            files.add(f);
+        }
+        auto waitAll = [](TrackManager& tm, int timeoutMs)
+        {
+            const auto t0 = juce::Time::getMillisecondCounter();
+            for (;;)
+            {
+                int pending = 0;
+                tm.forEachAudioClip([&](AudioClip& c) { if (! c.getThumbnail().isFullyLoaded()) ++pending; return true; });
+                if (pending == 0) return true;
+                if ((int) (juce::Time::getMillisecondCounter() - t0) > timeoutMs) return false;
+                juce::Thread::sleep(5);
+            }
+        };
+        auto cacheFile = dir.getChildFile("Cache").getChildFile("thumbnails.bin");
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        {
+            TrackManager tm(fmt);
+            for (auto& f : files)
+            {
+                auto* t = tm.addTrack();
+                t->addClip(f, 0.0, 1.0);
+                t->addClip(f, 1.0, 1.0)->setFileOffset(1.0);   // 同じファイルの 2 クリップ目は共有
+            }
+            expect(waitAll(tm, 20000), "all waveforms finish loading");
+            expect(&tm.getTrack(0)->getLane(0)->clips[0]->getThumbnail()
+                   == &tm.getTrack(0)->getLane(0)->clips[1]->getThumbnail(), "clips of one file still share");
+            float lo = 0, hi = 0;
+            tm.getTrack(2)->getLane(0)->clips[0]->getThumbnail().getApproximateMinMax(0.0, 2.0, 0, lo, hi);
+            expect(hi > 0.2f && lo < -0.2f, "waveform has the file's data");
+            tm.saveThumbnailCache(cacheFile, dir, true);
+        }
+        expect(cacheFile.existsAsFile() && cacheFile.getSize() > 1000, "cache file written with the data");
+
+        // 次回: 保存したキャッシュを読めば、補助キャッシュに振り分けられた波形も作り直さずに一瞬で揃う
+        {
+            TrackManager tm(fmt);
+            tm.loadThumbnailCache(cacheFile, dir);
+            for (auto& f : files)
+                tm.addTrack()->addClip(f, 0.0, 1.0);
+            int loadedNow = 0;
+            tm.forEachAudioClip([&](AudioClip& c) { if (c.getThumbnail().isFullyLoaded()) ++loadedNow; return true; });
+            expectEquals(loadedNow, files.size(), "every waveform comes straight from the saved cache");
+        }
+        dir.deleteRecursively();
     }
 
     // ── フォルダトラック: 追加/採番/ラン境界/正規化/複製ガード/getTotalHeight の非表示 0 ──
