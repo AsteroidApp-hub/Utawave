@@ -252,6 +252,7 @@ private:
     {
     public:
         LyricsWindow(const juce::String& initialText, int fontSize,
+                     const juce::String& savedState,
                      std::function<void(LyricsWindow*)> onCloseCb,
                      std::function<void(const juce::String&)> onTextChangedCb,
                      std::function<void(int)> onFontSizeChangedCb);
@@ -266,6 +267,7 @@ private:
     std::unique_ptr<LyricsWindow> lyricsWindow;
     void openLyricsWindow();
     void toggleLyricsWindow();   // 開いていれば閉じる / 閉じていれば開く (ステータスバー用)
+    void closeLyricsWindow();    // 位置/大きさを appPrefs へ保存してから閉じる
 
     // ショートカット一覧は非モーダルの窓で保持し、ステータスバー再クリックでトグルできる
     std::unique_ptr<juce::DialogWindow> shortcutsWindow;

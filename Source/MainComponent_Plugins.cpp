@@ -33,6 +33,7 @@ MainComponent::~MainComponent()
    #endif
     // プラグインエディタは trackManager より先に閉じる必要がある（editor がプラグインを参照しているため）
     pluginEditorWindows.clear();
+    closeLyricsWindow();   // 開いたまま終了しても位置/大きさを次回へ引き継ぐ
     stopTimer();
     if (autoSaveTimer) autoSaveTimer->stopTimer();
     removeKeyListener(this);
@@ -267,12 +268,13 @@ void MainComponent::PianoRollWindow::closeButtonPressed()
 // ── LyricsWindow 実装 ────────────────────────────────────────────────
 MainComponent::LyricsWindow::LyricsWindow(
     const juce::String& initialText, int fontSize,
+    const juce::String& savedState,
     std::function<void(LyricsWindow*)> onCloseCb,
     std::function<void(const juce::String&)> onTextChangedCb,
     std::function<void(int)> onFontSizeChangedCb)
     : DocumentWindow(tr(u8"歌詞パッド"),
                      juce::Colour(0xff1a1a1a),
-                     DocumentWindow::closeButton | DocumentWindow::minimiseButton),
+                     DocumentWindow::allButtons),
       view(std::make_unique<LyricsView>(initialText, fontSize)),
       onClose(std::move(onCloseCb))
 {
@@ -283,8 +285,31 @@ MainComponent::LyricsWindow::LyricsWindow(
     view->onFontSizeChanged = std::move(onFontSizeChangedCb);
     view->setSize(460, 640);
     setContentNonOwned(view.get(), true);
-    centreWithSize(getWidth(), getHeight());
+    setResizeLimits(240, 200, 16384, 16384);
+
+    // 前回の位置/大きさを復元する (縦画面のサブモニタ等に置いた歌詞パッドを同じ場所に開く)。
+    // 最大化は表示後に掛け直す (macOS はネイティブ全画面 = 別スペースになるので復元しない)
+    juce::String state = savedState.trim();
+    const bool wasMaximised = state.startsWithIgnoreCase("fs");
+    if (wasMaximised) state = state.fromFirstOccurrenceOf(" ", false, false);
+    bool placed = state.isNotEmpty() && restoreWindowStateFromString(state);
+    if (placed)
+    {
+        // ディスプレイを外した等で半分以上が画面外なら、見失わないよう中央に開き直す
+        auto onScreen = juce::Desktop::getInstance().getDisplays().getRectangleList(true);
+        onScreen.clipTo(getBounds());
+        const auto visible = onScreen.getBounds();
+        if ((juce::int64) visible.getWidth() * visible.getHeight() * 2
+                < (juce::int64) getWidth() * getHeight())
+            placed = false;
+    }
+    if (! placed)
+        centreWithSize(getWidth(), getHeight());
     setVisible(true);
+   #if ! JUCE_MAC
+    if (placed && wasMaximised)
+        setFullScreen(true);
+   #endif
 }
 
 MainComponent::LyricsWindow::~LyricsWindow()
@@ -308,7 +333,8 @@ void MainComponent::openLyricsWindow()
     lyricsWindow = std::make_unique<LyricsWindow>(
         juce::String::fromUTF8(appSettings.lyrics.c_str()),
         appPrefs.lyricsFontSize,
-        [this](LyricsWindow*) { lyricsWindow.reset(); },
+        appPrefs.lyricsWindowState,
+        [this](LyricsWindow*) { closeLyricsWindow(); },
         [this](const juce::String& text)
         {
             appSettings.lyrics = text.toStdString();
@@ -324,8 +350,16 @@ void MainComponent::openLyricsWindow()
 void MainComponent::toggleLyricsWindow()
 {
     // 開いていれば閉じる / 閉じていれば開く (ステータスバーの「歌詞パッド」用)
-    if (lyricsWindow) lyricsWindow.reset();
+    if (lyricsWindow) closeLyricsWindow();
     else              openLyricsWindow();
+}
+
+void MainComponent::closeLyricsWindow()
+{
+    if (! lyricsWindow) return;
+    appPrefs.lyricsWindowState = lyricsWindow->getWindowStateAsString();
+    appPrefs.save();
+    lyricsWindow.reset();
 }
 
 void MainComponent::propagatePlayheadToPianoRolls(double playheadSecs)

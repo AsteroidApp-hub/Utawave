@@ -172,6 +172,17 @@ public:
                    "enableAppCaptureTracks round trips true");
         }
 
+        beginTest("lyrics pad window state: default empty and round trip");
+        {
+            // 既定は空 (= 中央に開く)。最大化付きの状態文字列も保存 → load で保たれる
+            expect(AppPreferences{}.lyricsWindowState.isEmpty(), "default is empty");
+            AppPreferences p;
+            p.lyricsWindowState = "fs 1920 -300 900 1600";
+            expect(p.save(), "save succeeds");
+            expect(AppPreferences::load().lyricsWindowState == "fs 1920 -300 900 1600",
+                   "lyricsWindowState round trips");
+        }
+
         beginTest("save/load round trip for last-used project SR / bit depth");
         {
             // 既定: SR 未設定 (0) / ビット深度 32。作成後の値を保存 → load で引き継がれる

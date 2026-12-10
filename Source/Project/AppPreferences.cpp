@@ -84,6 +84,7 @@ AppPreferences AppPreferences::load()
         // 範囲は LyricsView::kMinFont/kMaxFont と一致させる (UI へ依存させないため数値で持つ)
         p.lyricsFontSize     = juce::jlimit(12, 96,
             xml->getIntAttribute("lyricsFontSize", p.lyricsFontSize));
+        p.lyricsWindowState  = xml->getStringAttribute("lyricsWindowState", p.lyricsWindowState);
         p.uiScale            = juce::jlimit(minUiScale, maxUiScale,
             xml->getDoubleAttribute("uiScale", p.uiScale));
         p.uiScaleUserSet     = xml->getBoolAttribute("uiScaleUserSet", p.uiScaleUserSet);
@@ -119,6 +120,7 @@ bool AppPreferences::save() const
     xml.setAttribute("midiInputEnabled", midiInputEnabled);
     xml.setAttribute("midiInputDevice", midiInputDevice);
     xml.setAttribute("lyricsFontSize", lyricsFontSize);
+    xml.setAttribute("lyricsWindowState", lyricsWindowState);
     xml.setAttribute("uiScale", uiScale);
     xml.setAttribute("uiScaleUserSet", uiScaleUserSet);
     const bool ok = xml.writeTo(getStoreFile());
