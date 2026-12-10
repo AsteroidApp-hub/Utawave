@@ -2935,9 +2935,11 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
         if (!offlineRenderActive.load())
         {
             // Melodyne 等が「停止中プレビュー」モードで動くよう、停止状態の playhead を供給する。
+            // ループ状態は停止中も伝える (Melodyne はこれでループ区間の表示/オンオフを判断する。
+            // 渡さないと「いつもオフ」に見え、解除の操作が「オンにする」依頼として返ってくる)
             fillPlayHead(playHead, currentPosition.load(), currentSampleRate, *appCfg,
                          /*playing*/ false, /*recording*/ false,
-                         /*looping*/ false, 0.0, 0.0);
+                         loopActive.load(), loopStartSecs.load(), loopEndSecs.load());
             for (auto& [tidx, trk] : snap->clipTracks)
             {
                 if (trk == nullptr) continue;

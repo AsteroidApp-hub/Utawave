@@ -77,6 +77,7 @@ public:
             if (auto pos = ph->getPosition())
             {
                 lastPlaying = pos->getIsPlaying();
+                lastLooping = pos->getIsLooping();
                 if (auto t = pos->getTimeInSeconds()) lastTimeSec = *t;
             }
         for (int c = 0; c < out.getNumChannels(); ++c)
@@ -105,6 +106,7 @@ public:
     int    prepareCalls { 0 };
     std::atomic<int> renderCalls { 0 };
     bool   lastPlaying { true };
+    bool   lastLooping { false };
     double lastTimeSec { -1.0 };
 };
 
@@ -480,6 +482,16 @@ private:
         s.engine.setPosition(0.5);
         captureL(s.engine, 1);
         expect(approxEq(r->lastTimeSec, 0.5, 1e-6), "muted track still gets the position");
+
+        // ループ状態は停止中も伝える (渡さないとプラグインは「いつもオフ」と見て、
+        // 解除の操作を「オンにする」依頼として返してくる)
+        expect(! r->lastLooping, "no loop -> not looping");
+        s.engine.setLoopRange(0.2, 0.8, true);
+        captureL(s.engine, 1);
+        expect(r->lastLooping, "stopped: an active loop is reported");
+        s.engine.setLoopRange(0.2, 0.8, false);
+        captureL(s.engine, 1);
+        expect(! r->lastLooping, "stopped: a turned-off loop is reported");
     }
 
     void testExportUsesRenderer()
