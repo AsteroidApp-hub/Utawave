@@ -19,6 +19,8 @@
 //   --json <file>     結果を JSON で書き出す (変更前後の比較用)
 //   --keep            合成プロジェクトを消さずに残す
 //   --no-draw         タイムラインの描画の計測を省く
+//   --vst             プロジェクトの VST3 も読み込む (アプリのプラグイン一覧を読み取り専用で使う)
+//   --vst-insert <名前> 合成プロジェクトの全トラックに、その名前の VST3 を挿して測る (--vst も有効になる)
 // コンソール出力は ASCII のみ。
 
 #include <JuceHeader.h>
@@ -31,6 +33,7 @@
 #include "../Source/Tracks/Track.h"
 #include "../Source/Tracks/AudioClip.h"
 #include "../Source/VST/PluginChain.h"
+#include "../Source/VST/PluginManager.h"
 #include "../Source/UI/TimelineView.h"
 #include <cstdio>
 #include <algorithm>
@@ -52,6 +55,8 @@ struct Options
     juce::File json;
     bool   keep = false;
     bool   draw = true;
+    bool   vst = false;
+    juce::String vstInsert;
 };
 
 struct FakeDevice : juce::AudioIODevice
@@ -131,8 +136,21 @@ void addBuiltIn(PluginChain& chain, const char* id)
 
 // 合成プロジェクト: トラックごとに長い音声を複数クリップに分けて置き、一部はテイクも持つ。
 // 内蔵エフェクトは各トラックに EQ + コンプ、4 本に 1 本はディエッサー + リバーブ、マスターに EQ + マキシマイザー
-bool buildSyntheticProject(const juce::File& projFile, const Options& o)
+bool buildSyntheticProject(const juce::File& projFile, const Options& o, PluginManager* pm)
 {
+    // --vst-insert: 一覧から名前で探す (完全一致優先・無ければ部分一致)
+    juce::PluginDescription insertDesc;
+    bool haveInsert = false;
+    if (pm != nullptr && o.vstInsert.isNotEmpty())
+    {
+        for (const auto& d : pm->getKnownPluginList().getTypes())
+            if (d.name.equalsIgnoreCase(o.vstInsert)) { insertDesc = d; haveInsert = true; break; }
+        if (!haveInsert)
+            for (const auto& d : pm->getKnownPluginList().getTypes())
+                if (d.name.containsIgnoreCase(o.vstInsert)) { insertDesc = d; haveInsert = true; break; }
+        if (haveInsert) std::printf("Inserting VST3 \"%s\" on every track\n", insertDesc.name.toRawUTF8());
+        else { std::printf("VST3 \"%s\" is not in the plugin list\n", o.vstInsert.toRawUTF8()); return false; }
+    }
     auto folder = projFile.getParentDirectory();
     auto audio  = folder.getChildFile("Audio");
     audio.createDirectory();
@@ -169,6 +187,14 @@ bool buildSyntheticProject(const juce::File& projFile, const Options& o)
             if (auto* lane = track->ensureLane(1))
                 lane->addClip(f, 0.0, o.seconds * 0.5, track->getFormatManager(), track->getThumbnailCache());
 
+        if (haveInsert)
+        {
+            juce::String err;
+            if (auto inst = pm->getFormatManager().createPluginInstance(insertDesc, kSr, o.block, err))
+                track->getPluginChain().addPlugin(std::move(inst));
+            else
+                std::printf("  could not create the VST3: %s\n", err.toRawUTF8());
+        }
         if (o.plugins)
         {
             addBuiltIn(track->getPluginChain(), "utawave.eq");
@@ -209,9 +235,10 @@ struct Loaded
 
     Loaded() { fmt.registerBasicFormats(); tm = std::make_unique<TrackManager>(fmt); }
 
-    bool load(const juce::File& projFile, PluginChain* master)
+    bool load(const juce::File& projFile, PluginChain* master, PluginManager* pm = nullptr, int block = 512)
     {
         ProjectManager::State s;
+        s.pluginManager = pm; s.pluginSampleRate = kSr; s.pluginBlockSize = block;
         s.trackManager = tm.get(); s.appSettings = &settings; s.markers = &markers;
         s.bpm = &bpm; s.loopStartSecs = &ls; s.loopEndSecs = &le; s.loopActive = &la;
         s.playheadSecs = &head; s.pixelsPerBeat = &ppb; s.masterChain = master; s.missingFiles = &missing;
@@ -479,8 +506,8 @@ bool parseArgs(int argc, char* argv[], Options& o)
     const auto cwd = juce::File::getCurrentWorkingDirectory();
     for (int i = 1; i < argc; ++i)
     {
-        const juce::String a(argv[i]);
-        auto next = [&]() { return (i + 1 < argc) ? juce::String(argv[++i]) : juce::String(); };
+        const auto a = juce::String::fromUTF8(argv[i]);   // 日本語のパスも通るように UTF-8 として読む
+        auto next = [&]() { return (i + 1 < argc) ? juce::String::fromUTF8(argv[++i]) : juce::String(); };
         if      (a == "--project")    o.project = cwd.getChildFile(next());
         else if (a == "--tracks")     o.tracks = std::max(1, next().getIntValue());
         else if (a == "--seconds")    o.seconds = std::max(5.0, next().getDoubleValue());
@@ -491,6 +518,8 @@ bool parseArgs(int argc, char* argv[], Options& o)
         else if (a == "--json")       o.json = cwd.getChildFile(next());
         else if (a == "--keep")       o.keep = true;
         else if (a == "--no-draw")    o.draw = false;
+        else if (a == "--vst")        o.vst = true;
+        else if (a == "--vst-insert") { o.vstInsert = next(); o.vst = true; }
         else
         {
             std::printf("Usage: UtawaveBench [--project file.uta] [--tracks N] [--seconds S] [--no-plugins]\n"
@@ -513,6 +542,17 @@ int main(int argc, char* argv[])
    #endif
 
     const bool synthetic = (o.project == juce::File());
+
+    // --vst: アプリのプラグイン一覧を読み取り専用で使う (initialise は呼ばない = スキャナを起動しない・
+    // 一覧へ書き込まない)
+    std::unique_ptr<PluginManager> pm;
+    if (o.vst)
+    {
+        pm = std::make_unique<PluginManager>();
+        juce::addDefaultFormatsToManager(pm->getFormatManager());
+        pm->load();
+        std::printf("Plugin list: %d plugins known\n", pm->getKnownPluginList().getNumTypes());
+    }
     juce::File workDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveBench");
     juce::File projFile;
     if (synthetic)
@@ -520,7 +560,7 @@ int main(int argc, char* argv[])
         workDir.deleteRecursively();
         projFile = workDir.getChildFile("BenchProject").getChildFile("BenchProject.uta");
         projFile.getParentDirectory().createDirectory();
-        if (!buildSyntheticProject(projFile, o)) { std::printf("Failed to build the test project\n"); return 1; }
+        if (!buildSyntheticProject(projFile, o, pm.get())) { std::printf("Failed to build the test project\n"); return 1; }
     }
     else
     {
@@ -542,8 +582,21 @@ int main(int argc, char* argv[])
     std::printf("[Open project]\n");
     Loaded proj;
     double t0 = nowMs();
-    if (!proj.load(projFile, &engine.getMasterChain())) { std::printf("Failed to load the project\n"); return 1; }
-    report("open.load_ms", "load .uta (tracks, clips, built-in effects)", nowMs() - t0, "ms");
+    if (!proj.load(projFile, &engine.getMasterChain(), pm.get(), o.block)) { std::printf("Failed to load the project\n"); return 1; }
+    report("open.load_ms", pm ? "load .uta (tracks, clips, all plugins)" : "load .uta (tracks, clips, built-in effects)",
+           nowMs() - t0, "ms");
+    {
+        int builtIn = 0, vst = 0;
+        auto countChain = [&](PluginChain& ch)
+        {
+            for (int i = 0; i < ch.getNumPlugins(); ++i)
+                if (auto* p = ch.getPlugin(i))
+                    (p->getPluginDescription().pluginFormatName == "Utawave" ? builtIn : vst)++;
+        };
+        for (int i = 0; i < proj.tm->getTrackCount(); ++i) countChain(proj.tm->getTrack(i)->getPluginChain());
+        countChain(engine.getMasterChain());
+        std::printf("  (plugins: %d built-in, %d VST3%s)\n", builtIn, vst, pm ? "" : " - run with --vst to load VST3");
+    }
     const int numTracks = proj.tm->getTrackCount();
     const int numClips  = countClips(*proj.tm);
     const double songEnd = projectEnd(*proj.tm);
