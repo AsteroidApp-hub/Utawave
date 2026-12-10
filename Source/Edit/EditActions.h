@@ -3,6 +3,8 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
+#include <map>
 #include "../Tracks/AudioClip.h"
 #include "../Tracks/Track.h"
 
@@ -66,6 +68,16 @@ struct ClipParams
 };
 
 // クリップ全プロパティのスナップショット
+// ARA (Melodyne 等) の有無は Undo の対象にしない (ユーザー決定 2026-12): 元に戻すで ARA が外れると
+// プラグイン側の編集が消えたように見えて危険なため。同じ音声ファイルのクリップを復元するときは
+// 今の ARA をそのまま保ち、ファイルが入れ替わる操作 (レンダー) だけ記録どおりに戻す。
+inline ClipAra araForRestore(const ClipAra& recorded, const juce::File& recordedFile, const AudioClip* current)
+{
+    if (current != nullptr && (recordedFile == juce::File() || current->getFile() == recordedFile))
+        return current->getAra();
+    return recorded;
+}
+
 struct ClipState
 {
     AudioClip* clip       { nullptr };
@@ -105,6 +117,7 @@ struct ClipState
     void restore() const
     {
         if (!clip) return;
+        const auto araToSet = araForRestore(ara, file, clip);
         if (file != juce::File() && clip->getFile() != file)
         {
             clip->setFile(file);
@@ -112,7 +125,7 @@ struct ClipState
             clip->refreshThumbnail();
         }
         clip->setStretch(stretch);
-        clip->setAra(ara);
+        clip->setAra(araToSet);
         clip->setStartPosition(startPos);
         clip->setDuration(duration);
         clip->setFileOffset(fileOffset);
@@ -334,6 +347,7 @@ public:
             }
         }
         if (!storedOriginal) return false;
+        origAra = storedOriginal->getAra();   // Redo では分割前のクリップの今の ARA を引き継ぐ
 
         const double cs = origState.startPos;
         const double ce = origState.startPos + origState.duration;
@@ -398,6 +412,13 @@ public:
 
         // UAF防止: 分割クリップ(left/right)を即破棄すると再生中スナップショットの sourceClip が
         // ダングリングするため、deferClips で遅延破棄へ所有権を渡す (audio を止めずに済む)。
+        // 元クリップへは分割後のクリップの今の ARA を戻す (ARA は Undo の対象外)
+        ClipAra piecesAra = origAra;
+        for (auto* p : { leftPtr, rightPtr })
+            if (p != nullptr && std::any_of(lane->clips.begin(), lane->clips.end(),
+                                            [p](auto& c) { return c.get() == p; }))
+            { piecesAra = p->getAra(); break; }
+
         std::vector<std::unique_ptr<AudioClip>> removed;
         for (auto it = lane->clips.begin(); it != lane->clips.end(); )
         {
@@ -418,6 +439,7 @@ public:
             originalPtr = storedOriginal.get();
             origState.clip = originalPtr;
             origState.restore();
+            originalPtr->setAra(piecesAra);
             lane->clips.push_back(std::move(storedOriginal));
         }
 
@@ -492,6 +514,7 @@ public:
             }
         }
         if (!storedOriginal) return false;
+        origAra = storedOriginal->getAra();   // Redo では元クリップの今の ARA を引き継ぐ
 
         createdClips.clear();
         const double cs        = origState.startPos;
@@ -545,6 +568,12 @@ public:
 
         // UAF防止: 生成クリップを即破棄すると再生中スナップショットの sourceClip がダングリング
         // するため、deferClips で遅延破棄へ所有権を渡す (audio を止めずに済む)。
+        // 元クリップへは生成クリップの今の ARA を戻す (ARA は Undo の対象外)
+        ClipAra piecesAra = origAra;
+        for (auto* p : createdClips)
+            if (std::any_of(lane->clips.begin(), lane->clips.end(), [p](auto& c) { return c.get() == p; }))
+            { piecesAra = p->getAra(); break; }
+
         std::vector<std::unique_ptr<AudioClip>> removed;
         for (auto it = lane->clips.begin(); it != lane->clips.end(); )
         {
@@ -562,6 +591,7 @@ public:
             originalPtr = storedOriginal.get();
             origState.clip = originalPtr;
             origState.restore();
+            originalPtr->setAra(piecesAra);
             lane->clips.push_back(std::move(storedOriginal));
         }
 
@@ -655,6 +685,14 @@ private:
     void applySnap(const std::vector<ClipSnap>& snap)
     {
         if (!lane) return;
+        // ARA は Undo の対象外: 今のレーンで同じファイルのクリップが持つ ARA を保つ
+        // (そのファイルのクリップが今は無い = 削除の取り消し等なら記録どおり)
+        std::map<juce::String, ClipAra> currentAra;
+        for (auto& c : lane->clips)
+        {
+            auto& slot = currentAra[c->getFile().getFullPathName()];
+            if (! slot.isActive()) slot = c->getAra();
+        }
         // UAF防止: clips を破棄すると再生中スナップショットの sourceClip がダングリングするため、
         // 即破棄せず deferClips で AudioEngine の遅延破棄へ所有権を渡す (参照中スナップショットが
         // 回収されるまで延命される)。deferClips が無い場合のみ即破棄 (フォールバック)。
@@ -674,7 +712,8 @@ private:
             c->setFadeOutSecs(s.fadeOut);
             c->getGainPointsRW() = s.gainPoints;  // ゲインエンベロープを復元
             c->setStretch(s.stretch);
-            c->setAra(s.ara);
+            const auto it = currentAra.find(s.file.getFullPathName());
+            c->setAra(it != currentAra.end() ? it->second : s.ara);
         }
         if (onChange) onChange();
     }

@@ -203,40 +203,69 @@ private:
 
     void testUndoRoundTrip()
     {
-        beginTest("Undo: apply / bypass / remove round-trip through ClipsPropertyAction");
+        beginTest("Undo never removes or re-adds ARA on the same file; render (file swap) is restored");
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
-        juce::AudioThumbnailCache cache(4);
+        juce::AudioThumbnailCache cache(8);
         Lane lane;
-        auto* c = lane.addClip(juce::File("/tmp/ara_u.wav"), 0.0, 2.0, fmt, cache);
+        const juce::File f("/tmp/ara_u.wav");
+        auto* c = lane.addClip(f, 0.0, 2.0, fmt, cache);
 
-        EditActions::ClipState s0; s0.capture(c);
-        c->setAra(makeAra("melodyne"));
-        EditActions::ClipState s1; s1.capture(c);
-        expect(s1.differsFrom(s0), "applying ARA is a difference");
-
+        // ARA を掛ける前の移動 → ARA を掛ける → 移動を元に戻す: ARA は外れない
+        EditActions::ClipState m0; m0.capture(c);
+        c->setStartPosition(1.0);
+        EditActions::ClipState m1; m1.capture(c);
         int changes = 0;
-        EditActions::ClipsPropertyAction apply({ s0 }, { s1 }, [&] { ++changes; }, nullptr);
-        apply.undo();
-        expect(! c->getAra().isActive(), "undo apply -> not applied");
-        apply.perform();
-        expect(c->getAra() == makeAra("melodyne"), "redo apply -> applied");
+        EditActions::ClipsPropertyAction move({ m0 }, { m1 }, [&] { ++changes; }, nullptr);
+        c->setAra(makeAra("melodyne"));
+        move.undo();
+        expect(approxEq(c->getStartPosition(), 0.0, 1e-9), "the move is undone");
+        expect(c->getAra() == makeAra("melodyne"), "undoing an older edit keeps ARA");
+        move.perform();
+        expect(c->getAra() == makeAra("melodyne"), "redo also keeps ARA");
 
+        // バイパス中の状態も元に戻すで変わらない
         c->setAra(makeAra("melodyne", true));
-        EditActions::ClipState s2; s2.capture(c);
-        expect(s2.differsFrom(s1), "bypass-only change is a difference");
-        EditActions::ClipsPropertyAction byp({ s1 }, { s2 }, {}, nullptr);
-        byp.undo();
-        expect(c->getAra() == makeAra("melodyne"), "undo bypass -> active");
-        byp.perform();
-        expect(c->getAra().bypass, "redo bypass -> bypassed");
+        move.undo();
+        expect(c->getAra() == makeAra("melodyne", true), "bypass state is not touched by undo");
+        c->setAra(makeAra("melodyne"));
 
+        // レンダー相当 (ファイルの差し替え + ARA を外す): 元に戻すとファイルと ARA が戻る
+        EditActions::ClipState r0; r0.capture(c);
+        c->setFile(juce::File("/tmp/ara_u_ara.wav"));
         c->setAra({});
-        EditActions::ClipState s3; s3.capture(c);
-        EditActions::ClipsPropertyAction rem({ s2 }, { s3 }, {}, nullptr);
-        rem.undo();
-        expect(c->getAra() == makeAra("melodyne", true), "undo remove -> back (with bypass)");
-        rem.perform();
-        expect(! c->getAra().isActive(), "redo remove -> removed");
+        EditActions::ClipState r1; r1.capture(c);
+        EditActions::ClipsPropertyAction render({ r0 }, { r1 }, {}, nullptr);
+        render.undo();
+        expect(c->getFile() == f && c->getAra() == makeAra("melodyne"), "undo render -> original file with ARA");
+        render.perform();
+        expect(c->getFile() != f && ! c->getAra().isActive(), "redo render -> rendered file without ARA");
+
+        // 分割の後に ARA を掛け、分割を元に戻しても ARA は残る (Redo でも)
+        Lane lane2;
+        auto* d = lane2.addClip(f, 0.0, 4.0, fmt, cache);
+        EditActions::ClipSplitAction split(&lane2, d, 2.0, fmt, cache, {}, {});
+        split.perform();
+        for (auto& p : lane2.clips) p->setAra(makeAra("melodyne"));
+        split.undo();
+        expect(lane2.clips.size() == 1 && lane2.clips[0]->getAra() == makeAra("melodyne"),
+               "undo split keeps the ARA applied to the pieces");
+        split.perform();
+        bool both = lane2.clips.size() == 2;
+        for (auto& p : lane2.clips) both = both && p->getAra() == makeAra("melodyne");
+        expect(both, "redo split keeps ARA on both pieces");
+
+        // レーンのスナップショット (テイク採用等) を元に戻しても、同じファイルのクリップの ARA は残る
+        Lane lane3;
+        auto* e = lane3.addClip(f, 0.0, 4.0, fmt, cache);
+        std::vector<EditActions::LaneSnapshotAction::ClipSnap> sb, sa;
+        sb.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(e));
+        e->setDuration(3.0);
+        sa.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(e));
+        EditActions::LaneSnapshotAction snap(&lane3, sb, sa, fmt, cache, {});
+        lane3.clips[0]->setAra(makeAra("melodyne"));
+        snap.undo();
+        expect(lane3.clips.size() == 1 && lane3.clips[0]->getAra() == makeAra("melodyne"),
+               "lane snapshot undo keeps ARA of the same file");
         expect(changes >= 2, "onChange fires");
     }
 

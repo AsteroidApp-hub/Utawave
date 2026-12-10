@@ -540,7 +540,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
 }
 
 // ── ARA メニュー (600: エディタ / 601: バイパス / 602: レンダー / 603: 解除 / 610+: 適用するプラグイン) ──
-// 対象は選択中の全クリップ (無ければ右クリックしたクリップ)。適用/バイパス/解除は 1 Undo。
+// 対象は選択中の全クリップ (無ければ右クリックしたクリップ)。適用/バイパス/解除は Undo に積まない。
 void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
                                        const std::vector<std::pair<juce::String, juce::String>>& choices)
 {
@@ -619,16 +619,12 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
             appliedRef = r;
     }
 
-    if (! before.empty() && undoManager)
-    {
-        undoManager->beginNewTransaction();
-        undoManager->perform(new EditActions::ClipsPropertyAction(
-            std::move(before), std::move(after), editChangeCb, clipAliveValidator()));
-    }
-    else if (! before.empty() && editChangeCb)
-    {
+    // 適用/バイパス/解除は Undo に積まない (ARA は Undo の対象外: 元に戻すで ARA が外れて
+    // プラグイン側の編集が消えたように見えるのを防ぐ・ユーザー決定 2026-12)。
+    // 解除しても同じトラック/ファイルに掛け直せばプラグイン側の編集は戻る
+    juce::ignoreUnused(after);
+    if (! before.empty() && editChangeCb)
         editChangeCb();
-    }
     repaint();
 
     // プラグインを選んだらそのまま編集画面を開く (ダブルクリックしなくても読み込みが始まる)
