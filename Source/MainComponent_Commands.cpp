@@ -59,6 +59,13 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex, const juce
             item.isEnabled = trackManager.hasMidiTrack();
             m.addItem(item);
         }
+        {
+            juce::PopupMenu::Item item;
+            item.itemID    = 12;
+            item.text      = tr(u8"使われていない音声ファイルを整理...");
+            item.isEnabled = ! isRecording;
+            m.addItem(item);
+        }
         m.addSeparator();
         addItem(m, 200, tr(u8"歌詞パッドを表示..."), "");
         m.addSeparator();
@@ -101,6 +108,7 @@ void MainComponent::menuItemSelected(int menuItemID, int /*topLevelMenuIndex*/)
                 if (auto dir = getProjectFolder(); dir.isDirectory())
                     dir.startAsProcess();
             break;
+        case 12: cleanUpUnusedAudio(); break;
         case 100: showAboutDialog(); break;
         case 101: showShortcutsDialog(); break;
         case 102: showDocumentation(); break;

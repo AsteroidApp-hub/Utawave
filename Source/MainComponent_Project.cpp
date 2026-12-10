@@ -5,6 +5,7 @@
 // MainComponent.cpp が肥大化したため分割。
 
 #include "MainComponent.h"
+#include "Project/UnusedAudioFiles.h"
 #include "Localisation.h"
 #include "Project/RecentProjects.h"
 #include "Project/BackupManager.h"
@@ -930,5 +931,89 @@ void MainComponent::openProject()
         [this](const juce::FileChooser& fc) {
             auto f = fc.getResult();
             if (f.existsAsFile()) loadProjectFrom(f);
+        });
+}
+
+void MainComponent::cleanUpUnusedAudio()
+{
+    if (isRecording || exportInProgress) return;
+    const auto audioDir = getProjectAudioFolder();
+    if (! audioDir.isDirectory()) return;
+
+    // 残すファイル: クリップが使うファイル (全トラック・全レーン = テイクも) とタイムストレッチの元ファイル
+    juce::Array<juce::File> referenced;
+    trackManager.forEachAudioClip([&](AudioClip& c)
+    {
+        referenced.add(c.getFile());
+        if (c.getStretch().source != juce::File()) referenced.add(c.getStretch().source);
+        return true;
+    });
+    const auto unused = UnusedAudioFiles::find(audioDir.findChildFiles(juce::File::findFiles, false), referenced);
+
+    if (unused.isEmpty())
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::InfoIcon)
+            .withTitle(tr(u8"使われていない音声ファイルを整理"))
+            .withMessage(tr(u8"使われていない音声ファイルはありません。"))
+            .withButton("OK", 0), nullptr);
+        return;
+    }
+
+    juce::int64 bytes = 0;
+    juce::String list;
+    for (int i = 0; i < unused.size(); ++i)
+    {
+        bytes += unused[i].getSize();
+        if (i < 12) list << "  " << unused[i].getFileName() << "\n";
+    }
+    if (unused.size() > 12)
+        list << "  " << tr(u8"ほか {N} 件").replace("{N}", juce::String(unused.size() - 12)) << "\n";
+    const auto sizeText = juce::String((double) bytes / (1024.0 * 1024.0), 1) + " MB";
+
+    const auto msg = tr(u8"どのクリップも使っていない音声ファイルが {N} 件 ({SIZE}) あります。")
+                         .replace("{N}", juce::String(unused.size())).replace("{SIZE}", sizeText)
+                   + "\n\n" + list + "\n"
+                   + tr(u8"ゴミ箱へ移します (必要ならゴミ箱から戻せます)。\n元に戻す (Undo) の履歴は消えます。");
+
+    juce::Component::SafePointer<MainComponent> sp(this);
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::QuestionIcon)
+        .withTitle(tr(u8"使われていない音声ファイルを整理"))
+        .withMessage(msg)
+        .withButton(tr(u8"ゴミ箱へ移す"), 1)
+        .withButton(tr(u8"キャンセル"), 0),
+        [sp, unused](int result)
+        {
+            if (result != 1 || sp == nullptr) return;
+            auto& mc = *sp;
+            if (mc.isRecording || mc.exportInProgress) return;
+            if (mc.isPlaying) mc.stopTransport();
+
+            // 消したクリップ (Undo の履歴が持つ) を先に手放し、再生が開いているファイルも閉じる。
+            // 再生の作り直しで、もう使わないファイルの読み込みも捨てる
+            mc.audioEngine.clearPlayback();
+            mc.undoManager.clearUndoHistory();
+            mc.audioEngine.preparePlayback(mc.trackManager);
+
+            int moved = 0, failed = 0;
+            juce::int64 movedBytes = 0;
+            for (const auto& f : unused)
+            {
+                if (! f.existsAsFile()) continue;
+                const auto sz = f.getSize();
+                if (f.moveToTrash()) { ++moved; movedBytes += sz; }
+                else ++failed;
+            }
+            auto done = tr(u8"{N} 件 ({SIZE}) をゴミ箱へ移しました。")
+                            .replace("{N}", juce::String(moved))
+                            .replace("{SIZE}", juce::String((double) movedBytes / (1024.0 * 1024.0), 1) + " MB");
+            if (failed > 0)
+                done << "\n" << tr(u8"使用中などで移せなかったファイル: {N} 件").replace("{N}", juce::String(failed));
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                .withIconType(failed > 0 ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon)
+                .withTitle(tr(u8"使われていない音声ファイルを整理"))
+                .withMessage(done)
+                .withButton("OK", 0), nullptr);
         });
 }

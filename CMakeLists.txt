@@ -512,6 +512,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/PitchEngineTests.cpp
         Tests/VocalCoreTests.cpp
         Tests/WaveformImageBudgetTests.cpp
+        Tests/UnusedAudioFilesTests.cpp
         Source/Audio/vocalcore/VocalCore.cpp
         Tests/BuiltInEffectsTests.cpp
         Tests/FileStreamVoiceTests.cpp

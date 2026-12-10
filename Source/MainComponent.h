@@ -272,6 +272,9 @@ private:
     // (ディスプレイを外した等) や未保存ならそのまま (呼び出し前の配置 = 中央)
     static void placeWindowFromState(juce::ResizableWindow& w, const juce::String& state);
     void openLyricsWindow();
+    // ファイル > 使われていない音声ファイルを整理: どのクリップも使わない Audio フォルダのファイルを
+    // 確認の上で OS のゴミ箱へ移す (Undo の履歴は消す = 戻したクリップの音声が無くならないように)
+    void cleanUpUnusedAudio();
     void toggleLyricsWindow();   // 開いていれば閉じる / 閉じていれば開く (ステータスバー用)
     void closeLyricsWindow();    // 位置/大きさを appPrefs へ保存してから閉じる
 
