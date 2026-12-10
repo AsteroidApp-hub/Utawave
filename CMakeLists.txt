@@ -594,6 +594,16 @@ if(UTAWAVE_BUILD_TESTS)
     juce_generate_juce_header(UtawaveBench)
     target_sources(UtawaveBench PRIVATE
         Tests/BenchMain.cpp
+        # タイムラインの描画を測るため本物の TimelineView をリンクする
+        Source/UI/TimelineView.cpp
+        Source/UI/TimelineView_Drawing.cpp
+        Source/UI/TimelineView_Mouse.cpp
+        Source/UI/TimelineView_ContextMenu.cpp
+        Source/UI/TimelineView_MidiEdit.cpp
+        Source/UI/TimelineView_Edit.cpp
+        Source/UI/TimelineView_EditOps.cpp
+        Source/UI/TimelineView_Markers.cpp
+        Source/UI/TimelineView_Stretch.cpp
         ${UTAWAVE_HEADLESS_SOURCES}
     )
     target_include_directories(UtawaveBench SYSTEM PRIVATE Source/ThirdParty/r8brain)

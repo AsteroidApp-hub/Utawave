@@ -18,6 +18,7 @@
 //   --fast            再生を実時間に合わせず全速で回す (先読みが追いつかない分だけ遅く出る)
 //   --json <file>     結果を JSON で書き出す (変更前後の比較用)
 //   --keep            合成プロジェクトを消さずに残す
+//   --no-draw         タイムラインの描画の計測を省く
 // コンソール出力は ASCII のみ。
 
 #include <JuceHeader.h>
@@ -30,6 +31,7 @@
 #include "../Source/Tracks/Track.h"
 #include "../Source/Tracks/AudioClip.h"
 #include "../Source/VST/PluginChain.h"
+#include "../Source/UI/TimelineView.h"
 #include <cstdio>
 #include <algorithm>
 #include <vector>
@@ -49,6 +51,7 @@ struct Options
     bool   fast = false;
     juce::File json;
     bool   keep = false;
+    bool   draw = true;
 };
 
 struct FakeDevice : juce::AudioIODevice
@@ -311,6 +314,136 @@ void reportPlay(const juce::String& key, const juce::String& name, const PlaySta
     if (s.overrunAt.isNotEmpty()) std::printf("    (late blocks: #%s)\n", s.overrunAt.toRawUTF8());
 }
 
+// ── タイムラインの描画 (画面の重さ) ──
+// 実アプリと同じ TimelineView を画像へ描かせて 1 回の描画時間を測る (Mac は CoreGraphics の画像)。
+struct DrawStats { double avg = 0, max = 0; int n = 0; };
+
+DrawStats timePaints(TimelineView& tv, juce::Image& img, int count, const std::function<void(int)>& before = {},
+                     juce::Rectangle<int> clip = {})
+{
+    DrawStats st;
+    double sum = 0.0;
+    for (int i = 0; i < count; ++i)
+    {
+        if (before) before(i);
+        juce::Graphics g(img);
+        if (! clip.isEmpty()) g.reduceClipRegion(clip);
+        const double t0 = nowMs();
+        tv.paintEntireComponent(g, false);
+        const double t = nowMs() - t0;
+        sum += t; st.max = std::max(st.max, t); ++st.n;
+        if (juce::SystemStats::getEnvironmentVariable("UTAWAVE_BENCH_VERBOSE", {}).isNotEmpty())
+            std::printf("      paint %d: %.2f ms (zoom %.2f px/beat)\n", i, t, tv.getHorizontalZoom());
+    }
+    st.avg = sum / std::max(1, st.n);
+    return st;
+}
+
+void reportDraw(const juce::String& key, const juce::String& name, const DrawStats& s)
+{
+    report(key + ".avg_ms", name + " (average)", s.avg, "ms");
+    if (s.n > 1) report(key + ".max_ms", name + " (slowest)", s.max, "ms");
+}
+
+void benchTimeline(TrackManager& tm, const AppSettings& settings, double songEnd)
+{
+    constexpr int W = 1600, H = 1000;
+    TimelineView tv(tm);
+    tv.setAppSettings(settings);
+    tv.setBpm(settings.initialBpm > 0 ? settings.initialBpm : 120.0);
+    tv.setSampleRate(kSr);
+    tv.setSize(W, H);
+    tv.refresh();
+    juce::Image img(juce::Image::ARGB, W, H, true);
+
+    auto wheel = [&tv](float dx, float dy, juce::ModifierKeys mods)
+    {
+        juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(), { 800.0f, 500.0f }, mods,
+                           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tv, &tv, juce::Time::getCurrentTime(),
+                           { 800.0f, 500.0f }, juce::Time::getCurrentTime(), 0, false);
+        juce::MouseWheelDetails w { dx, dy, false, false, false };
+        tv.mouseWheelMove(e, w);
+    };
+
+    // 解析用: UTAWAVE_BENCH_SNAPSHOT=フォルダ で代表的な拡大率の描画を PNG に保存する (描画変更の前後比較用)
+    if (const auto snapDir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_BENCH_SNAPSHOT", {}); snapDir.isNotEmpty())
+    {
+        juce::File dir(snapDir);
+        dir.createDirectory();
+        tv.zoomToFitAll();
+        const double fit = tv.getHorizontalZoom();
+        int idx = 0;
+        for (double ppb : { fit, fit * 2.0, fit * 3.3, (W - 200) / 32.0 })
+        {
+            tv.setHorizontalZoom(ppb);
+            tv.setPlayheadPosition(songEnd * 0.3);
+            juce::Image snap(juce::Image::ARGB, W, H, true);
+            { juce::Graphics g(snap); tv.paintEntireComponent(g, false); }
+            juce::PNGImageFormat png;
+            juce::FileOutputStream os(dir.getChildFile("snap" + juce::String(idx++) + ".png"));
+            if (os.openedOk()) { os.setPosition(0); os.truncate(); png.writeImageToStream(snap, os); }
+        }
+    }
+
+    tv.zoomToFitAll();
+    reportDraw("draw.whole_first", "whole song, first paint (no waveform images)", timePaints(tv, img, 1));
+    reportDraw("draw.whole", "whole song", timePaints(tv, img, 20));
+
+    // 普通の拡大: 8 小節 (4/4・32 拍) が画面に入る程度
+    const double normalPpb = (W - 200) / 32.0;
+    tv.setHorizontalZoom(normalPpb);
+    tv.setPlayheadPosition(songEnd * 0.3);
+    timePaints(tv, img, 1);   // 波形画像を作らせる
+    reportDraw("draw.normal", "8 bars on screen", timePaints(tv, img, 20));
+
+    // 横スクロール (Shift+ホイール 1 回 = 100px)
+    reportDraw("draw.scroll", "horizontal scrolling (60 steps)",
+               timePaints(tv, img, 60, [&](int) { wheel(-0.5f, 0.0f, juce::ModifierKeys::shiftModifier); }));
+
+    // 拡大率を 10 段階で変える (止まった後の描き直し = 波形画像の作り直しを含む)
+    {
+        tv.zoomToFitAll();
+        const double from = tv.getHorizontalZoom(), to = normalPpb * 4.0;
+        reportDraw("draw.zoom", "zoom level change (10 steps)",
+                   timePaints(tv, img, 10, [&](int i) { tv.setHorizontalZoom(from * std::pow(to / from, (i + 1) / 10.0)); }));
+    }
+
+    // 解析用: UTAWAVE_BENCH_ZOOM_LOOP=倍率(px/beat) で、その倍率付近の描き直し (波形画像の作り直し) を 10 秒回す
+    if (const auto zl = juce::SystemStats::getEnvironmentVariable("UTAWAVE_BENCH_ZOOM_LOOP", {}).getDoubleValue(); zl > 0)
+    {
+        const double until = nowMs() + 10000.0;
+        int k = 0;
+        while (nowMs() < until) timePaints(tv, img, 1, [&](int) { tv.setHorizontalZoom(zl * (1.0 + 0.001 * (++k % 2))); });
+    }
+
+    // サンプル単位まで拡大
+    tv.setHorizontalZoom(tv.maxPixelsPerBeat());
+    tv.setPlayheadPosition(songEnd * 0.3);
+    timePaints(tv, img, 1);
+    reportDraw("draw.sample_level", "sample-level zoom", timePaints(tv, img, 10));
+
+    // 再生中: 再生バー周辺の細い帯だけの描き直し (毎フレーム起きる)
+    tv.setHorizontalZoom(normalPpb);
+    timePaints(tv, img, 1);
+    reportDraw("draw.playhead_strip", "playback: redraw a strip at the play bar",
+               timePaints(tv, img, 120, {}, { 700, 0, 12, H }));
+    // 解析用: 環境変数 UTAWAVE_BENCH_STRIP_LOOP=秒 で再生中の描き直しを回し続ける (sample 等で内訳を見る)
+    if (const auto loopSecs = juce::SystemStats::getEnvironmentVariable("UTAWAVE_BENCH_STRIP_LOOP", {}).getDoubleValue(); loopSecs > 0)
+    {
+        const double until = nowMs() + loopSecs * 1000.0;
+        while (nowMs() < until) timePaints(tv, img, 10, {}, { 700, 0, 12, H });
+    }
+
+    // テイクを全部展開して全体表示
+    int expanded = 0;
+    for (int i = 0; i < tm.getTrackCount(); ++i)
+        if (auto* t = tm.getTrack(i); t != nullptr && t->getLaneCount() > 1) { t->setLanesCollapsed(false); ++expanded; }
+    tv.refresh();
+    tv.zoomToFitAll();
+    timePaints(tv, img, 1);
+    reportDraw("draw.takes_expanded", "whole song, " + juce::String(expanded) + " tracks with takes open", timePaints(tv, img, 10));
+}
+
 bool parseArgs(int argc, char* argv[], Options& o)
 {
     const auto cwd = juce::File::getCurrentWorkingDirectory();
@@ -327,6 +460,7 @@ bool parseArgs(int argc, char* argv[], Options& o)
         else if (a == "--fast")       o.fast = true;
         else if (a == "--json")       o.json = cwd.getChildFile(next());
         else if (a == "--keep")       o.keep = true;
+        else if (a == "--no-draw")    o.draw = false;
         else
         {
             std::printf("Usage: UtawaveBench [--project file.uta] [--tracks N] [--seconds S] [--no-plugins]\n"
@@ -405,6 +539,13 @@ int main(int argc, char* argv[])
         warm.load(projFile, &warmMaster);
         const double w = waitThumbnails(*warm.tm, 600.0);
         if (w >= 0) report("open.waveforms_cached_ms", "load .uta + waveforms (with cache)", nowMs() - t0, "ms");
+    }
+
+    // ── タイムラインの描画 ──
+    if (o.draw)
+    {
+        std::printf("\n[Draw timeline, 1600x1000]\n");
+        benchTimeline(*proj.tm, proj.settings, songEnd);
     }
 
     // ── 保存 ──

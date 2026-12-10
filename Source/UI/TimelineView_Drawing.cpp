@@ -717,7 +717,14 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
     {
         int midY = clipRect.getCentreY();
         g.setColour(juce::Colours::white.withAlpha(isSelected ? 0.18f : 0.08f));
-        for (float x = (float)clipRect.getX() + 4; x < (float)clipRect.getRight() - 4; x += 6.0f)
+        // 描き直す範囲だけ描く (6px 間隔の位置はクリップ左端基準のまま = 見た目は不変)。
+        // 旧実装はクリップの全長を描いており、数分のクリップは拡大すると数万〜数百万本の線になって
+        // 再生中の再生バー付近の描き直しだけで 1 フレーム 18ms かかっていた (UtawaveBench で発見)
+        const auto cb = g.getClipBounds();
+        const float x0 = (float) clipRect.getX() + 4.0f;
+        const float xEnd = (float) juce::jmin(clipRect.getRight() - 4, cb.getRight() + 1);
+        const float xFirst = x0 + 6.0f * juce::jmax(0.0f, std::floor(((float) cb.getX() - 3.0f - x0) / 6.0f));
+        for (float x = xFirst; x < xEnd; x += 6.0f)
             g.drawLine(x, (float)midY, x + 3.0f, (float)midY, 0.6f);
     }
 
@@ -771,15 +778,24 @@ void TimelineView::drawClipWaveform(juce::Graphics& g, AudioClip& clip, juce::Re
         }
 
         // 塗りつぶしシルエット: 上辺 (max) を左→右、下辺 (min) を右→左で閉じる。
-        // フロート Path なのでフチがアンチエイリアスされ、櫛状のギザギザが消える
-        juce::Path silhouette;
-        silhouette.startNewSubPath((float) cx0, top[0]);
-        for (int i = 1; i < cols; ++i)
-            silhouette.lineTo((float)(cx0 + i), top[(size_t) i]);
-        for (int i = cols - 1; i >= 0; --i)
-            silhouette.lineTo((float)(cx0 + i), bot[(size_t) i]);
-        silhouette.closeSubPath();
-        g.fillPath(silhouette);
+        // フロート Path なのでフチがアンチエイリアスされ、櫛状のギザギザが消える。
+        // 256 列ずつに区切って塗る: CoreGraphics のアンチエイリアス塗りは頂点の多い 1 つの図形で
+        // 急に重くなり (幅の 2 乗程度)、数分のクリップ全体を 1 枚に描くと 1 回 0.5 秒固まっていた
+        // (UtawaveBench で発見)。区切りは整数の x なので境目に隙間も重なりも出ない
+        constexpr int kChunkCols = 256;
+        for (int c0 = 0; c0 < cols - 1 || c0 == 0; c0 += kChunkCols)
+        {
+            const int c1 = juce::jmin(cols - 1, c0 + kChunkCols);
+            juce::Path silhouette;
+            silhouette.startNewSubPath((float) (cx0 + c0), top[(size_t) c0]);
+            for (int i = c0 + 1; i <= c1; ++i)
+                silhouette.lineTo((float)(cx0 + i), top[(size_t) i]);
+            for (int i = c1; i >= c0; --i)
+                silhouette.lineTo((float)(cx0 + i), bot[(size_t) i]);
+            silhouette.closeSubPath();
+            g.fillPath(silhouette);
+            if (c1 >= cols - 1) break;
+        }
     }
 }
 
