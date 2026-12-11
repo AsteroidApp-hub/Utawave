@@ -288,6 +288,16 @@ bool CrashReporter::markHandled(const juce::File& logFile)
     return logFile.moveFileTo(logFile.withFileExtension("handled"));
 }
 
+juce::String CrashReporter::versionFromLog(const juce::String& logContent)
+{
+    for (const auto& line : juce::StringArray::fromLines(logContent))
+    {
+        if (line.startsWith("--- ")) break;   // 見出し部分だけを見る
+        if (line.startsWith("version: ")) return line.fromFirstOccurrenceOf(": ", false, false).trim();
+    }
+    return {};
+}
+
 juce::String CrashReporter::buildReportJson(const juce::String& appVersion,
                                             const juce::String& osDesc,
                                             const juce::String& logFileName,
@@ -390,7 +400,7 @@ void CrashReporter::offerPendingReports()
                             u8"音声データや個人情報は含まれません。"))
             .withButton(tr(u8"送信する"), 1)
             .withButton(tr(u8"送信しない"), 2)
-            .withButton(tr(u8"ログを表示"), 0),
+            .withButton(tr(u8"ログを表示"), 3),
         [newest, markAllHandled](int result)
         {
             if (result == 3)   // ログを表示 (処理はまだ確定しない → 次回また聞く)
@@ -398,11 +408,14 @@ void CrashReporter::offerPendingReports()
                 newest.revealToUser();
                 return;
             }
+            if (result != 1 && result != 2) return;   // 選ばずに閉じた (次回また聞く)
             if (result == 1)   // 送信する
             {
-                const auto json = buildReportJson(currentAppVersion(), osDescription(),
-                                                  newest.getFileName(),
-                                                  newest.loadFileAsString());
+                const auto log     = newest.loadFileAsString();
+                // アプリ更新後の起動で送ることがあるため、落ちた時の版をログから取る
+                const auto version = versionFromLog(log);
+                const auto json = buildReportJson(version.isNotEmpty() ? version : currentAppVersion(),
+                                                  osDescription(), newest.getFileName(), log);
                 sendAsync(defaultReportUrl(), json, [](bool ok)
                 {
                     if (ok) return;   // 成功時は静かに完了

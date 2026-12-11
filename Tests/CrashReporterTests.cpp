@@ -89,6 +89,17 @@ struct CrashReporterTests : public juce::UnitTest
                          juce::String("line1\nline2 with \"quotes\" and \\backslash"));
         }
 
+        beginTest("versionFromLog: reads the header version only");
+        {
+            expectEquals(CrashReporter::versionFromLog(
+                             "Utawave crash log\r\nversion: 1.0.2\r\nos: Mac\r\n"),
+                         juce::String("1.0.2"));
+            expect(CrashReporter::versionFromLog({}).isEmpty(), "empty log");
+            expect(CrashReporter::versionFromLog(
+                       "Utawave crash log\n--- stack backtrace ---\nversion: 9.9.9\n").isEmpty(),
+                   "ignores backtrace lines");
+        }
+
         beginTest("exceptionCodeName: known codes resolve, unknown is empty");
         {
             expectEquals(CrashReporter::exceptionCodeName(0xC0000005u),

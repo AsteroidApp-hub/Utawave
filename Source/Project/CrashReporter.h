@@ -41,6 +41,7 @@ public:
     static bool markHandled(const juce::File& logFile);
 
     // 送信ペイロード (JSON) を組み立てる (純関数)
+    static juce::String versionFromLog(const juce::String& logContent);   // 無ければ空
     static juce::String buildReportJson(const juce::String& appVersion,
                                         const juce::String& osDesc,
                                         const juce::String& logFileName,
