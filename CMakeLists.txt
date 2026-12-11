@@ -79,6 +79,10 @@ else()
     )
     FetchContent_MakeAvailable(JUCE)
 endif()
+if(WIN32)
+    include(cmake/PatchJuce.cmake)
+    utawave_patch_juce("${JUCE_SOURCE_DIR}")
+endif()
 
 # ── ARA (Melodyne 等の ARA 対応プラグインをクリップ単位で使う・feature/ara-hosting) ──
 # ARA SDK (Celemony・Apache-2.0 = AGPL v3 と両立) はリポジトリに含めず FetchContent で取得する。
