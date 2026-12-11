@@ -339,6 +339,8 @@ public:
         testReverbSendInExport();
         testPluginLatencyCompensation();
         testOfflineRenderNonRealtimeContract();
+        testSampleContinuity();
+        testCancelStopsRendering();
         testPreFaderSkipsPlugins();
         testDither16PerturbsSteadyLevel();
         testDitherSilenceBounded();
@@ -1357,6 +1359,86 @@ public:
     //==========================================================================
     // 20c. Pre-Fader は「波形のみ」= プラグイン (Melodyne 等) を通さない (要望)。
     //      Post-Fader はプラグインを通す。ゲイン×2 プラグインで Pre=素の値 / Post=2倍 を検証。
+    void testCancelStopsRendering()
+    {
+        beginTest("cancel stops while rendering, leaves no file and the engine usable");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto src = outDir.getChildFile("cancel_src.wav");
+        expect(writeMonoConst(src, (int) (4.0 * kSR), 0.5f), "source write");
+        auto* t = tm.addTrack("a", false);
+        t->addClip(src, 0.0, 4.0);
+        AudioEngine engine; engine.preparePlayback(tm);
+
+        auto out = outDir.getChildFile("cancelled.wav");
+        out.deleteFile();
+        double last = 0.0;
+        juce::String err;
+        const bool ok = ExportEngine::render(engine, baseOpts(out, 32, 4.0),
+            [&](double p) { last = p; }, [&] { return last > 0.1; }, &err);
+        expect(! ok, "returns false");
+        expect(err.isEmpty(), "cancel is not an error");
+        expect(last < 0.2, "stops right away instead of rendering to the end");
+        expect(! out.existsAsFile(), "no file");
+        expect(ExportEngine::render(engine, baseOpts(out, 32, 4.0), {}, {}, &err), "renders again");
+        expect(out.existsAsFile(), "file written");
+    }
+
+    // 1 サンプルずつ増える音を書き出し、隣との差が常に 1 であることを見る。位置の計算が
+    // 浮動小数の誤差で 1 サンプルずれると重複 (差 0) / 抜け (差 2) になる
+    void testSampleContinuity()
+    {
+        beginTest("rendering never repeats or skips a sample (any clip/export start, split clips)");
+        const int len = 96000;
+        auto src = outDir.getChildFile("ramp_src.wav");
+        juce::AudioBuffer<float> ramp(1, len);
+        for (int i = 0; i < len; ++i) ramp.setSample(0, i, (float) (i + 1) / 1048576.0f);
+        expect(writeFloatWav(src, kSR, ramp), "source write");
+
+        const double half = 0.5 / kSR;   // ちょうど半サンプルの端数
+        for (double clipStart : { 0.0, 0.5, 1.2345, 1.0 / 3.0, 0.5 + half })
+        for (double rangeStart : { 0.0, 0.1, half, 0.25 + half })
+        for (double splitAt : { 0.0, 0.7, 0.7 + half })   // 0 = 分割なし
+        {
+            juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+            TrackManager tm(fmt);
+            auto* t = tm.addTrack("a", false);
+            t->setVolume(0.0f); t->setPan(0.0f);
+            const double total = len / kSR;
+            auto add = [&](double start, double dur, double offset)
+            {
+                auto* c = t->addClip(src, start, dur);
+                c->setFileOffset(offset);
+                c->setFadeInSecs(0.0); c->setFadeOutSecs(0.0);
+            };
+            if (splitAt > 0.0)
+            {
+                add(clipStart, splitAt, 0.0);
+                add(clipStart + splitAt, total - splitAt, splitAt);
+            }
+            else
+                add(clipStart, total, 0.0);
+
+            AudioEngine engine; engine.preparePlayback(tm);
+            juce::AudioBuffer<float> out;
+            engine.renderOfflineRange(rangeStart, clipStart + total, out);
+
+            int bad = 0, prev = 0, last = 0;
+            for (int i = 0; i < out.getNumSamples(); ++i)
+            {
+                const int v = juce::roundToInt(out.getSample(0, i) * 1048576.0f);
+                if (prev != 0 && v != 0 && v != prev + 1) ++bad;
+                if (prev != 0 && v == 0 && prev < len - 2) ++bad;   // 途中の無音
+                prev = v;
+                last = juce::jmax(last, v);
+            }
+            expectEquals(bad, 0, "clipStart=" + juce::String(clipStart, 6)
+                                 + " rangeStart=" + juce::String(rangeStart, 6)
+                                 + " split=" + juce::String(splitAt, 6));
+            expect(last >= len - 2, "reaches the end of the source");
+        }
+    }
+
     void testPreFaderSkipsPlugins()
     {
         beginTest("pre-fader export skips the plugin chain (raw clip only)");

@@ -520,6 +520,7 @@ MainComponent::MainComponent()
         araHost.setTransportRequests(std::move(r));
     }
     araHost.onInstanceWillBeDestroyed = [this](juce::AudioPluginInstance* p) { closePluginEditorFor(p); };
+    araHost.onEdited = [this] { markProjectDirty(); };   // 自動保存と閉じる確認の対象にする
     araHost.onError = [](const juce::String& msg)
     {
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()
@@ -1246,6 +1247,8 @@ void MainComponent::timerCallback()
     // ライブ MIDI の出力先トラックを選択/構成に追従させる (トラック走査のみで軽量。
     // 選択変更・追加/削除/並べ替え・プロジェクト遷移の全経路を個別フックせずここで吸収)
     updateLiveMidiTarget();
+
+    checkAudioHealth();
 
     // 停止時に開始位置へ戻らない設定のときだけ、再生中の再生ボタンを一時停止マークにする
     // (プロジェクト設定なので読み込み/新規/環境設定の全経路を毎 tick で吸収。変化時のみ再描画)
@@ -2138,6 +2141,14 @@ void MainComponent::startRecording()
             .withButton("OK", 0), nullptr);
     }
 
+    // 空きが少ないまま録り始めたことを知らせる (録音は止めない)
+    if (audioRecording)
+    {
+        const auto freeBytes = recordingMgr.getRecordingsFolder().getBytesFreeOnVolume();
+        if (freeBytes > 0 && freeBytes < (juce::int64) 500 * 1024 * 1024)
+            statusBar.setMessage(tr(u8"ディスクの空き容量が少なくなっています"), 8000);
+    }
+
     if (!isRecording)
         preRecSnaps.clear();  // 録音が始まらなかった場合はスナップショットも破棄
 
@@ -2150,12 +2161,70 @@ void MainComponent::startRecording()
     }
 }
 
+void MainComponent::showRecordingProblemIfAny()
+{
+    using Problem = RecordingManager::WriteProblem;
+    const auto problem = recordingMgr.getWriteProblem();
+    if (problem == Problem::none) return;
+
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon)
+        .withTitle(tr(u8"録音データに問題があります"))
+        .withMessage(problem == Problem::diskError
+            ? tr(u8"録音データをディスクに書き込めませんでした。\nディスクの空き容量と接続を確認してください。\n\n書き込めたところまでは残しています。")
+            : tr(u8"ディスクへの書き込みが間に合わず、録音の一部が欠けた可能性があります。\n録音した音を確認してください。"))
+        .withButton("OK", 0), nullptr);
+}
+
+// 20Hz タイマーから呼ぶ: 録音の書き込み失敗と、オーディオ機器の停止/切り替わりを見張る
+void MainComponent::checkAudioHealth()
+{
+    if (isRecording)
+    {
+        using Problem = RecordingManager::WriteProblem;
+        const auto problem = recordingMgr.getWriteProblem();
+        if (problem == Problem::diskError)
+        {
+            stopTransport();   // 続けても録れないため止める (案内は stopRecording が出す)
+            return;
+        }
+        if (problem == Problem::samplesDropped)
+            statusBar.setMessage(tr(u8"録音データの書き込みが間に合っていません"), 3000);
+    }
+
+    DeviceWatchdog::Input in;
+    in.active        = isPlaying || isRecording;
+    in.recording     = isRecording;
+    in.settingsOpen  = audioSettingsWindow != nullptr;
+    in.callbackCount = audioEngine.getCallbackCount();
+    if (in.active)
+        if (auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice())
+        {
+            in.hasDevice = true;
+            in.deviceId  = dev->getTypeName() + "/" + dev->getName() + "/"
+                           + juce::String(dev->getCurrentSampleRate());
+        }
+
+    const auto event = deviceWatchdog.tick(in);
+    if (event == DeviceWatchdog::Event::none) return;
+
+    stopTransport();
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon)
+        .withTitle(tr(u8"オーディオ機器が停止しました"))
+        .withMessage(event == DeviceWatchdog::Event::changed
+            ? tr(u8"録音中にオーディオ機器が切り替わったため、録音を停止しました。\nここまでの録音は残しています。")
+            : tr(u8"オーディオ機器からの応答がなくなったため、停止しました。\n機器の接続とオーディオ設定を確認してください。"))
+        .withButton("OK", 0), nullptr);
+}
+
 void MainComponent::stopRecording(bool takesOnly)
 {
     if (!isRecording) return;
 
     double stopPos = audioEngine.getCurrentPositionSeconds();
     recordingMgr.stopRecording(stopPos, takesOnly);
+    showRecordingProblemIfAny();
     // MIDI 録音の確定 (テイクレーンが無いので takesOnly = Q リテイクの「テイクを残す」でも
     // 破棄する。残す先が無く、次の録り直しの重なり置換で消える運命のクリップを置かない)
     finalizeMidiRecording(stopPos, /*discard*/ takesOnly);

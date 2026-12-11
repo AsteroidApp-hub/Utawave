@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "RecordingManager.h"
+#include "CheckedAudioWriter.h"
 #include "../Audio/AudioEngine.h"
 
 RecordingManager::RecordingManager(AudioEngine& eng, TrackManager& tracks,
@@ -17,6 +18,16 @@ RecordingManager::~RecordingManager()
     stopRecording(0.0);
     stopRetrospective(false, 0.0);
     backgroundThread.stopThread(2000);
+}
+
+RecordingManager::WriteProblem RecordingManager::getWriteProblem() const
+{
+    if (recWriteFailed->load() || (sessionUsesRetro && retroWriteFailed->load()))
+        return WriteProblem::diskError;
+    if (audioEngine.getRecordingDroppedBlocks() != recDroppedBase
+        || (sessionUsesRetro && audioEngine.getRetroDroppedBlocks() != retroDroppedBase))
+        return WriteProblem::samplesDropped;
+    return WriteProblem::none;
 }
 
 juce::File RecordingManager::getRecordingsFolder() const
@@ -45,6 +56,9 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
 {
     if (recording) return false;
     lastStartFailures.clear();
+    recWriteFailed = std::make_shared<std::atomic<bool>>(false);
+    recDroppedBase = audioEngine.getRecordingDroppedBlocks();
+    sessionUsesRetro = false;
 
     // 録音開始時点の補正量を確定 (停止時のクリップ配置で使う)
     activeLatencyComp = audioEngine.getRecordingLatencyCompSecs();
@@ -58,6 +72,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
         && !loopRecording)
     {
         punchFromRetro = true;
+        sessionUsesRetro = true;
         punchInRecStart = recStartSec;
         // R 押下時点からライブ波形オーバーレイを表示開始。lead に補正量を含めることで
         // 確定クリップ (fileOffset に retroLatencyComp が乗る) と同じ位置に描かれ、
@@ -121,7 +136,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
                                   recStartSec - writeFrom + activeLatencyComp);
 
         auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(
-            writer.release(), backgroundThread, 65536);
+            new CheckedAudioWriter(std::move(writer), recWriteFailed), backgroundThread, kWriteFifoSamples);
         // ループ録音時はラップ毎にクリップを作成・読み出すため定期 flush を有効化
         if (loopRecording)
             tw->setFlushInterval((int)(sampleRate * 0.1));  // 100ms 毎にディスクへ反映
@@ -538,6 +553,8 @@ bool RecordingManager::startRetrospective(Track* targetTrack, double playStartSe
     auto stream = std::make_unique<juce::FileOutputStream>(file);
     if (!stream->openedOk()) return false;
 
+    retroWriteFailed = std::make_shared<std::atomic<bool>>(false);
+    retroDroppedBase = audioEngine.getRetroDroppedBlocks();
     const int numCh = targetTrack->isStereo() ? 2 : 1;
     auto opts = juce::AudioFormatWriterOptions{}
                     .withSampleRate(sampleRate)
@@ -549,7 +566,7 @@ bool RecordingManager::startRetrospective(Track* targetTrack, double playStartSe
     if (writer == nullptr) return false;
 
     auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(
-        writer.release(), backgroundThread, 65536);
+        new CheckedAudioWriter(std::move(writer), retroWriteFailed), backgroundThread, kWriteFifoSamples);
 
     // R 押下までは波形を表示しない（liveBuffer 無し）。書き出しのみ裏で行う。
     audioEngine.setRetrospectiveTarget(tw.get(),

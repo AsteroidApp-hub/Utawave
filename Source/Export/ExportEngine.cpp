@@ -64,7 +64,7 @@ void applyDither(juce::AudioBuffer<float>& buf, int bits)
 }
 
 bool resampleBuffer(juce::AudioBuffer<float>& inOut, double srcSr, double dstSr,
-                    juce::String& errOut)
+                    const std::function<bool()>& shouldCancel, juce::String& errOut)
 {
     if (std::abs(srcSr - dstSr) < 0.01) return true;
 
@@ -91,6 +91,7 @@ bool resampleBuffer(juce::AudioBuffer<float>& inOut, double srcSr, double dstSr,
 
     while (writtenOut < expectedOut)
     {
+        if (shouldCancel && shouldCancel()) return false;
         int toRead = juce::jmin(blockSize, nIn - readPos);
         bool flushing = (toRead <= 0);
         if (flushing) toRead = blockSize;
@@ -191,13 +192,14 @@ bool ExportEngine::render(AudioEngine& engine, const Options& opts,
     else
     {
         engine.renderOfflineRange(opts.startSec, opts.endSec, buffer,
-            [progress, shouldCancel](double p)
+            [progress](double p)
             {
                 if (progress) progress(p * 0.85);
             },
             opts.selectedTrackIndices,
             opts.preFader,
-            opts.includeClick);
+            opts.includeClick,
+            shouldCancel);
     }
 
     if (shouldCancel && shouldCancel()) return false;
@@ -207,8 +209,9 @@ bool ExportEngine::render(AudioEngine& engine, const Options& opts,
     if (std::abs(dstSr - engineSr) > 0.01)
     {
         juce::String e;
-        if (!resampleBuffer(buffer, engineSr, dstSr, e))
+        if (!resampleBuffer(buffer, engineSr, dstSr, shouldCancel, e))
         {
+            if (shouldCancel && shouldCancel()) return false;  // キャンセルはエラー扱いしない
             setErr(tr(u8"リサンプル失敗: ") + e);
             return false;
         }

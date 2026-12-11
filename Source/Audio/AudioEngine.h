@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ExternalClipRenderer.h"
+#include <limits>
 #include <unordered_map>
 #include "../Recording/LiveRecordingBuffer.h"
 #include "../AppSettings.h"
@@ -69,7 +70,8 @@ public:
                             std::function<void(double)> progress = {},
                             const std::vector<int>& includeTracks = {},
                             bool preFader = false,
-                            bool includeClick = false);
+                            bool includeClick = false,
+                            std::function<bool()> shouldCancel = {});
 
     // ── 実時間レンダリング (Realtime capture) ──
     // オーディオデバイスのコールバック経由で実時間にミックス出力を録る。
@@ -97,6 +99,13 @@ public:
     // 直前に setRecordingActive(true) されてから recordingTarget に
     // 書き込まれたサンプル数。ループ録音の尺をサンプルベースで算出するために使う。
     juce::int64 getRecordedSampleCount() const { return recordedSamples.load(); }
+
+    // 書き込みバッファが一杯で捨てたブロック数 (ディスクが追いつかない時)。増えるだけの累計
+    int getRecordingDroppedBlocks() const { return recDroppedBlocks.load(); }
+    int getRetroDroppedBlocks()     const { return retroDroppedBlocks.load(); }
+
+    // オーディオコールバックの累計回数 (機器が止まったことの検出用)
+    juce::uint32 getCallbackCount() const { return callbackCount.load(std::memory_order_relaxed); }
 
     // ── 録音ファイルの実書き込み開始位置 (ファイルのサンプル 0 のタイムライン位置) ──
     // 書き込みは「ターゲット登録済み + posStart >= writeFrom」で始まるが、登録は play() の
@@ -351,6 +360,9 @@ public:
         float* const* outputChannelData,      int numOutputChannels,
         int numSamples,
         const juce::AudioIODeviceCallbackContext&) override;
+    // コールバックの実体 (ループ末尾をまたがない範囲ごとに呼ばれる)
+    void processAudioSegment(const float* const* inputChannelData, int numInputChannels,
+                             float* const* outputChannelData, int numOutputChannels, int numSamples);
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
@@ -484,6 +496,10 @@ private:
     // workBuffer へ」kDeclickLen サンプルかけてクロスフェードし、不連続点を橋渡しする。
     // 信号が連続な箇所 (リバーブのテール等) では declickHold≈先頭サンプルとなりほぼ無改変。
     // playbackGen は clearPlayback/preparePlayback で増やす (UI/audio 間は atomic)。
+    // ループの継ぎ目は短く繋ぐ (長いと先頭の音の立ち上がりが鈍る)
+    static constexpr int      kLoopDeclickLen = 64;    // ~1.3ms @48k
+    static constexpr double   kMinLoopSplitSamples = 256.0;
+    int                       declickLen { 256 };      // audio thread 専用 (今のクロスフェードの長さ)
     static constexpr int      kDeclickLen = 256;        // ~5.3ms @48k
     std::atomic<juce::uint32> playbackGen { 0 };
     juce::uint32              declickSeenGen     { 0 };  // audio thread 専用
@@ -556,7 +572,8 @@ private:
     std::atomic<bool>   metronomeAccent     { true };
     std::atomic<float>  metronomeRateMul    { 1.0f };  // 1.0=Normal, 0.5=Half, 2.0=Double
     // 内部状態（オーディオスレッドのみ）
-    int    clickLastBeatInt { -1 };
+    static constexpr int kClickUnset = std::numeric_limits<int>::min();   // 次のブロックで位置から決め直す
+    int    clickLastBeatInt { kClickUnset };
     double clickLastRateMul { 1.0 };  // 直前ブロックで使った rateMul（変化検出用）
     double clickEnvelope    { 0.0 };
     double clickPhase       { 0.0 };
@@ -722,6 +739,9 @@ private:
     std::atomic<bool>                             anyTrackRecArmed      { false };
     // setRecordingActive(true) 以降に recordingTarget へ書き込んだサンプル累計
     std::atomic<juce::int64>                      recordedSamples       { 0 };
+    std::atomic<int>                              recDroppedBlocks      { 0 };
+    std::atomic<int>                              retroDroppedBlocks    { 0 };
+    std::atomic<juce::uint32>                     callbackCount         { 0 };
 
     // ── 録音レイテンシ補正 (getRecordingLatencyCompSecs 参照) ──
     std::atomic<double> deviceRoundTripSecs { 0.0 };
@@ -845,7 +865,9 @@ private:
         std::vector<int>       folderBusOfTrack;  // trackIdx → folderBuses index (-1 = 非所属)
         std::vector<Track*>    folderOfTrack;     // trackIdx → 親フォルダ Track* (nullptr = 非所属)
     };
-    double lastBlockPosStart { -1.0 };  // 不連続検知用
+    bool   midiFlushOnPlay { true };     // 再生開始時に、前回の再生で鳴り残った音を止める
+    bool   midiFlushLiveChain { false }; // 停止した時に、ライブ演奏先の音源の音を止める
+    double lastBlockPosEnd { -1.0 };  // 不連続検知用
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)
 };

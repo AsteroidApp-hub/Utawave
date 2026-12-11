@@ -812,7 +812,9 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
             std::vector<SavedTrackState> savedStates;
 
             ExportTask(AudioEngine& e, TrackManager& tm, std::vector<Job> j)
-                : juce::ThreadWithProgressWindow(tr(u8"書き出し中..."), true, true),
+                // -1 = キャンセル時は書き出しが止まるまで待つ。既定の 10 秒だと、重いプラグインの
+                // 処理中にスレッドが強制終了され、ロックや書き出しモードが戻らず壊れる
+                : juce::ThreadWithProgressWindow(tr(u8"書き出し中..."), true, true, -1),
                   engine(e), trackManager(tm), jobs(std::move(j)) {}
 
             void saveTrackStates()

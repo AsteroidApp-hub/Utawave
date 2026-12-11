@@ -624,7 +624,7 @@ void AudioEngine::play()
 void AudioEngine::stop()
 {
     playing.store(false);
-    clickLastBeatInt = -1;  // メトロノームの拍カウントリセット
+    clickLastBeatInt = kClickUnset;  // メトロノームの拍カウントリセット
     // 全 synth に「全ノートオフ」をキュー経由で送信し、stuck note を防ぐ。
     // trackIdx < 0 = 現スナップショットの全 synth が対象 (audio thread が解釈)。
     {
@@ -1093,7 +1093,7 @@ void AudioEngine::preparePlayback(TrackManager& tm)
             }
             snap->synths[(size_t)mp.trackIdx] = std::move(syn);
         }
-        lastBlockPosStart = -1.0;
+        lastBlockPosEnd = -1.0;
 
         const int nTracks = tm.getTrackCount();
         if (nTracks > 0)
@@ -1419,26 +1419,30 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
             effectiveClipEnd = recStart;
     }
 
-    double posEnd = posStart + numSamples / currentSampleRate;
-    if (pc.clipStart >= posEnd || effectiveClipEnd <= posStart) return;
     if (!pc.reader) return;
 
-    // 出力バッファへの書き込み開始オフセット（クリップが途中から始まる場合）
-    int bufOffset = (pc.clipStart > posStart)
-                    ? (int)std::round((pc.clipStart - posStart) * currentSampleRate)
-                    : 0;
-    bufOffset = juce::jlimit(0, numSamples - 1, bufOffset);
+    // 位置はすべて整数サンプルに直してから計算する。秒のまま掛け戻して端数を切り捨てると、
+    // 浮動小数の誤差で境界のたびに 1 サンプルの重複/抜けが出る (2026-12)。丸めの境目を 0.5 から
+    // わずかにずらし、拍の位置などで端数がちょうど 0.5 になっても誤差で行き来しないようにする
+    const double sr = currentSampleRate;
+    auto toSample = [sr](double secs) { return (juce::int64) std::floor(secs * sr + 0.501); };
+    const juce::int64 blockStart = toSample(posStart);
+    const juce::int64 clipStartS = toSample(pc.clipStart);
+    const juce::int64 clipEndS   = toSample(effectiveClipEnd);
 
-    // ファイル内の読み取り開始位置
-    double playPosInClip = juce::jmax(0.0, posStart - pc.clipStart);
-    double filePosSecs   = pc.fileOffset + playPosInClip;
-    juce::int64 fileSample = (juce::int64)(filePosSecs * pc.fileSampleRate);
-
+    // 出力バッファへの書き込み開始オフセット（クリップが途中から始まる場合）と
     // 読み取るサンプル数（クリップ末端でクランプ）
-    int nRead = numSamples - bufOffset;
-    double clipRemain = effectiveClipEnd - juce::jmax(posStart, pc.clipStart);
-    nRead = juce::jmin(nRead, (int)std::ceil(clipRemain * currentSampleRate));
+    const int bufOffset = (int) juce::jlimit((juce::int64) 0, (juce::int64) numSamples, clipStartS - blockStart);
+    const int nRead = (int) juce::jmin((juce::int64) (numSamples - bufOffset),
+                                       clipEndS - (blockStart + bufOffset));
     if (nRead <= 0) return;
+
+    // ファイル内の読み取り開始位置。クリップ開始ではなく「ファイル先頭のタイムライン位置」から
+    // 数えるので、分割したクリップ同士も継ぎ目で 1 サンプルもずれない
+    const double playPosInClip = juce::jmax(0.0, posStart - pc.clipStart);
+    const juce::int64 fileSample = std::abs(pc.fileSampleRate - sr) < 0.5
+        ? juce::jmax((juce::int64) 0, blockStart + bufOffset + toSample(pc.fileOffset - pc.clipStart))
+        : (juce::int64) std::floor((pc.fileOffset + playPosInClip) * pc.fileSampleRate + 0.501);
 
     // 一時バッファに読み取り。チャンネル数は 2 にクランプする (read の useLeft/useRight
     // 経路は L/R しか使わない)。事前確保 (audioDeviceAboutToStart) は 2ch × バッファ長なので、
@@ -1728,6 +1732,26 @@ void AudioEngine::fillPlayHead(EnginePlayHead& ph, double posSecs, double sr,
 // シーク直後の再生 (needsStateRefresh) と書き出しの開始ブロックで共用する。
 // CC 全部 → PC → PB → CP の順 (PC で音色が変わってから CC が効く事故を避ける)。
 // events はタイムスタンプ昇順前提 (MidiPlayback::events)。確保はスタックのみ (audio 安全)
+// 鳴っているかもしれない音を全て止める (停止/シーク/ループの折り返し用)。all-notes-off に
+// 反応しない音源もあるので、クリップに出てくるノートの note-off も個別に送る。
+// キーボードの演奏先 (all=false) では、押さえている鍵の音まで切らないようクリップのノートだけ止める
+static void appendNotesOff(juce::MidiBuffer& mb, const std::vector<juce::MidiMessage>& events, int transpose, bool all)
+{
+    std::array<bool, 16 * 128> seen {};
+    for (const auto& m : events)
+        if (m.isNoteOn() && m.getChannel() >= 1)
+            seen[(size_t) ((m.getChannel() - 1) * 128 + juce::jlimit(0, 127, m.getNoteNumber() + transpose))] = true;
+    for (int ch = 0; ch < 16; ++ch)
+    {
+        for (int note = 0; note < 128; ++note)
+            if (seen[(size_t) (ch * 128 + note)])
+                mb.addEvent(juce::MidiMessage::noteOff(ch + 1, note), 0);
+        if (! all) continue;
+        mb.addEvent(juce::MidiMessage::controllerEvent(ch + 1, 64, 0), 0);   // サスティーンを離す
+        mb.addEvent(juce::MidiMessage::allNotesOff(ch + 1), 0);
+    }
+}
+
 static void appendMidiStateResend(juce::MidiBuffer& mb,
                                   const std::vector<juce::MidiMessage>& events,
                                   double posStart)
@@ -1788,7 +1812,8 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
                                       juce::AudioBuffer<float>& outBuffer,
                                       std::function<void(double)> progress,
                                       const std::vector<int>& includeTracks,
-                                      bool preFader, bool includeClick)
+                                      bool preFader, bool includeClick,
+                                      std::function<bool()> shouldCancel)
 {
     // 書き出しはバックグラウンドスレッドで走るため、デバイスコールバック側の
     // ScopedNoDenormals は効かない (FTZ/DAZ はスレッドごと)。denormal を出すプラグインで
@@ -2150,6 +2175,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     int feedPos = 0;
     while (feedPos < renderSamp)
     {
+        if (shouldCancel && shouldCancel()) return;   // 呼び出し側が結果を捨てる
         const int n = juce::jmin(blockSize, renderSamp - feedPos);
         blockBuf.setSize(2, n, false, false, true);
         blockBuf.clear();
@@ -2721,11 +2747,49 @@ void AudioEngine::renderActiveTrack(PlaybackSnapshot& snap, int ai,
     applyTrackDelay(snap.trackDelays, tidx, trackBuf, numSamples);
 }
 
+// ループの末尾がブロックの途中に来る時は、そこでブロックを 2 つに分けて処理する。分けないと
+// 末尾を行き過ぎた分だけループの先頭が鳴らない (先頭ちょうどの MIDI ノートは丸ごと抜ける)。
 void AudioEngine::audioDeviceIOCallbackWithContext(
     const float* const* inputChannelData, int numInputChannels,
     float* const* outputChannelData,      int numOutputChannels,
     int numSamples,
     const juce::AudioIODeviceCallbackContext&)
+{
+    callbackCount.fetch_add(1, std::memory_order_relaxed);
+
+    constexpr int kMaxCh = 64;
+    const bool canSplit = numInputChannels <= kMaxCh && numOutputChannels <= kMaxCh;
+    int done = 0;
+    while (done < numSamples)
+    {
+        int n = numSamples - done;
+        if (canSplit && playing.load() && loopActive.load())
+        {
+            const double le = loopEndSecs.load(), pos = currentPosition.load();
+            if ((le - loopStartSecs.load()) * currentSampleRate >= kMinLoopSplitSamples && pos < le)
+                n = (int) juce::jlimit((juce::int64) 1, (juce::int64) n,
+                                       (juce::int64) std::llround(juce::jmin((le - pos) * currentSampleRate, 1.0e9)));
+        }
+        if (n == numSamples)
+        {
+            processAudioSegment(inputChannelData, numInputChannels, outputChannelData, numOutputChannels, n);
+            return;
+        }
+        const float* in[kMaxCh] = {};
+        float* out[kMaxCh] = {};
+        for (int ch = 0; inputChannelData != nullptr && ch < numInputChannels; ++ch)
+            in[ch] = inputChannelData[ch] != nullptr ? inputChannelData[ch] + done : nullptr;
+        for (int ch = 0; ch < numOutputChannels; ++ch)
+            out[ch] = outputChannelData[ch] != nullptr ? outputChannelData[ch] + done : nullptr;
+        processAudioSegment(inputChannelData != nullptr ? in : nullptr, numInputChannels, out, numOutputChannels, n);
+        done += n;
+    }
+}
+
+void AudioEngine::processAudioSegment(
+    const float* const* inputChannelData, int numInputChannels,
+    float* const* outputChannelData,      int numOutputChannels,
+    int numSamples)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -3075,6 +3139,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                 liveMidiChainFlush = -1;
             }
 
+            if (! midiFlushOnPlay) midiFlushLiveChain = true;   // 再生 → 停止の最初のブロック
             if (auto* mp = findMidiPlayback(liveMidiTarget))
             {
                 if (auto* chain = chainProcessable(mp))
@@ -3083,6 +3148,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                     buf.setSize(2, numSamples, false, false, true);
                     buf.clear();
                     chainMidiScratch.clear();
+                    // 停止した直後: 再生中のクリップの音が鳴り残らないように止める
+                    if (midiFlushLiveChain)
+                        appendNotesOff(chainMidiScratch, mp->events, mp->track->getTotalTransposeSemitones(), false);
                     chainMidiScratch.addEvents(liveMidiScratch, 0, numSamples, 0);
                     chain->processBlock(buf, chainMidiScratch, &playHead);
 
@@ -3114,6 +3182,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                 }
             }
         }
+
+        midiFlushOnPlay = true;      // 次の再生開始で音源に残った音を止める
+        midiFlushLiveChain = false;
 
         // アプリケーショントラック (アプリ音声取り込み): マスターメータ測定の前に出力へ加算する
         // (メータに取り込み音が乗る = トータルレベルを管理できる。モニタ返しは従来どおり測定外)。
@@ -3370,20 +3441,19 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
         // VST 音源に届かず、GM シンセ等がデフォルト音色（ピアノ）のままになる。
         const double blockDur = (double)numSamples / currentSampleRate;
         bool needsStateRefresh = false;
-        if (lastBlockPosStart < 0.0)
+        bool flushNotes = midiFlushOnPlay;
+        midiFlushOnPlay = false;
+        if (lastBlockPosEnd < 0.0 || flushNotes)
         {
             needsStateRefresh = true;   // 初回再生 or stop 後再生
         }
-        else
+        else if (std::abs(posStart - lastBlockPosEnd) > 0.001)
         {
-            const double expected = lastBlockPosStart + blockDur;
-            if (std::abs(posStart - expected) > 0.001)
-            {
-                needsStateRefresh = true;
-                for (auto& s : snap->synths) if (s) s->allNotesOff();
-            }
+            needsStateRefresh = true;
+            flushNotes = true;          // seek / ループの折り返し: 鳴っている音は止める
+            for (auto& s : snap->synths) if (s) s->allNotesOff();
         }
-        lastBlockPosStart = posStart;
+        lastBlockPosEnd = posStart + blockDur;
 
         const double posEnd = posStart + blockDur;
         for (auto& mp : snap->midi)
@@ -3398,9 +3468,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                 && mp.track->getPluginChain().getActivePluginCountAtomic() == 0)
                 continue;
             Track* midiFld = folderOf(mp.trackIdx);
-            if (mp.track->isMuted() || (midiFld != nullptr && midiFld->isMuted())) continue;
-            if (anySolo && !mp.track->isSoloed()
-                && !(midiFld != nullptr && midiFld->isSoloed())) continue;
+            // ミュート/ソロで聞こえない間も処理は続け、出力だけ混ぜない。処理ごと止めると、
+            // その間の note-off が音源に届かず、解除した後に鳴りっぱなしになる
+            const bool audible = ! mp.track->isMuted() && ! (midiFld != nullptr && midiFld->isMuted())
+                && (! anySolo || mp.track->isSoloed() || (midiFld != nullptr && midiFld->isSoloed()));
             if (mp.trackIdx < 0 || mp.trackIdx >= (int)snap->trackBuffers.size()) continue;
             if (mp.trackIdx >= (int)snap->synths.size()) continue;
             auto& syn = snap->synths[(size_t)mp.trackIdx];
@@ -3436,6 +3507,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
             // 状態再送: posStart より前にあった Program Change / Control Change /
             // Pitch Bend / Channel Pressure をブロック先頭 (sample 0) で再送する
             // (実体は appendMidiStateResend・書き出しの開始ブロックと共用)
+            if (flushNotes)
+                appendNotesOff(mb, mp.events, transpose, mp.trackIdx != liveMidiTarget);
             if (needsStateRefresh)
                 appendMidiStateResend(mb, mp.events, posStart);
 
@@ -3508,6 +3581,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                 mp.track->getPluginChain().processBlock(trackBuf, mb, &playHead);
 
             applyTrackDelay(snap->trackDelays, mp.trackIdx, trackBuf, numSamples);
+            if (! audible) continue;
 
             // トラック Vol / Pan を先に算出（メータをポストフェーダーにするため）
             const float vol  = juce::Decibels::decibelsToGain(mp.track->getVolume());
@@ -3653,7 +3727,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
         if (gen != declickSeenGen)
         {
             declickSeenGen = gen;
-            declickXfadeRemain = kDeclickLen;
+            declickXfadeRemain = declickLen = kDeclickLen;
             for (int ch = 0; ch < 2; ++ch) declickHold[ch] = declickLast[ch];
         }
         const int nCh = juce::jmin(2, workBuffer.getNumChannels());
@@ -3665,7 +3739,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                 int rem = declickXfadeRemain;
                 for (int i = 0; i < numSamples && rem > 0; ++i, --rem)
                 {
-                    const float t = (float) rem / (float) kDeclickLen;   // 1→0
+                    const float t = (float) rem / (float) declickLen;   // 1→0
                     d[i] = declickHold[ch] * t + d[i] * (1.0f - t);
                 }
             }
@@ -3740,10 +3814,14 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
 
         // レート変化 or BPM変更で累積ビートが巻き戻ったら再同期
         int subBeatIntAtStart = (int)std::floor(beatsAtBlockStart * rateMul);
-        if (rateMul != clickLastRateMul || subBeatIntAtStart < clickLastBeatInt)
+        if (rateMul != clickLastRateMul || subBeatIntAtStart < clickLastBeatInt
+            || subBeatIntAtStart > clickLastBeatInt + 1)
         {
             clickLastRateMul = rateMul;
-            clickLastBeatInt = subBeatIntAtStart;
+            // 拍の頭ちょうどから始まる時はその拍を鳴らす。拍の途中からなら次の拍まで鳴らさない
+            const double b = beatsAtBlockStart * rateMul;
+            clickLastBeatInt = std::abs(b - std::round(b)) < 1.0e-6 ? (int) std::round(b) - 1
+                                                                    : subBeatIntAtStart;
         }
 
         // パン: -1=左、0=中央、+1=右
@@ -3918,12 +3996,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                         if (inputChannelData[chR] == nullptr) chR = chL;
                     }
                     const float* stereoData[2] = { inputChannelData[chL], inputChannelData[chR] };
-                    tgt.writer->write(stereoData, numSamples);
+                    if (! tgt.writer->write(stereoData, numSamples)) recDroppedBlocks.fetch_add(1);
                 }
                 else
                 {
                     const float* monoData[1] = { inputChannelData[chL] };
-                    tgt.writer->write(monoData, numSamples);
+                    if (! tgt.writer->write(monoData, numSamples)) recDroppedBlocks.fetch_add(1);
                 }
 
                 if (tgt.liveBuffer != nullptr)
@@ -3954,12 +4032,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                     if (inputChannelData[chR] == nullptr) chR = chL;
                 }
                 const float* sd[2] = { inputChannelData[chL], inputChannelData[chR] };
-                recCfg->retro->write(sd, numSamples);
+                if (! recCfg->retro->write(sd, numSamples)) retroDroppedBlocks.fetch_add(1);
             }
             else
             {
                 const float* md[1] = { inputChannelData[chL] };
-                recCfg->retro->write(md, numSamples);
+                if (! recCfg->retro->write(md, numSamples)) retroDroppedBlocks.fetch_add(1);
             }
 
             // ライブ波形バッファにも積む（録音中の視覚フィードバック）
@@ -3994,15 +4072,18 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
         // 後ろ (oldPos >= le) のときにラップすると、ループ外から再生したのにループ内へ
         // 引き戻されてしまう (再生位置が全然違う所から鳴るバグ)。oldPos < le を条件に
         // 加えることで、ループ外 (末尾より後ろ) から再生したら通常どおりその位置から鳴る。
-        if (le > ls && oldPos < le && newPos >= le)
+        const double sampleDur = 1.0 / currentSampleRate;
+        if (le > ls && oldPos < le && newPos >= le - 0.51 * sampleDur)
         {
-            newPos = ls + std::fmod(newPos - ls, le - ls);
+            // 通常は末尾ちょうどで区切られているので先頭へ。分割できない極端に短いループだけ余りを足す
+            newPos = newPos <= le + sampleDur ? ls : ls + std::fmod(newPos - ls, le - ls);
             // ループ継ぎ目のクリック防止: 次ブロック (loopStart の内容) へ向けて、
             // 直前出力 (loopEnd 付近) からデクリック・クロスフェードを張る。これをしないと
             // loopEnd の波形が非ゼロのとき毎周ループ点でクリックが出る (#M5)。
             declickHold[0] = declickLast[0];
             declickHold[1] = declickLast[1];
-            declickXfadeRemain = kDeclickLen;
+            declickXfadeRemain = declickLen = kLoopDeclickLen;
+            clickLastBeatInt = kClickUnset;   // 先頭ちょうどの拍も鳴らす
             // ループ録音中は各ターゲットのライブ波形バッファを巻き戻してループ毎に新規描画
             // (ブロック先頭で取得済みの recCfg を使う)
             for (auto& tgt : recCfg->targets)

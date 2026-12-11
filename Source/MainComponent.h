@@ -5,6 +5,7 @@
 #include "ARA/AraHost.h"
 #include <JuceHeader.h>
 #include "Audio/AudioEngine.h"
+#include "Audio/DeviceWatchdog.h"
 #include "Audio/StreamMirrorOutput.h"
 #include "Audio/AppAudioCapture.h"
 #include "Audio/AudioFileImporter.h"
@@ -286,6 +287,10 @@ private:
     // 開いているプラグイン管理画面 (スキャン中のスレッドが pluginManager を使うため先に閉じる)
     juce::Component::SafePointer<juce::DialogWindow> pluginManagerWindow;
     bool shuttingDown = false;
+
+    DeviceWatchdog deviceWatchdog;
+    void checkAudioHealth();
+    void showRecordingProblemIfAny();
 
     void openPianoRollFor(class MidiClip* clip, class Track* track);
     void propagatePlayheadToPianoRolls(double playheadSecs);

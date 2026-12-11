@@ -44,6 +44,12 @@ public:
     // (空でなければ呼び出し側がユーザーへ通知する。silent failure 防止)
     const juce::StringArray& getLastStartFailures() const { return lastStartFailures; }
 
+    // 直近の録音でファイルへの書き込みに問題が起きたか (停止後も次の録音開始まで読める)
+    //   diskError      … ディスクへ書けなかった (空き不足 / ディスクが外れた等)
+    //   samplesDropped … 書き込みが間に合わず、音の一部を捨てた
+    enum class WriteProblem { none, samplesDropped, diskError };
+    WriteProblem getWriteProblem() const;
+
     // ループラップ通知（録音中に呼ぶ。完了したループ周回をリアルタイムで Take レーンへ配置）
     void onLoopWrap();
 
@@ -146,6 +152,15 @@ private:
 
     std::vector<ActiveRecording> activeRecordings;
     juce::StringArray lastStartFailures;
+
+    // 書き込みの監視 (getWriteProblem)
+    static constexpr int kWriteFifoSamples = 262144;   // 48kHz で約 5 秒分 (ディスクの一時的な遅れを吸収)
+    std::shared_ptr<std::atomic<bool>> recWriteFailed   { std::make_shared<std::atomic<bool>>(false) };
+    std::shared_ptr<std::atomic<bool>> retroWriteFailed { std::make_shared<std::atomic<bool>>(false) };
+    int  recDroppedBase   { 0 };
+    int  retroDroppedBase { 0 };
+    bool sessionUsesRetro { false };   // 遡及録音のファイルをそのまま使う録音 (Punch From Retro)
+
     bool recording { false };
     int  recordingBitDepth { 24 };
 

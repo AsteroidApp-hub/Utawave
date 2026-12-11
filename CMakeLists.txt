@@ -496,6 +496,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/RulerRangeMathTests.cpp
         Tests/GridSnapMathTests.cpp
         Tests/SampleRateCheckTests.cpp
+        Tests/AudioHealthTests.cpp
         Tests/ClipStretchMathTests.cpp
         Tests/EditActionsTests.cpp
         Tests/PluginActionsTests.cpp

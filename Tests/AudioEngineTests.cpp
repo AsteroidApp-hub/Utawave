@@ -410,6 +410,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testRetroFirstWriteMarker();
         testStereoWriterMonoInput();
         testLoopWrapFromOutside();
+        testLoopIsSampleExact();
+        testMidiNotesDoNotHang();
         testMonitorThroughInserts();
         testStoppedPluginPreview();
         testLiveMidiInput();
@@ -1516,6 +1518,186 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         tw.reset();
         bg.stopThread(2000);
         expect(wav.existsAsFile() && wav.getSize() > 0, "stereo/mono recorded file has data");
+    }
+
+    std::vector<float> renderLeft(AudioEngine& e, int blocks)
+    {
+        std::vector<float> r;
+        juce::AudioBuffer<float> out(2, kBlock);
+        for (int i = 0; i < blocks; ++i)
+        {
+            out.clear();
+            float* c[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+            e.audioDeviceIOCallbackWithContext(nullptr, 0, c, 2, kBlock, {});
+            r.insert(r.end(), c[0], c[0] + kBlock);
+        }
+        return r;
+    }
+
+    Track* addMidiNote(Scene& s, bool synth, double start, double end)
+    {
+        auto* t = s.tm->addTrack({}, false);
+        t->setMidiTrack(true);
+        t->setSynthEnabled(synth);
+        t->setVolume(0.0f); t->setPan(0.0f);
+        auto* c = t->addMidiClip(0.0, 8.0);
+        auto on = juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127);  on.setTimeStamp(start);
+        auto off = juce::MidiMessage::noteOff(1, 69);                   off.setTimeStamp(end);
+        c->getSequence().addEvent(on);
+        c->getSequence().addEvent(off);
+        c->getSequence().updateMatchedPairs();
+        if (! synth) t->getPluginChain().addPlugin(std::make_unique<MidiTriggeredFakePlugin>());
+        return t;
+    }
+
+    void testLoopIsSampleExact()
+    {
+        beginTest("loop: wraps at the exact sample (nothing past the end, nothing missing at the head)");
+        const int len = 240000;
+        juce::AudioBuffer<float> b(1, len);
+        for (int i = 0; i < len; ++i) b.setSample(0, i, (float) (i + 1) / 1048576.0f);
+        auto wav = tempDir.getChildFile("loop_ramp.wav");
+        wav.deleteFile();
+        {
+            std::unique_ptr<juce::OutputStream> os = wav.createOutputStream();
+            using SF = juce::AudioFormatWriterOptions::SampleFormat;
+            auto w = juce::WavAudioFormat().createWriterFor(os, juce::AudioFormatWriterOptions{}
+                .withSampleRate(kSR).withNumChannels(1).withBitsPerSample(32).withSampleFormat(SF::floatingPoint));
+            expect(w != nullptr && w->writeFromAudioSampleBuffer(b, 0, len), "ramp source");
+        }
+        const int ls = 24000, le = 48100, declick = 64;   // ブロック長 (512) の倍数ではない長さ
+        Scene s;
+        s.addConstTrack(wav, 5.0);
+        s.start();
+        s.engine.setLoopRange(ls / kSR, le / kSR, true);
+        s.engine.setPosition(40000 / kSR);
+        s.engine.play();
+        const auto r = renderLeft(s.engine, 150);
+
+        int bad = 0, wraps = 0, pos = 40000, sinceWrap = 1 << 20;
+        for (size_t i = 0; i < r.size(); ++i)
+        {
+            const int v = juce::roundToInt(r[i] * 1048576.0f);
+            if (i >= 1024 && sinceWrap >= declick && v != pos + 1) ++bad;   // 再生開始直後の繋ぎは除く
+            ++sinceWrap;
+            if (++pos == le) { pos = ls; ++wraps; sinceWrap = 0; }
+        }
+        expect(wraps >= 2, "wrapped more than once");
+        expectEquals(bad, 0, "every sample is where it should be");
+
+        beginTest("loop: a MIDI note and a click right at the loop head sound on every pass");
+        for (bool synth : { true, false })
+        {
+            Scene m;
+            addMidiNote(m, synth, 0.5, 0.7);
+            m.start();
+            m.engine.setLoopRange(0.5, 1.0, true);
+            m.engine.setPosition(0.9);
+            m.engine.play();
+            runBlocks(m.engine, 10);              // 0.1 秒 = 折り返した直後
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                float p = 0.0f;
+                runBlocks(m.engine, 12, &p);      // 先頭から 0.13 秒以内
+                expect(p > 0.2f, "note at the loop head sounds, pass " + juce::String(pass));
+                runBlocks(m.engine, 35);          // 合計 47 ブロック ≒ 0.5 秒で 1 周
+            }
+        }
+        {
+            Scene c;
+            c.tm->addClickTrack();
+            c.start();
+            c.engine.setMetronomeBpm(120.0);      // 1 拍 0.5 秒
+            c.engine.setMetronomeEnabled(true);
+            c.engine.setLoopRange(0.5, 1.0, true);   // 1 拍だけのループ
+            c.engine.setPosition(0.75);
+            c.engine.play();
+            float p = 0.0f;
+            runBlocks(c.engine, 10, &p);
+            expect(p < 1.0e-4f, "no click when starting in the middle of a beat");
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                runBlocks(c.engine, 16, &p);
+                expect(p > 0.05f, "click on the loop head, pass " + juce::String(pass));
+                runBlocks(c.engine, 31);
+            }
+        }
+    }
+
+    void testMidiNotesDoNotHang()
+    {
+        beginTest("MIDI: notes do not hang after mute, stop or seek");
+        for (bool synth : { true, false })
+        {
+            const juce::String who = synth ? "synth: " : "plug-in: ";
+            float p = 0.0f;
+            {
+                Scene s;
+                auto* t = addMidiNote(s, synth, 0.1, 0.5);
+                s.start(); s.engine.play();
+                runBlocks(s.engine, 20, &p);
+                expect(p > 0.2f, who + "sounds");
+                t->setMuted(true);
+                runBlocks(s.engine, 5);
+                runBlocks(s.engine, 5, &p);
+                expect(p < 0.01f, who + "silent while muted");
+                runBlocks(s.engine, 50);          // ミュート中にノートが終わる
+                t->setMuted(false);
+                runBlocks(s.engine, 20, &p);
+                expect(p < 0.01f, who + "silent after unmuting");
+            }
+            {
+                Scene s;
+                addMidiNote(s, synth, 0.1, 4.0);
+                s.start(); s.engine.play();
+                runBlocks(s.engine, 20);
+                s.engine.stop();
+                runBlocks(s.engine, 20);
+                s.engine.setPosition(5.0);
+                s.engine.play();
+                runBlocks(s.engine, 20);
+                runBlocks(s.engine, 5, &p);
+                expect(p < 0.01f, who + "silent when played elsewhere after a stop");
+            }
+            {
+                Scene s;
+                addMidiNote(s, synth, 0.1, 4.0);
+                s.start(); s.engine.play();
+                runBlocks(s.engine, 20);
+                s.engine.setPosition(5.0);
+                runBlocks(s.engine, 20);
+                runBlocks(s.engine, 5, &p);
+                expect(p < 0.01f, who + "silent after a seek");
+            }
+            {
+                Scene s;                          // キーボードの演奏先でも、停止したら鳴り止む
+                addMidiNote(s, synth, 0.1, 4.0);
+                s.start();
+                s.engine.setLiveMidiTargetTrack(0);
+                s.engine.play();
+                runBlocks(s.engine, 20);
+                s.engine.stop();
+                runBlocks(s.engine, 20);
+                runBlocks(s.engine, 5, &p);
+                expect(p < 0.01f, who + "live target is silent after a stop");
+            }
+            {
+                Scene s;                          // 長さの変わるブロックをシークと誤認して音を切らない
+                addMidiNote(s, synth, 0.1, 4.0);
+                s.start(); s.engine.play();
+                juce::AudioBuffer<float> out(2, kBlock);
+                float lowest = 1.0f;
+                for (int i = 0; i < 80; ++i)
+                {
+                    out.clear();
+                    const int n = (i % 2) ? 100 : kBlock;
+                    float* c[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+                    s.engine.audioDeviceIOCallbackWithContext(nullptr, 0, c, 2, n, {});
+                    if (i > 40) lowest = juce::jmin(lowest, out.getMagnitude(0, 0, n));
+                }
+                expect(lowest > 0.15f, who + "keeps sounding with varying block sizes");
+            }
+        }
     }
 
     void testLoopWrapFromOutside()
