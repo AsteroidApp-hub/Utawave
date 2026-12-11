@@ -172,7 +172,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdRecord:    toggleRecord();      return true;
         case cmdExport:    showExportDialog();  return true;
         case cmdSave:      saveProject();       return true;
-        case cmdOpen:      openProject();       return true;
+        case cmdOpen:      confirmCloseIfDirty([this] { openProject(); }); return true;
         default: return false;
     }
 }
@@ -273,7 +273,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
     if (key.getModifiers().isCommandDown() && !key.getModifiers().isShiftDown()
         && (key.getKeyCode() == 'o' || key.getKeyCode() == 'O'))
     {
-        openProject();
+        confirmCloseIfDirty([this] { openProject(); });
         return true;
     }
 

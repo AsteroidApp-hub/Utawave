@@ -426,14 +426,24 @@ bool ProjectManager::save(const juce::File& projectFile, const State& s)
     return true;
 }
 
+// 旧名 (Trakova) 時代に保存されたプロジェクト (TrakovaProject ルート) も受理する。保存は常に UtawaveProject
+static bool isProjectXml(const juce::XmlElement* xml)
+{
+    return xml != nullptr && (xml->hasTagName("UtawaveProject") || xml->hasTagName("TrakovaProject"));
+}
+
+bool ProjectManager::isReadable(const juce::File& projectFile)
+{
+    return projectFile.existsAsFile() && isProjectXml(juce::XmlDocument::parse(projectFile).get());
+}
+
 bool ProjectManager::load(const juce::File& projectFile, State& s)
 {
     if (!s.trackManager || !s.appSettings) return false;
     if (!projectFile.existsAsFile()) return false;
 
     auto xml = juce::XmlDocument::parse(projectFile);
-    // 旧名 (Trakova) 時代に保存されたプロジェクト (TrakovaProject ルート) も受理する。保存は常に UtawaveProject
-    if (!xml || !(xml->hasTagName("UtawaveProject") || xml->hasTagName("TrakovaProject"))) return false;
+    if (! isProjectXml(xml.get())) return false;
     auto projectDir = projectFile.getParentDirectory();
 
     // 既存トラックを全削除

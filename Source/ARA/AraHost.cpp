@@ -429,19 +429,35 @@ using TransportRequestsPtr = std::shared_ptr<AraHost::TransportRequests>;
 class ModelUpdates final : public ARA::Host::ModelUpdateControllerInterface
 {
 public:
+    explicit ModelUpdates(std::function<void()> editedCb) : edited(std::move(editedCb)) {}
+
     void notifyAudioSourceAnalysisProgress(ARA::ARAAudioSourceHostRef ref, ARA::ARAAnalysisProgressState state,
                                            float value) noexcept override
     {
+        if (state == ARA::kARAAnalysisProgressCompleted) analysing.erase(ref);
+        else                                             analysing.insert(ref);
+        quietUntilMs = Time::getMillisecondCounterHiRes() + 2000.0;
+
         if (auto* fs = FileSource::Converter::fromHostRef(ref))
             fs->analysisProgress = (state == ARA::kARAAnalysisProgressCompleted) ? 1.0f : juce::jlimit(0.0f, 1.0f, value);
     }
     void notifyAudioSourceContentChanged(ARA::ARAAudioSourceHostRef, const ARA::ARAContentTimeRange*,
                                          ARA::ContentUpdateScopes) noexcept override {}
     void notifyAudioModificationContentChanged(ARA::ARAAudioModificationHostRef, const ARA::ARAContentTimeRange*,
-                                               ARA::ContentUpdateScopes) noexcept override {}
+                                               ARA::ContentUpdateScopes) noexcept override
+    {
+        // 開いた直後の復元と解析の完了でも届くので、その間は編集とみなさない
+        if (edited && analysing.empty() && Time::getMillisecondCounterHiRes() > quietUntilMs)
+            edited();
+    }
     void notifyPlaybackRegionContentChanged(ARA::ARAPlaybackRegionHostRef, const ARA::ARAContentTimeRange*,
                                             ARA::ContentUpdateScopes) noexcept override {}
     void notifyDocumentDataChanged() noexcept override {}
+
+private:
+    std::function<void()> edited;
+    std::set<ARA::ARAAudioSourceHostRef> analysing;
+    double quietUntilMs { Time::getMillisecondCounterHiRes() + 3000.0 };
 };
 
 class Playback final : public ARA::Host::PlaybackControllerInterface
@@ -624,7 +640,7 @@ struct AraHost::Impl
         doc->dc = ARAHostDocumentController::create(factory, "Utawave",
                                                     std::make_unique<AudioAccess>(),
                                                     std::move(archiving), std::move(content),
-                                                    std::make_unique<ModelUpdates>(),
+                                                    std::make_unique<ModelUpdates>([this] { if (owner.onEdited) owner.onEdited(); }),
                                                     std::make_unique<Playback>(transport));
         if (doc->dc == nullptr)
         {

@@ -65,4 +65,6 @@ public:
     static bool save(const juce::File& projectFile, const State& s);
     // .uta ファイルから読み込み（呼び出し側で TrackManager 等の状態を復元）
     static bool load(const juce::File& projectFile, State& s);
+    // load できる形式のファイルか (状態を一切変えずに確かめる)
+    static bool isReadable(const juce::File& projectFile);
 };

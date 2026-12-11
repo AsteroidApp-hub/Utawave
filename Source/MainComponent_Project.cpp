@@ -88,17 +88,24 @@ void MainComponent::performAutoSave()
     //    = 時間が来たら勝手に Cmd+S を押すのと同じ。保存し忘れによるデータ損失を防ぐ。
     //    バックアップ自体は消さず残す（クラッシュ時の保険）。未保存(Untitled)は
     //    実ファイルが無いのでバックアップのみ（Save As ダイアログは勝手に出さない）。
+    bool failed = getBackupDir() != juce::File() && ! savedAny;
     if (currentProjectFile.existsAsFile())
     {
-        if (ProjectManager::save(currentProjectFile, s))
-        {
+        // ARA の編集データ (Melodyne の修正等) も手動保存と同じく ARA/ へ書く。これを書かずに
+        // 「保存済み」扱いにすると、閉じる時の確認が出ないまま編集が消える
+        const bool savedProject = ProjectManager::save(currentProjectFile, s);
+        const bool savedAra = savedProject
+            && araHost.saveArchives(currentProjectFile.getParentDirectory().getChildFile("ARA"));
+        if (savedProject && savedAra)
             clearProjectDirty();
-            savedAny = true;
-        }
+        savedAny = savedAny || savedProject;
+        failed = ! (savedProject && savedAra);
     }
 
-    // 自動保存できたことが分かるようステータスバーに通知 (手動保存の「保存しました」と同じ場所)
-    if (savedAny)
+    // 自動保存の結果をステータスバーに通知 (手動保存の「保存しました」と同じ場所)
+    if (failed)
+        statusBar.setMessage(tr(u8"自動保存に失敗しました (ディスクの空き容量を確認してください)"), 8000);
+    else if (savedAny)
         statusBar.setMessage(tr(u8"自動保存しました"), 3000);
 }
 
@@ -172,35 +179,56 @@ void MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile
 {
     auto newProjectDir = newProjectFile.getParentDirectory();
     auto newAudio = newProjectDir.getChildFile("Audio");
-    auto newCache = newProjectDir.getChildFile("Cache");
     newAudio.createDirectory();
-    newCache.createDirectory();
+    newProjectDir.getChildFile("Cache").createDirectory();
 
     // 録音/再生を停止して読み込みハンドルを解放
     bool wasPlaying = isPlaying;
     if (wasPlaying) stopTransport();
     audioEngine.clearPlayback();
 
-    auto migrate = [&](AudioClip* clip) {
-        auto src = clip->getFile();
-        if (!src.existsAsFile()) return;
-        // 既に新プロジェクトフォルダ配下なら何もしない
-        if (src.isAChildOf(newProjectDir)) return;
+    // 元ファイル → コピー先。同じ音声を使うクリップが多くても、コピーと中身の比較は 1 回だけ
+    std::map<juce::String, juce::File> copied;
+    juce::StringArray failed;
+    auto migrateFile = [&](const juce::File& src) -> juce::File
+    {
+        // 既に新プロジェクトフォルダ配下、または見つからないファイルはそのまま
+        if (src == juce::File() || ! src.existsAsFile() || src.isAChildOf(newProjectDir)) return src;
+        if (auto it = copied.find(src.getFullPathName()); it != copied.end()) return it->second;
 
-        // Audio / Cache どちらに入れるか: 元ファイル名に "_<sr>Hz_" のパターンがあれば Cache、それ以外 Audio
-        bool isCache = src.getFileName().containsIgnoreCase("Hz_");
-        auto destDir = isCache ? newCache : newAudio;
-        auto dest = destDir.getChildFile(src.getFileName());
+        auto dest = newAudio.getChildFile(src.getFileName());
         // 同名ファイルが既にあれば連番をふる
-        for (int i = 1; dest.existsAsFile() && !dest.hasIdenticalContentTo(src); ++i)
+        for (int i = 1; dest.existsAsFile()
+                        && (dest.getSize() != src.getSize() || ! dest.hasIdenticalContentTo(src)); ++i)
+            dest = newAudio.getChildFile(src.getFileNameWithoutExtension()
+                                         + "_" + juce::String(i) + src.getFileExtension());
+
+        if (! dest.existsAsFile()
+            && (! src.copyFileTo(dest) || dest.getSize() != src.getSize()))
         {
-            dest = destDir.getChildFile(src.getFileNameWithoutExtension()
-                                        + "_" + juce::String(i)
-                                        + "." + src.getFileExtension().substring(1));
+            // コピーできなければ元の場所のファイルを使い続ける (無いファイルを指して無音になるのを防ぐ)
+            dest.deleteFile();
+            failed.add(src.getFileName());
+            dest = src;
         }
-        if (!dest.existsAsFile())
-            src.copyFileTo(dest);
-        clip->setFile(dest);
+        copied[src.getFullPathName()] = dest;
+        return dest;
+    };
+
+    auto migrate = [&](AudioClip* clip)
+    {
+        const auto src = clip->getFile();
+        // キー変更の元ファイルも一緒に運ぶ (新しいフォルダでも「元の音程」に戻せるように)
+        double semitones = 0.0;
+        migrateFile(TimelineView::findPitchOriginal(src, semitones));
+
+        auto st = clip->getStretch();
+        if (const auto dest = migrateFile(src); dest != src) clip->setFile(dest);
+        if (st.isActive())
+        {
+            st.source = migrateFile(st.source);   // タイムストレッチの元ファイル
+            clip->setStretch(st);
+        }
     };
 
     for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
@@ -213,6 +241,19 @@ void MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile
             for (auto& cp : lane->clips)
                 if (cp) migrate(cp.get());
         }
+    }
+
+    if (! failed.isEmpty())
+    {
+        const int more = failed.size() - 10;
+        if (more > 0) failed.removeRange(10, more);
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"コピーできなかった音声ファイルがあります"))
+            .withMessage(tr(u8"以下の音声ファイルを新しいフォルダへコピーできませんでした。\n元の場所のファイルを使い続けるので、元のファイルを消さないでください。\n\n")
+                         + failed.joinIntoString("\n")
+                         + (more > 0 ? "\n... +" + juce::String(more) : juce::String()))
+            .withButton("OK", 0), nullptr);
     }
 }
 
@@ -275,6 +316,16 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
 // ── 読み込み ────────────────────────────────────────────────────────
 bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
 {
+    // 今のプロジェクトを片付ける前に、読めるファイルか確かめる (読めない時に今の内容を失わないように)
+    if (! ProjectManager::isReadable(f))
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"読み込み失敗"))
+            .withMessage(tr(u8"プロジェクトを読み込めませんでした: ") + f.getFullPathName())
+            .withButton("OK", 0), nullptr);
+        return false;
+    }
     if (isPlaying) stopTransport();
     // 前プロジェクトの遅延復元が残っていたら破棄する (旧 Track* / 旧マスターチェーン向けの
     // ジョブを新プロジェクトへ適用しないため。ここで破棄すればスケジュール済みの

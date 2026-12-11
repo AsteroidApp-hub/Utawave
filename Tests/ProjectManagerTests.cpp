@@ -522,6 +522,16 @@ public:
         auto badXml = dir.getChildFile("bad.uta");
         badXml.replaceWithText("<NotAUtawaveProject/>");
         expect(! ProjectManager::load(badXml, s), "load non-UtawaveProject XML -> false");
+
+        // 開く前の確認 (今のプロジェクトを片付ける前に呼ぶ)
+        expect(! ProjectManager::isReadable(dir.getChildFile("nope.uta")), "missing file is not readable");
+        expect(! ProjectManager::isReadable(badXml), "other XML is not readable");
+        auto truncated = dir.getChildFile("truncated.uta");
+        truncated.replaceWithText("<UtawaveProject version=\"1.0\"><Transport bpm=\"1");
+        expect(! ProjectManager::isReadable(truncated), "truncated file is not readable");
+        auto minimal = dir.getChildFile("minimal.uta");
+        minimal.replaceWithText("<UtawaveProject version=\"1.0\"/>");
+        expect(ProjectManager::isReadable(minimal), "minimal project is readable");
     }
 
     // ── 歌詞 (歌詞表示窓のテキスト永続化) ──

@@ -82,6 +82,8 @@ public:
 
     // プラグインインスタンス破棄の直前 (エディタ窓を閉じる用)。
     std::function<void(juce::AudioPluginInstance*)> onInstanceWillBeDestroyed;
+    // プラグインの画面で編集された (message thread)。解析の完了による変化は含めない
+    std::function<void()> onEdited;
     // 生成失敗などのユーザー向け通知 (プラグイン種別ごとに 1 回)。
     std::function<void(const juce::String& message)> onError;
 
