@@ -283,6 +283,8 @@ private:
 
     // 開いているオーディオ設定画面 (audioEngine のデバイスを参照するため先に閉じる)
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
+    // 開いているプラグイン管理画面 (スキャン中のスレッドが pluginManager を使うため先に閉じる)
+    juce::Component::SafePointer<juce::DialogWindow> pluginManagerWindow;
     bool shuttingDown = false;
 
     void openPianoRollFor(class MidiClip* clip, class Track* track);

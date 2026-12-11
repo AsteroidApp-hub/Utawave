@@ -26,6 +26,7 @@ MainComponent::~MainComponent()
     // shuttingDown は画面を閉じた時のサンプリングレート再適用 (警告表示) を止めるため
     shuttingDown = true;
     audioSettingsWindow.deleteAndZero();
+    pluginManagerWindow.deleteAndZero();   // スキャン中なら止めてから閉じる
     // VBlank コールバックは message thread で来る。破棄前にここで確実に外し、
     // onVBlank が参照する各メンバ (timelineView / audioEngine 等) より先に切り離す。
     vblankAttachment = {};
@@ -955,5 +956,5 @@ void MainComponent::showPluginManager()
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar            = true;
     opts.resizable                    = true;
-    opts.launchAsync();
+    pluginManagerWindow = opts.launchAsync();
 }
