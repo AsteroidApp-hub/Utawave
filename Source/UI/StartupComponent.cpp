@@ -162,6 +162,8 @@ StartupComponent::~StartupComponent()
 {
     if (updateCancel != nullptr)
         updateCancel->store(true);   // worker の結果配信を打ち切る
+    // 設定画面を開いたまま終了すると、画面側が破棄済みの startupDeviceManager に触れて落ちる
+    deviceDialog.deleteAndZero();
     startupDeviceManager.removeChangeListener(this);
     startupDeviceManager.closeAudioDevice();
 }
@@ -533,7 +535,7 @@ void StartupComponent::showDeviceDialog()
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar            = true;
     opts.resizable                    = true;
-    opts.launchAsync();
+    deviceDialog = opts.launchAsync();
 }
 
 void StartupComponent::populateSampleRateBox()

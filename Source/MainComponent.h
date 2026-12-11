@@ -281,6 +281,10 @@ private:
     // ショートカット一覧は非モーダルの窓で保持し、ステータスバー再クリックでトグルできる
     std::unique_ptr<juce::DialogWindow> shortcutsWindow;
 
+    // 開いているオーディオ設定画面 (audioEngine のデバイスを参照するため先に閉じる)
+    juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
+    bool shuttingDown = false;
+
     void openPianoRollFor(class MidiClip* clip, class Track* track);
     void propagatePlayheadToPianoRolls(double playheadSecs);
     // 開いている全ピアノロールへ自動ページング設定 (appPrefs.midiPagingEnabled) を反映

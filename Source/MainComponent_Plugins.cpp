@@ -22,6 +22,10 @@ using EditActions::PluginMoveAction;
 // の解体に完全型が必要なため、これらのクラス定義が見える本ファイルに置く。
 MainComponent::~MainComponent()
 {
+    // 設定画面を開いたまま終了すると、画面側が破棄済みの audioEngine に触れて落ちる。
+    // shuttingDown は画面を閉じた時のサンプリングレート再適用 (警告表示) を止めるため
+    shuttingDown = true;
+    audioSettingsWindow.deleteAndZero();
     // VBlank コールバックは message thread で来る。破棄前にここで確実に外し、
     // onVBlank が参照する各メンバ (timelineView / audioEngine 等) より先に切り離す。
     vblankAttachment = {};

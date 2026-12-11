@@ -536,7 +536,7 @@ void MainComponent::showAudioSettings()
     auto* holder = new Holder(std::move(sel));
     holder->onDestroy = [safe = juce::Component::SafePointer<MainComponent>(this)]
     {
-        if (auto* self = safe.getComponent())
+        if (auto* self = safe.getComponent(); self != nullptr && ! self->shuttingDown)
         {
             self->applyProjectSampleRateToDevice();
             // 機器を替えた結果、音声ファイルとレートが合わなくなっていれば警告する
@@ -563,7 +563,7 @@ void MainComponent::showAudioSettings()
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar            = true;
     opts.resizable                    = true;
-    opts.launchAsync();
+    audioSettingsWindow = opts.launchAsync();
 }
 
 

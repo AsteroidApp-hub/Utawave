@@ -133,6 +133,8 @@ private:
 
     // 起動画面用の AudioDeviceManager（保存済み状態を共有）
     juce::AudioDeviceManager startupDeviceManager;
+    // 開いている「オーディオI/F の設定」(startupDeviceManager を参照するため先に閉じる)
+    juce::Component::SafePointer<juce::DialogWindow> deviceDialog;
 
     // ChangeListener
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
