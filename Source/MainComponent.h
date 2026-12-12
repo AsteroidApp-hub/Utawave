@@ -545,6 +545,9 @@ private:
     bool saveProjectTo(const juce::File& f, bool announce = true);
     // 未保存変更の追跡
     void markProjectDirty()  { projectDirty = true; }
+    // ピアノロールで編集した (再生中は 20Hz の定期処理でまとめて再生用のデータを作り直す。
+    // ノートのドラッグごとに作り直すと重いため)
+    bool midiEditedSincePlay { false };
     void clearProjectDirty() { projectDirty = false; }
 
     // 自動保存

@@ -1259,6 +1259,11 @@ void MainComponent::timerCallback()
 
     checkAudioHealth();
     if (isPlaying) audioEngine.refreshGainEnvelopes();
+    if (midiEditedSincePlay)
+    {
+        midiEditedSincePlay = false;
+        audioEngine.invalidatePlayback();   // 再生中は今作り直す / 停止中は次の再生開始で作り直す
+    }
     // プラグインのつまみを操作したらプロジェクトを未保存にする (閉じる確認と自動保存の対象)
     {
         bool pluginEdited = audioEngine.getMasterChain().consumeUserEdits();

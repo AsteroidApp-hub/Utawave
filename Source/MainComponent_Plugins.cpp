@@ -513,6 +513,7 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
         [this]
         {
             markProjectDirty();
+            midiEditedSincePlay = true;   // 再生中なら定期処理で再生用のデータへ反映する
             timelineView.repaint();
         },
         [this, trackIdx](int note, float vel, bool isOn)
@@ -566,6 +567,7 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
             // タイムライン側の MIDI クリップ描画も更新する
             timelineView.repaint();
             markProjectDirty();
+            midiEditedSincePlay = true;
         });
         // ピアノロール起点の undo/redo 後、タイムラインの選択生ポインタをクリアする
         // (共有 UndoManager で AudioClip が破棄された場合の UAF 防止。メイン経路の
