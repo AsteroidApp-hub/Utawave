@@ -350,8 +350,17 @@ void TimelineView::copySelectedClips()
                       ? trackManager.getTrack(focusTi) : nullptr;
         if (track)
         {
-            // 再生対象レーンを特定（ソロ優先、なければ Lane 0）
-            const int playLaneIdx = track->getPlayLaneIndex();
+            // 範囲を選んだレーン (フォーカスレーン) からコピーする。ハイライトと範囲削除
+            // (deleteSelectionRange) が同じレーンを対象にするので、カットでコピーと削除が一致する
+            // (旧実装は再生するレーン = 通常 Lane 0 からコピーしていて、テイクレーンで範囲を選んで
+            //  カットすると、コピーされた中身と消えた中身が別物になっていた)。
+            // フォーカスレーンが無効/隠れている時は従来どおり再生するレーン
+            int playLaneIdx = track->getPlayLaneIndex();
+            {
+                const int fl = selectionFocusLaneIdx;
+                const bool visible = fl == 0 || (fl > 0 && ! track->isLanesCollapsed());
+                if (fl >= 0 && fl < track->getLaneCount() && visible) playLaneIdx = fl;
+            }
             auto* lane = track->getLaneCount() > 0 ? track->getLane(playLaneIdx) : nullptr;
             // フォーカストラックのみが対象。レーンが無ければコピーするものは無い。
             if (!lane) { clipboardSelectionStart = -1.0; return; }
