@@ -696,7 +696,8 @@ bool ExportDialog::resolveRange(double& start, double& end) const
 
 void ExportDialog::chooseFolder()
 {
-    juce::File current(folderEditor.getText());
+    const auto curText = folderEditor.getText().trim();
+    juce::File current = juce::File::isAbsolutePath(curText) ? juce::File(curText) : juce::File();
     auto initDir = current.isDirectory() ? current
                                          : (current.getParentDirectory().isDirectory()
                                               ? current.getParentDirectory()
@@ -728,7 +729,18 @@ void ExportDialog::doExport()
         return;
     }
 
-    juce::File folder(folderEditor.getText().trim());
+    // 手入力の相対パスはアプリの作業フォルダ (Windows はインストール先) 基準になるので受け付けない
+    const auto folderText = folderEditor.getText().trim();
+    if (folderText.isNotEmpty() && ! juce::File::isAbsolutePath(folderText))
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"出力フォルダ未指定"))
+            .withMessage(tr(u8"出力フォルダを正しく指定してください (「参照...」から選べます)"))
+            .withButton("OK", 0), nullptr);
+        return;
+    }
+    juce::File folder = folderText.isNotEmpty() ? juce::File(folderText) : juce::File();
     if (folder.getFullPathName().isEmpty())
     {
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()

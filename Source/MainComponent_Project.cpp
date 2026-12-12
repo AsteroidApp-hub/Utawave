@@ -337,6 +337,9 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     undoManager.clearUndoHistory();
     // クリップボードも旧プロジェクトのトラック/音声 (別フォルダ)/ARA 状態を指すので捨てる
     timelineView.clearClipboard();
+    // クリップ/範囲の選択も旧プロジェクトのもの (範囲選択が残ると Delete で新しい曲を削る)
+    timelineView.clearSelectionsAfterExternalEdit();
+    timelineView.setSelectionRange(0.0, 0.0, false);
     // ピアノロールは旧プロジェクトの MidiClip を参照で持つ (読み込みで破棄される) ので閉じる
     pianoRollWindows.clear();
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる（古い Plugin が破棄される前に）

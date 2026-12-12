@@ -466,6 +466,9 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                 bc.bpm     = sanitiseBpm(e->getDoubleAttribute("bpm", 120.0));
                 s.appSettings->bpmChanges.push_back(bc);
             }
+            // 小節/拍の計算は時刻順が前提 (手で書き換えたファイルでも崩さない)
+            std::stable_sort(s.appSettings->bpmChanges.begin(), s.appSettings->bpmChanges.end(),
+                             [](const BpmChange& a, const BpmChange& b) { return a.timeSec < b.timeSec; });
         }
     }
 
@@ -494,6 +497,8 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                 mc.denominator = sanitiseMeter(e->getIntAttribute("denominator", 4));
                 s.appSettings->meterChanges.push_back(mc);
             }
+            std::stable_sort(s.appSettings->meterChanges.begin(), s.appSettings->meterChanges.end(),
+                             [](const MeterChange& a, const MeterChange& b) { return a.barIndex < b.barIndex; });
         }
     }
 
