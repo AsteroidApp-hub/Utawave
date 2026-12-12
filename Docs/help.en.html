@@ -244,10 +244,10 @@
     <p>Start by loading your accompaniment (off-vocal / instrumental track).</p>
     <ol class="step">
       <li>Click the <kbd>IMPORT</kbd> button at the top right, or choose "File" → "Import Audio..." (<kbd>Ctrl+I</kbd>). You can also <b>drag and drop</b> an audio file onto the timeline. The <kbd>IMPORT</kbd> button accepts both audio and MIDI, automatically detecting which by the file extension.</li>
-      <li>The imported track is automatically placed at <b>the start of the song (0 seconds)</b>.</li>
+      <li>The imported track is automatically placed at <b>the start of the song (0 seconds)</b>. It goes on the selected track if the start of that track is empty; otherwise, or when you import several files, each file goes on a <b>new track</b>.</li>
     </ol>
     <p><b>Supported formats:</b> WAV / AIFF / MP3 / FLAC / Ogg / Opus and other common formats (on macOS, m4a / aac and more are also supported; the exact set varies slightly by OS). Files with a different sample rate are <b>converted automatically</b> on import.</p>
-    <div class="tip"><b>Volume is matched automatically:</b> On import, the volume (loudness) is automatically adjusted to a target level (you can turn this off in the settings).</div>
+    <div class="tip"><b>Volume is matched automatically:</b> On import, the volume (loudness) of a newly created track is automatically adjusted to a target level (you can turn this off in the settings). Importing onto an existing track leaves that track's volume unchanged.</div>
   </section>
 
   <section id="prepare">
@@ -295,7 +295,7 @@
     <h2><span class="num">06</span>Metronome &amp; Count-In</h2>
     <ul>
       <li><b>Metronome</b>: Use the <kbd>CLICK</kbd> button to turn the click sound on / off. You can also adjust its volume and more on the dedicated click track.</li>
-      <li><b>Count-in</b>: You can set how many bars of count-in play before recording starts (the <kbd>C-IN</kbd> button in the toolbar).</li>
+      <li><b>Count-in</b>: You can set how many bars before the recording position playback starts before recording begins (the <kbd>C-IN</kbd> button in the toolbar). The count-in alone does not play a click. If you want to hear the count, add a <b>click track</b>.</li>
     </ul>
   </section>
 
@@ -304,7 +304,7 @@
     <ol class="step">
       <li>Confirm that <kbd>R</kbd> is lit on the track you want to record to.</li>
       <li>Move the playback position to where you want recording to start (click the ruler, or move bar by bar with <kbd>N</kbd> / <kbd>B</kbd>).</li>
-      <li>Press the <kbd>R</kbd> key (or the toolbar's record button) to start recording. If a count-in is set, it plays first before recording begins.</li>
+      <li>Press the <kbd>R</kbd> key (or the toolbar's record button) to start recording. If a count-in is set, playback starts that many bars earlier and recording begins at the recording position.</li>
       <li>Press <kbd>R</kbd> again, or <kbd>Space</kbd>, to stop.</li>
     </ol>
     <h3>Handy Ways to Record</h3>
