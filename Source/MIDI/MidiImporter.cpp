@@ -154,8 +154,10 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
                     {
                         int n = 4, d = 4;
                         m.getTimeSignatureInfo(n, d);
+                        // プロジェクトの読み込み (ProjectManager の sanitiseMeter) と同じ 1〜64 に揃える。
+                        // 揃えないと、壊れた/極端な拍子が保存→開き直しで別の値になり小節がずれる
                         meterTicks.push_back({ m.getTimeStamp(),
-                                               juce::jmax(1, n), juce::jmax(1, d) });
+                                               juce::jlimit(1, 64, n), juce::jlimit(1, 64, d) });
                     }
                 }
         std::sort(meterTicks.begin(), meterTicks.end(),
@@ -219,9 +221,12 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
                     if (m.isTempoMetaEvent())
                     {
                         const double secsPerQuarter = m.getTempoSecondsPerQuarterNote();
-                        if (secsPerQuarter > 0.0)
+                        // プロジェクトが受け付ける範囲 (0 < bpm < 1000・ProjectManager::sanitiseBpm) の
+                        // テンポだけ使う。極端な値 (1 µs/拍 = 毎分 6000 万拍等) は小節線の描画などが
+                        // 膨大な回数になるうえ、保存→開き直しで 120 に戻って位置がずれる
+                        const double bpm = secsPerQuarter > 0.0 ? 60.0 / secsPerQuarter : 0.0;
+                        if (bpm > 0.0 && bpm < 1000.0)
                         {
-                            const double bpm = 60.0 / secsPerQuarter;
                             if (! firstTempoSeen) { result.initialBpm = bpm; firstTempoSeen = true; }
                             else                   result.tempoChanges.push_back({ m.getTimeStamp(), bpm });
                         }

@@ -109,6 +109,7 @@ public:
         testOverwriteExistingFile();
         testImporterDirectSmf();
         testImporterTrailingChunks();
+        testImporterExtremeTempoMeter();
         testImporterChannelSplit();
         testImporterMissingFile();
         testHasMidiTrackPredicate();
@@ -633,6 +634,38 @@ public:
         // 240tick @ 480ppq = 0.5 quarter; 100BPM -> 0.3s, 尺も 0.3s
         expectWithinAbsoluteError(notes[0].start, 0.3, 0.01, "note start 0.3s");
         expectWithinAbsoluteError(notes[0].dur,   0.3, 0.01, "note dur 0.3s");
+    }
+
+    // ── importer: 極端なテンポ / 拍子はプロジェクトが受け付ける範囲に揃える ──
+    // 揃えないと保存→開き直しで別の値に変わって小節がずれ、極端なテンポは描画が膨大になる
+    void testImporterExtremeTempoMeter()
+    {
+        beginTest("importer: extreme tempo / meter are kept within the project's accepted range");
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote(480);
+        juce::MidiMessageSequence cond;
+        cond.addEvent(juce::MidiMessage::tempoMetaEvent(1), 0.0);                  // 1 us/拍 = 6000 万 BPM
+        cond.addEvent(juce::MidiMessage::timeSignatureMetaEvent(200, 4), 0.0);    // 200/4
+        cond.addEvent(juce::MidiMessage::tempoMetaEvent(500000), 960.0);          // 120 BPM (正常)
+        mf.addTrack(cond);
+        juce::MidiMessageSequence lead;
+        lead.addEvent(juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0.0);
+        lead.addEvent(juce::MidiMessage::noteOff(1, 60), 480.0);
+        mf.addTrack(lead);
+
+        auto f = outFile("extreme.mid");
+        f.deleteFile();
+        {
+            juce::FileOutputStream os(f);
+            expect(mf.writeTo(os), "writeTo ok");
+        }
+        auto imp = MidiImporter::load(f);
+        expect(imp.ok, "import ok");
+        expect(imp.initialBpm > 0.0 && imp.initialBpm < 1000.0, "initial tempo within (0, 1000)");
+        for (const auto& tc : imp.tempoChanges)
+            expect(tc.second > 0.0 && tc.second < 1000.0, "tempo change within (0, 1000)");
+        expect(imp.meterNumerator >= 1 && imp.meterNumerator <= 64, "numerator within 1..64");
+        expect(imp.meterDenominator >= 1 && imp.meterDenominator <= 64, "denominator within 1..64");
     }
 
     // ── importer: 末尾に独自チャンク (Yamaha XF の XFIH/XFKM 等) を持つ SMF を救済する ──
