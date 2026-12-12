@@ -1214,6 +1214,9 @@ void MainComponent::showPreferences()
         appPrefs.midiInputDevice     = defPrefs.midiInputDevice;
         appPrefs.uiScale            = defPrefs.uiScale;
         appPrefs.uiScaleUserSet     = defPrefs.uiScaleUserSet;   // 自動判定へ戻す
+        appPrefs.showTooltips       = defPrefs.showTooltips;
+        appPrefs.enableFolderTracks = defPrefs.enableFolderTracks;
+        appPrefs.showFolderPanRev   = defPrefs.showFolderPanRev;
         appPrefs.save();
         juce::Desktop::getInstance().setGlobalScaleFactor((float) appPrefs.resolvedUiScale());
         menuItemsChanged();
@@ -1225,6 +1228,11 @@ void MainComponent::showPreferences()
         applyStreamMirrorFromPrefs(/*showErrors*/ false);   // 既定 OFF へ (ミラー停止)
         applyMidiInputFromPrefs(/*showErrors*/ false);      // 既定 OFF へ (MIDI 入力を閉じる)
         syncInputMonitorStateToEngine();   // モニタ FX 経路を既定 (ON) に戻す
+        dlg->tooltipsBtn.setToggleState(appPrefs.showTooltips, juce::dontSendNotification);
+        dlg->folderTracksBtn.setToggleState(appPrefs.enableFolderTracks, juce::dontSendNotification);
+        dlg->folderExtrasBtn.setToggleState(appPrefs.showFolderPanRev, juce::dontSendNotification);
+        trackHeaderPanel.refresh();   // フォルダの Pan/Rev 表示をヘッダへ反映
+        applyTooltipVisibility();
         dlg->showMidiExportBtn.setToggleState(appPrefs.showMidiExportMenu, juce::dontSendNotification);
         dlg->exportDoneDlgBtn.setToggleState(appPrefs.showExportCompleteDialog, juce::dontSendNotification);
         dlg->midiPagingBtn.setToggleState(appPrefs.midiPagingEnabled, juce::dontSendNotification);

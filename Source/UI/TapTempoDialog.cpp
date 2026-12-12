@@ -54,6 +54,10 @@ TapTempoDialog::TapTempoDialog(double initialBpm)
 void TapTempoDialog::registerTap()
 {
     const juce::int64 now = juce::Time::currentTimeMillis();
+    // 2 秒以上空いたら新しく数え直す (前のタップと平均すると BPM が大きくずれる。
+    // 2 秒 = 30 BPM の 1 拍。これより遅いテンポは範囲外)
+    if (! taps.empty() && now - taps.back() > 2000)
+        taps.clear();
     taps.push_back(now);
     if (taps.size() > 8)
         taps.erase(taps.begin(), taps.begin() + ((int) taps.size() - 8));
