@@ -801,7 +801,9 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                 job.opts.includeClick = clickT != nullptr && !clickT->isMuted()
                                         && !(anySoloForClick && !clickT->isSoloed());
             }
-            auto base = options.baseName.isEmpty() ? projectStem : options.baseName;
+            // ファイル名に使えない文字 (/ : 等) を除く。除いて空になったらプロジェクト名
+            auto base = juce::File::createLegalFileName(options.baseName.trim());
+            if (base.isEmpty()) base = projectStem;
             auto outF = folder.getChildFile(base + extStr);
             if (options.autoRename && outF.existsAsFile())
                 outF = outF.getNonexistentSibling(true);

@@ -1000,6 +1000,8 @@ void MainComponent::cleanUpUnusedAudio()
         if (c.getStretch().source != juce::File()) referenced.add(c.getStretch().source);
         return true;
     });
+    // コピーしたままのクリップ (元のクリップを消した後でも貼り付けられる) の音声も使用中とみなす
+    referenced.addArray(timelineView.getClipboardFiles());
     const auto unused = UnusedAudioFiles::find(audioDir.findChildFiles(juce::File::findFiles, false), referenced);
 
     if (unused.isEmpty())

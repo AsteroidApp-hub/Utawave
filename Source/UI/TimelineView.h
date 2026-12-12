@@ -368,6 +368,17 @@ public:
     void pasteAtPlayhead(Track* preferredTrack = nullptr);
     void duplicateSelectedClips();
     void selectAllClips();
+    // コピー中のクリップが使う音声ファイル (タイムストレッチの元ファイルを含む)
+    juce::Array<juce::File> getClipboardFiles() const
+    {
+        juce::Array<juce::File> out;
+        for (const auto& e : clipboard)
+        {
+            out.add(e.params.file);
+            if (e.params.stretch.source != juce::File()) out.add(e.params.stretch.source);
+        }
+        return out;
+    }
     void consolidateSelectedClips();
     std::function<juce::File()> getAudioFolder;   // プロジェクトの Audio フォルダ (結合した音声の保存先)
     void showStripSilenceDialog(const ClipRef& ref);
