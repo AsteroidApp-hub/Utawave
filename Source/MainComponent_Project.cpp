@@ -1015,6 +1015,12 @@ void MainComponent::cleanUpUnusedAudio()
     });
     // コピーしたままのクリップ (元のクリップを消した後でも貼り付けられる) の音声も使用中とみなす
     referenced.addArray(timelineView.getClipboardFiles());
+    // 同じフォルダに保存された別のプロジェクトが使う音声も残す (別名で保存で同じフォルダに
+    // 複数のプロジェクトを置くと Audio/ を共有する。消すと他のプロジェクトの録音が消える)
+    for (const auto& other : getProjectFolder().findChildFiles(juce::File::findFiles, false,
+                                                               ProjectManager::openWildcard()))
+        if (other != currentProjectFile)
+            referenced.addArray(ProjectManager::referencedAudioFiles(other));
     const auto unused = UnusedAudioFiles::find(audioDir.findChildFiles(juce::File::findFiles, false), referenced);
 
     if (unused.isEmpty())

@@ -437,6 +437,24 @@ bool ProjectManager::isReadable(const juce::File& projectFile)
     return projectFile.existsAsFile() && isProjectXml(juce::XmlDocument::parse(projectFile).get());
 }
 
+juce::Array<juce::File> ProjectManager::referencedAudioFiles(const juce::File& projectFile)
+{
+    juce::Array<juce::File> out;
+    auto xml = juce::XmlDocument::parse(projectFile);
+    if (! isProjectXml(xml.get())) return out;
+    const auto projectDir = projectFile.getParentDirectory();
+    std::function<void(const juce::XmlElement&)> walk = [&](const juce::XmlElement& e)
+    {
+        if (e.hasTagName("Clip") && e.hasAttribute("file"))
+            out.addIfNotAlreadyThere(resolveFile(projectDir, e.getStringAttribute("file")));
+        if (e.hasTagName("Stretch") && e.hasAttribute("source"))
+            out.addIfNotAlreadyThere(resolveFile(projectDir, e.getStringAttribute("source")));
+        for (auto* c : e.getChildIterator()) walk(*c);
+    };
+    walk(*xml);
+    return out;
+}
+
 bool ProjectManager::load(const juce::File& projectFile, State& s)
 {
     if (!s.trackManager || !s.appSettings) return false;

@@ -66,6 +66,7 @@ public:
         testWindowsSeparators();
         testAtomicAndGuards();
         testLyrics();
+        testReferencedAudioFiles();
         testDeferredPluginRestore();
         testOutOfRangeSlotIndex();
 
@@ -535,6 +536,43 @@ public:
     }
 
     // ── 歌詞 (歌詞表示窓のテキスト永続化) ──
+    // 別のプロジェクトが参照する音声の列挙 (同じフォルダで Audio/ を共有している時に、
+    // 「使われていない音声ファイルを整理」が他のプロジェクトの音声を消さないため)
+    void testReferencedAudioFiles()
+    {
+        beginTest("referencedAudioFiles: lists clip files (all lanes) and stretch sources");
+        auto projDir = dir.getChildFile("ProjRefs");
+        projDir.createDirectory();
+        auto audio = projDir.getChildFile("Audio");
+        audio.createDirectory();
+        auto a = audio.getChildFile("a.wav"); a.replaceWithText("x");
+        auto b = audio.getChildFile("b.wav"); b.replaceWithText("x");
+        auto src = audio.getChildFile("src.wav"); src.replaceWithText("x");
+        auto projFile = projDir.getChildFile("Other.uta");
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto* t = tm.addTrack("T", false);
+        t->addClip(a, 0.0, 1.0);
+        auto* take = t->ensureLane(1);
+        auto* c = take->addClip(b, 0.0, 1.0, fmt, tm.getThumbnailCache());
+        ClipStretch st; st.ratio = 1.5; st.source = src; st.srcStart = 0.0;
+        c->setStretch(st);
+
+        AppSettings set;
+        ProjectManager::State s;
+        s.trackManager = &tm; s.appSettings = &set;
+        s.pluginManager = nullptr; s.masterChain = nullptr;
+        expect(ProjectManager::save(projFile, s), "save");
+
+        const auto refs = ProjectManager::referencedAudioFiles(projFile);
+        expect(refs.contains(a), "lane 0 clip file listed");
+        expect(refs.contains(b), "take lane clip file listed");
+        expect(refs.contains(src), "stretch source listed");
+        expect(ProjectManager::referencedAudioFiles(projDir.getChildFile("missing.uta")).isEmpty(),
+               "missing project -> empty");
+    }
+
     void testLyrics()
     {
         beginTest("save/load: lyrics persist; empty writes no <Lyrics>; absent element clears stale");

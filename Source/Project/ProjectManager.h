@@ -67,4 +67,8 @@ public:
     static bool load(const juce::File& projectFile, State& s);
     // load できる形式のファイルか (状態を一切変えずに確かめる)
     static bool isReadable(const juce::File& projectFile);
+    // プロジェクトファイルが参照する音声ファイル (クリップの file とタイムストレッチの元ファイル)。
+    // 同じフォルダに別のプロジェクトを保存して Audio/ を共有している時に、
+    // 「使われていない音声ファイルを整理」が他のプロジェクトの音声を消さないように使う
+    static juce::Array<juce::File> referencedAudioFiles(const juce::File& projectFile);
 };
