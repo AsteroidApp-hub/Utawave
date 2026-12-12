@@ -345,7 +345,9 @@ public:
     // 編集操作（MainComponent から呼ぶ）
     // 構造編集 (Undo/Redo 等) の後に呼ぶ。選択中の生ポインタ (clip / crossfade) が
     // 解放済みクリップを指したまま残るのを防ぎ、Delete 時の UAF を回避する。
-    void clearSelectionsAfterExternalEdit() { clearAllSelections(); repaint(); }
+    // 外部の編集 (Undo / 別プロジェクトの読み込み等) の後: 選択を外し、開いているクリップ名の
+    // 入力欄も取り消して閉じる (対象のクリップが消えていることがある)
+    void clearSelectionsAfterExternalEdit() { finishNameEditing(false); clearAllSelections(); repaint(); }
     bool hasSelectedClip()       const { return selectedClip.valid(); }
     bool hasSelectedCrossfade()  const { return selectedCrossfade.valid(); }
     // 現在の選択 (オーディオ/MIDI クリップ + 範囲選択のフォーカス) が属するトラック index 群。

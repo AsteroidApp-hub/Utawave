@@ -61,8 +61,10 @@ public:
                 for (;;)
                 {
                     while (p < text.size() && std::isspace((unsigned char) text[p])) ++p;
-                    if (text.compare(p, 3, "u8\"") != 0) break;
-                    p += 3;
+                    // 先頭は u8 リテラル。続きの連結は u8 無し ("...") でも同じ文言になる
+                    if (text.compare(p, 3, "u8\"") == 0)    p += 3;
+                    else if (ok && text[p] == '"')          p += 1;
+                    else break;
                     for (; p < text.size() && text[p] != '"'; ++p)
                     {
                         if (text[p] != '\\') { key += text[p]; continue; }

@@ -587,7 +587,8 @@ void TimelineView::beginNameEditing(const ClipRef& ref)
 void TimelineView::finishNameEditing(bool commit)
 {
     if (!nameEditor) return;
-    if (commit && editingNameClip)
+    // 編集中にクリップが消えていることがある (別プロジェクトを開いた等)。生ポインタを触る前に確かめる
+    if (commit && editingNameClip && clipStillExists(editingNameClip))
     {
         juce::String newName = nameEditor->getText().trim();
         if (newName.isNotEmpty() && newName != editingNameClip->getName())
