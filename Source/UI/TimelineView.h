@@ -353,6 +353,8 @@ public:
     std::vector<int> getInvolvedTrackIndices() const;
     bool hasSelectedMidiClip()   const { return selectedMidiClip != nullptr; }
     bool hasClipboardClip()      const { return !clipboard.empty(); }
+    // 別プロジェクトへ切り替える時に呼ぶ (旧プロジェクトのトラック/音声/ARA 状態を指すため)
+    void clearClipboard() { clipboard.clear(); clipboardSelectionStart = -1.0; }
     void deleteSelectedClips();
     void deleteSelectedMidiClip();   // 選択中の MIDI クリップを削除
     void deleteSelectedCrossfade();
@@ -808,8 +810,8 @@ private:
     struct ClipboardEntry
     {
         EditActions::ClipParams params;
-        Track* sourceTrack { nullptr };
-        Lane*  sourceLane  { nullptr };
+        Track* sourceTrack { nullptr };   // 比較にだけ使う (参照外ししない)
+        int    sourceLaneIdx { 0 };       // レーンは index で持つ (貼り付け時に今のトラックから引き直す)
     };
     std::vector<ClipboardEntry> clipboard;
     double clipboardSelectionStart { -1.0 };  // 範囲コピー時のアンカー（負値=範囲コピーではない）

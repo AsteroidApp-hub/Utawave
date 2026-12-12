@@ -351,7 +351,8 @@ void TimelineView::copySelectedClips()
         if (track)
         {
             // 再生対象レーンを特定（ソロ優先、なければ Lane 0）
-            auto* lane = track->getLaneCount() > 0 ? track->getLane(track->getPlayLaneIndex()) : nullptr;
+            const int playLaneIdx = track->getPlayLaneIndex();
+            auto* lane = track->getLaneCount() > 0 ? track->getLane(playLaneIdx) : nullptr;
             // フォーカストラックのみが対象。レーンが無ければコピーするものは無い。
             if (!lane) { clipboardSelectionStart = -1.0; return; }
 
@@ -414,7 +415,7 @@ void TimelineView::copySelectedClips()
                     e.params.ara      = clip->getAra();
                     e.params.copyCurvesFrom(*clip, interStart - origCS);
                     e.sourceTrack       = track;
-                    e.sourceLane        = lane;
+                    e.sourceLaneIdx     = playLaneIdx;
                     clipboard.push_back(e);
                 }
             }
@@ -447,7 +448,7 @@ void TimelineView::copySelectedClips()
         e.params.ara      = r.clip->getAra();
         e.params.copyCurvesFrom(*r.clip);
         e.sourceTrack       = r.track;
-        e.sourceLane        = r.lane;
+        e.sourceLaneIdx     = juce::jmax(0, r.laneIdx);
         clipboard.push_back(e);
     }
 }
@@ -591,7 +592,8 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
                 if (trackManager.getTrack(i) == e.sourceTrack)
                 {
                     targetTrack = e.sourceTrack;
-                    targetLane  = e.sourceLane;
+                    targetLane  = e.sourceTrack->getLane(
+                        e.sourceLaneIdx < e.sourceTrack->getLaneCount() ? e.sourceLaneIdx : 0);
                     break;
                 }
         }

@@ -335,6 +335,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // 別プロジェクトの読み込みは既存クリップ/トラックを全破棄するため、それらを指す Undo 履歴を
     // 破棄する (旧クリップへのダングリング = use-after-free を防ぐ。オーディオ/MIDI 両方に有効)。
     undoManager.clearUndoHistory();
+    // クリップボードも旧プロジェクトのトラック/音声 (別フォルダ)/ARA 状態を指すので捨てる
+    timelineView.clearClipboard();
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる（古い Plugin が破棄される前に）
     araHost.clear();               // 旧プロジェクトの ARA (編集データ/インスタンス) を破棄
     // 既存マスターチェーンをクリア（新規読み込み前に古いプラグインを破棄）
