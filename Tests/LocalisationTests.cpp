@@ -16,6 +16,8 @@
 
 #include <JuceHeader.h>
 #include "../Source/Localisation.h"
+#include <cctype>
+#include <string>
 
 namespace
 {
@@ -31,9 +33,81 @@ public:
         testJapanesePassThrough();
         testCjkTables();
         testDisplayName();
+        testEverySourceStringTranslated();
 
         // グローバル mappings を既定 (Japanese) に戻して後続テストへ影響させない
         Localisation::install(Localisation::Language::Japanese);
+    }
+
+    // ソース中の tr(u8"...") の日本語の文言が、全言語の翻訳表にそろっているか (抜けると英語/中国語/
+    // 韓国語の画面に日本語がそのまま出る)。ソースを読んで文言を集め、各言語で訳されるか確かめる
+    static juce::StringArray collectSourceKeys(const juce::File& sourceDir)
+    {
+        juce::StringArray keys;
+        for (const auto& f : sourceDir.findChildFiles(juce::File::findFiles, true, "*.cpp;*.h"))
+        {
+            const auto text = f.loadFileAsString().toStdString();
+            for (size_t pos = text.find("tr("); pos != std::string::npos; pos = text.find("tr(", pos + 3))
+            {
+                if (pos > 0 && (std::isalnum((unsigned char) text[pos - 1]) || text[pos - 1] == '_')) continue;
+                const size_t lineStart = text.rfind('\n', pos);
+                const auto line = text.substr(lineStart == std::string::npos ? 0 : lineStart + 1,
+                                              pos - (lineStart == std::string::npos ? 0 : lineStart + 1));
+                if (line.find("//") != std::string::npos) continue;   // コメント中
+                size_t p = pos + 3;
+                std::string key;
+                bool ok = false;
+                for (;;)
+                {
+                    while (p < text.size() && std::isspace((unsigned char) text[p])) ++p;
+                    if (text.compare(p, 3, "u8\"") != 0) break;
+                    p += 3;
+                    for (; p < text.size() && text[p] != '"'; ++p)
+                    {
+                        if (text[p] != '\\') { key += text[p]; continue; }
+                        const char e = text[++p];
+                        key += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+                    }
+                    ++p;
+                    ok = true;
+                }
+                while (p < text.size() && std::isspace((unsigned char) text[p])) ++p;
+                if (! ok || p >= text.size() || text[p] != ')') continue;
+                // かな/漢字を含む文言だけ (記号だけの文言 = 訳さないもの は対象外)
+                const auto s = juce::String::fromUTF8(key.c_str());
+                bool japanese = false;
+                for (auto c : s)
+                    if ((c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9fff)) { japanese = true; break; }
+                if (japanese) keys.addIfNotAlreadyThere(s);
+            }
+        }
+        return keys;
+    }
+
+    void testEverySourceStringTranslated()
+    {
+        beginTest("every Japanese tr() string in the source has a translation in every language");
+       #ifdef UTAWAVE_TESTS_DIR
+        const auto sourceDir = juce::File(juce::String::fromUTF8(UTAWAVE_TESTS_DIR)).getSiblingFile("Source");
+        const auto keys = collectSourceKeys(sourceDir);
+        expect(keys.size() > 500, "found the source strings");
+        using L = Localisation::Language;
+        for (auto lang : { L::English, L::SimplifiedChinese, L::TraditionalChinese, L::Korean })
+        {
+            Localisation::install(lang);
+            // 訳が同じ字面の言語 (中国語の「停止」等) もあるので、訳した結果ではなく表に載っているかで見る
+            const auto* mappings = juce::LocalisedStrings::getCurrentMappings();
+            const auto tableKeys = mappings != nullptr ? mappings->getMappings().getAllKeys() : juce::StringArray();
+            int missing = 0;
+            for (const auto& k : keys)
+                if (! tableKeys.contains(k))
+                {
+                    if (++missing <= 10) logMessage("  untranslated: " + k);
+                    }
+            expectEquals(missing, 0, "untranslated strings in language " + juce::String((int) lang));
+        }
+        Localisation::install(L::Japanese);
+       #endif
     }
 
     // ── 追加言語 (簡体 / 繁体 / 韓国): 代表キーが各言語へ訳される ──
