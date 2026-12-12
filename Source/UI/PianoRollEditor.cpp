@@ -2827,6 +2827,9 @@ double PianoRollEditor::snapTimeSecs(double secs) const
 void PianoRollEditor::setMidiInputAvailable(bool v)
 {
     midiInputAvailable = v;
+    // キーボードを開き直すと、押さえていた鍵の note-off は届かない (全ての鍵を離すまで
+    // カーソルが進まなくなるので、押さえている扱いを捨てる)
+    stepHeldKeys.clear();
     stepBtn.setVisible(v);
     if (!v && stepMode)
     {

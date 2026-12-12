@@ -1315,7 +1315,13 @@ void MainComponent::applyStreamMirrorFromPrefs(bool showErrors)
 // デバイスは名前で照合する (streamMirrorDevice と同じ作法。identifier は OS/再接続で変わりうる)
 void MainComponent::applyMidiInputFromPrefs(bool showErrors)
 {
-    midiKeyboardInput.reset();   // 既存を閉じる (OFF / デバイス変更 / 開き直しの共通経路)
+    if (midiKeyboardInput != nullptr)
+    {
+        midiKeyboardInput.reset();   // 既存を閉じる (OFF / デバイス変更 / 開き直しの共通経路)
+        // 閉じた後に届かなくなる note-off の代わりに、押さえていた音を止める
+        for (int ch = 1; ch <= 16; ++ch)
+            audioEngine.pushLiveMidi(juce::MidiMessage::allNotesOff(ch));
+    }
     if (appPrefs.midiInputEnabled && appPrefs.midiInputDevice.isNotEmpty())
     {
         for (const auto& d : juce::MidiInput::getAvailableDevices())

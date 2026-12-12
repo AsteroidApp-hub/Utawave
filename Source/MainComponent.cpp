@@ -1140,8 +1140,13 @@ MainComponent::MainComponent()
     applyMidiInputFromPrefs(/*showErrors*/ false);
     midiDeviceListConnection = juce::MidiDeviceListConnection::make([this]
     {
-        if (appPrefs.midiInputEnabled)
-            applyMidiInputFromPrefs(/*showErrors*/ false);
+        if (! appPrefs.midiInputEnabled) return;
+        // 使っているキーボードがつながったままなら開き直さない (別の機器の抜き差しでも呼ばれる。
+        // 開き直すと、その間に離した鍵の note-off が届かず音が鳴りっぱなしになる)
+        if (midiKeyboardInput != nullptr)
+            for (const auto& d : juce::MidiInput::getAvailableDevices())
+                if (d.identifier == midiKeyboardInput->getIdentifier()) return;
+        applyMidiInputFromPrefs(/*showErrors*/ false);
     });
 
     if (auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice())
