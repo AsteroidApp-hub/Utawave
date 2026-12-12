@@ -1352,6 +1352,16 @@ void TimelineView::nudgeSelectedClips(double seconds)
     for (auto& r : extraSelections) all.push_back(r);
     if (all.empty()) return;
 
+    // 複数選択はそろって動かす: 左へ動かす量は「いちばん左のクリップが曲頭に着くまで」に抑える
+    // (1 つずつ 0 で止めると、そのクリップだけ止まってクリップ同士の間隔が崩れていた)
+    if (seconds < 0.0)
+    {
+        double minStart = std::numeric_limits<double>::max();
+        for (auto& r : all) minStart = juce::jmin(minStart, r.clip->getStartPosition());
+        seconds = juce::jmax(seconds, -minStart);
+        if (seconds >= 0.0) return;
+    }
+
     std::vector<EditActions::ClipState> oldStates, newStates;
     for (auto& r : all)
     {

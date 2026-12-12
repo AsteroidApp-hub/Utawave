@@ -964,6 +964,18 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
                 newStart = snapTime(newStart);
             }
             double effectiveDelta = newStart - clipOrigStart;
+            // 複数選択はそろって動かす: 左へは「いちばん左のクリップが曲頭に着くまで」に抑える
+            // (1 つずつ 0 で止めると、主クリップより左のクリップが曲頭で重なって間隔が崩れていた)
+            {
+                double minOrig = clipOrigStart;
+                for (size_t i = 0; i < extraSelections.size() && i < extraOrigStarts.size(); ++i)
+                    minOrig = juce::jmin(minOrig, extraOrigStarts[i]);
+                if (effectiveDelta < -minOrig)
+                {
+                    effectiveDelta = -minOrig;
+                    newStart = clipOrigStart + effectiveDelta;
+                }
+            }
             selectedClip.clip->setStartPosition(newStart);
             for (size_t i = 0; i < extraSelections.size() && i < extraOrigStarts.size(); ++i)
             {
