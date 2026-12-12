@@ -1149,6 +1149,12 @@ bool TimelineView::getRangeForRulerFromSelection(double& start, double& end) con
     for (auto& r : extraSelections)
         if (r.clip)
             spans.emplace_back(r.clip->getStartPosition(), r.clip->getEndPosition());
+    // MIDI クリップの選択も含める (MIDI クリップだけを選んで P を押しても何も起きなかった)
+    if (selectedMidiClip != nullptr && midiClipStillExists(selectedMidiClip, selectedMidiTrack))
+        spans.emplace_back(selectedMidiClip->getStartPosition(), selectedMidiClip->getEndPosition());
+    for (auto& [mc, mt] : extraMidiSelections)
+        if (mc != nullptr && midiClipStillExists(mc, mt))
+            spans.emplace_back(mc->getStartPosition(), mc->getEndPosition());
     return RulerRangeMath::rangeForRuler(hasSelectionRange(), loopStartTV, loopEndTV,
                                          spans, start, end);
 }
