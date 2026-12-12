@@ -87,6 +87,11 @@ public:
         return psr == sr && pbs == bs;
     }
 
+    // 前回の呼び出し以降に、ユーザーがプラグインのつまみ等を操作したか (message thread)。
+    // 内蔵エフェクトは値の変化、外部プラグインは「触り始め/離した」の知らせで判断する
+    // (値の変化の知らせはプラグインが読み込み直後などにも出すため使わない)
+    bool consumeUserEdits();
+
     // 変更通知
     std::function<void()> onChainChanged;
 
@@ -107,6 +112,15 @@ private:
             triggerAsyncUpdate();
     }
     void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override
+    {
+        userGesture.store(true, std::memory_order_relaxed);   // どのスレッドから来てもよい
+    }
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override
+    {
+        userGesture.store(true, std::memory_order_relaxed);
+    }
+    std::atomic<bool> userGesture { false };
     void handleAsyncUpdate() override
     {
         if (onLatencyChanged) onLatencyChanged();
@@ -115,6 +129,7 @@ private:
     {
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         bool bypassed { false };
+        juce::uint32 seenEdits { 0 };   // 内蔵エフェクトの編集回数 (挿した時点を基準にする)
     };
 
     // 1 プラグインをチェーンの I/O 規約で prepare し直す共通シーケンス。**chainLock 保持下で呼ぶこと**。

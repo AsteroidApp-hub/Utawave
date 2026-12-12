@@ -17,6 +17,7 @@
 #include <JuceHeader.h>
 #include <cmath>
 #include "../Source/VST/PluginChain.h"
+#include "../Source/Audio/builtin/BuiltInEQ.h"
 
 namespace
 {
@@ -97,6 +98,27 @@ public:
 
     void runTest() override
     {
+        beginTest("user edits: a built-in knob change counts, restoring a saved state does not");
+        {
+            PluginChain chain;
+            auto eq = std::make_unique<BuiltInEQ>();
+            juce::MemoryBlock saved;
+            eq->setP(BuiltInEQ::MidDb, 4.0f);
+            eq->getStateInformation(saved);
+            auto restored = std::make_unique<BuiltInEQ>();
+            restored->setStateInformation(saved.getData(), (int) saved.getSize());
+            auto* p = restored.get();
+            chain.addPlugin(std::move(restored));
+            expect(! chain.consumeUserEdits(), "loading a project is not an edit");
+            p->setP(BuiltInEQ::MidDb, 4.0f);
+            expect(! chain.consumeUserEdits(), "setting the same value is not an edit");
+            p->setP(BuiltInEQ::MidDb, 6.0f);
+            expect(chain.consumeUserEdits(), "a knob change is an edit");
+            expect(! chain.consumeUserEdits(), "reported once");
+            p->applyPreset(0);
+            expect(chain.consumeUserEdits(), "choosing a preset is an edit");
+        }
+
         testNaNIsRepairedToSilence();
         testInfIsRepairedToSilence();
         testHugeValuesAreClamped();

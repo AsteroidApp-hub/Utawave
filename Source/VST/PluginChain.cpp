@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PluginChain.h"
+#include "../Audio/builtin/BuiltInEffect.h"
 #include <cmath>
 
 // プラグイン出力の修復 (kMaxPluginSample 超 / NaN / Inf を含むブロックのみ呼ばれる)。
@@ -59,6 +60,7 @@ void PluginChain::addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin)
     plugin->addListener(this);   // レイテンシ変更 (latencyChanged) を購読
 
     auto* slot = new Slot();
+    if (auto* b = dynamic_cast<BuiltInEffect*>(plugin.get())) slot->seenEdits = b->getEditCount();
     slot->plugin = std::move(plugin);
     {
         const juce::ScopedLock sl(chainLock);
@@ -94,11 +96,27 @@ void PluginChain::insertPluginAt(int slotIdx, std::unique_ptr<juce::AudioPluginI
             slot->plugin->removeListener(this);
             slot->plugin->releaseResources();   // 既存があれば差し替え
         }
+        slot->seenEdits = 0;
+        if (auto* b = dynamic_cast<BuiltInEffect*>(plugin.get())) slot->seenEdits = b->getEditCount();
         slot->plugin   = std::move(plugin);
         slot->bypassed = false;
         activePluginCount.store(slots.size(), std::memory_order_release);
     }
     if (onChainChanged) onChainChanged();
+}
+
+bool PluginChain::consumeUserEdits()
+{
+    bool edited = userGesture.exchange(false, std::memory_order_relaxed);
+    for (auto* s : slots)   // スロットの構成を変えるのも message thread なのでロック不要
+        if (s != nullptr)
+            if (auto* b = dynamic_cast<BuiltInEffect*>(s->plugin.get()))
+                if (const auto n = b->getEditCount(); n != s->seenEdits)
+                {
+                    s->seenEdits = n;
+                    edited = true;
+                }
+    return edited;
 }
 
 void PluginChain::removePlugin(int index)

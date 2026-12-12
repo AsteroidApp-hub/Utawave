@@ -1259,6 +1259,14 @@ void MainComponent::timerCallback()
 
     checkAudioHealth();
     if (isPlaying) audioEngine.refreshGainEnvelopes();
+    // プラグインのつまみを操作したらプロジェクトを未保存にする (閉じる確認と自動保存の対象)
+    {
+        bool pluginEdited = audioEngine.getMasterChain().consumeUserEdits();
+        for (int i = 0; i < trackManager.getTrackCount(); ++i)
+            if (auto* t = trackManager.getTrack(i))
+                pluginEdited = t->getPluginChain().consumeUserEdits() || pluginEdited;
+        if (pluginEdited) markProjectDirty();
+    }
 
     // 停止時に開始位置へ戻らない設定のときだけ、再生中の再生ボタンを一時停止マークにする
     // (プロジェクト設定なので読み込み/新規/環境設定の全経路を毎 tick で吸収。変化時のみ再描画)

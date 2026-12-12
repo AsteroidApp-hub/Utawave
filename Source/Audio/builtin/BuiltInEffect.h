@@ -61,8 +61,14 @@ public:
     {
         if (i < 0 || i >= paramCount) return;
         const auto& pi = params[(size_t) i];
-        values[(size_t) i].store(juce::jlimit(pi.minV, pi.maxV, v), std::memory_order_relaxed);
+        const float nv = juce::jlimit(pi.minV, pi.maxV, v);
+        if (values[(size_t) i].exchange(nv, std::memory_order_relaxed) != nv)
+            editCount.fetch_add(1, std::memory_order_relaxed);
     }
+
+    // つまみ/プリセットで値が変わった回数 (プロジェクトを未保存にする判定用)。
+    // 保存データからの復元 (setStateInformation) では増えない
+    juce::uint32 getEditCount() const noexcept { return editCount.load(std::memory_order_relaxed); }
 
     const std::vector<Preset>& getPresets() const noexcept { return presets; }
     void applyPreset(int idx)
@@ -126,7 +132,12 @@ public:
         if (auto xml = getXmlFromBinary(data, size))
             for (int i = 0; i < paramCount; ++i)
                 if (xml->hasAttribute(params[(size_t) i].id))
-                    setP(i, (float) xml->getDoubleAttribute(params[(size_t) i].id, getP(i)));
+                {
+                    const auto& pi = params[(size_t) i];   // 復元は編集に数えない (setP を通さない)
+                    values[(size_t) i].store(juce::jlimit(pi.minV, pi.maxV,
+                                             (float) xml->getDoubleAttribute(pi.id, getP(i))),
+                                             std::memory_order_relaxed);
+                }
     }
 
 protected:
@@ -152,6 +163,7 @@ protected:
     std::vector<Preset>    presets;
     int paramCount { 0 };
     std::array<std::atomic<float>, kMaxParams> values;
+    std::atomic<juce::uint32> editCount { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BuiltInEffect)
 };
