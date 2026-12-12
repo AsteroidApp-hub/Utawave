@@ -119,6 +119,7 @@ MainComponent::convertImportSourcesWithProgress(const juce::Array<juce::File>& s
         }
     };
     BatchImportTask task(*this, sources);
+    const ModalTaskGuard busy;
     task.runThread();   // モーダル進捗。完了 (またはキャンセル) で返る
     return std::move(task.result);
 }

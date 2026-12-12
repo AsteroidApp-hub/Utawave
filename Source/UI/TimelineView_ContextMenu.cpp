@@ -5,6 +5,7 @@
 // TimelineView_Mouse.cpp の mouseDown から抽出した showAudioClipContextMenu の実体。
 // メニュー項目を追加する時はここを編集する (ID 体系はメソッド先頭のコメント参照)。
 
+#include "ModalTaskGuard.h"
 #include "TimelineView.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
@@ -308,6 +309,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                                    rcRef.clip->getFileOffset(),
                                    rcRef.clip->getDuration(),
                                    tr(u8"テンポ検出"), tr(u8"テンポを検出中…"));
+                    const ModalTaskGuard busy;
                     if (! job.runThread()) return;   // ユーザーがキャンセル
                     const double bpm = job.result;
                     if (bpm <= 0.0)
@@ -516,6 +518,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
 
                 auto job = std::make_unique<PitchJob>(
                     srcFile, outFile, rcRef.track->getFormatManager(), (double) semis);
+                const ModalTaskGuard busy;
                 const bool finished = job->runThread();  // モーダル
                 if (!finished || !job->ok)
                 {

@@ -5,6 +5,7 @@
 // 伸縮後のファイルは元ファイルの「クリップ区間 + 前後余白」だけを PitchCore でキー変更と同時に
 // 1 回レンダーしたもの。再ストレッチ / 100% 戻しは常に元ファイルから作り直す。
 
+#include "ModalTaskGuard.h"
 #include "TimelineView.h"
 #include "../Audio/PitchEngine.h"
 #include "../Edit/ClipStretchMath.h"
@@ -33,6 +34,7 @@ namespace
                        std::function<bool(const std::function<bool(double)>&)> work)
     {
         StretchJob job(title, std::move(work));
+        const ModalTaskGuard busy;
         const bool finished = job.runThread();
         return finished && job.ok;
     }

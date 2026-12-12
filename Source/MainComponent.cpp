@@ -1218,7 +1218,7 @@ MainComponent::MainComponent()
         {
             // 書き出し中は transport を叩かない (書き出しスレッドと同一チェーンの並行処理 =
             // 書き出し破損の防止)。イベントは消費せずモーダルの進捗ウィンドウへ流す
-            if (exportInProgress) return false;
+            if (isModalTaskBusy()) return false;
             // テキスト入力中は GlobalKeyMonitor 側で既に除外されている
             switch (unicode)
             {
@@ -1239,7 +1239,7 @@ MainComponent::MainComponent()
                         juce::Component::SafePointer<MainComponent> sp(this);
                         juce::MessageManager::callAsync([sp, saveAs]
                         {
-                            if (sp == nullptr || sp->exportInProgress) return;
+                            if (sp == nullptr || sp->isModalTaskBusy()) return;
                             if (saveAs) sp->saveProjectAs();
                             else        sp->saveProject();
                         });

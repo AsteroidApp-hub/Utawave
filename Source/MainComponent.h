@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
+#include "UI/ModalTaskGuard.h"
 #include "ARA/AraHost.h"
 #include <JuceHeader.h>
 #include "Audio/AudioEngine.h"
@@ -85,6 +86,8 @@ public:
     // ウィンドウ × ボタン等から呼ぶ: 未保存変更があれば確認ダイアログを出し、
     // Save / Don't Save の後に onProceed を呼ぶ。Cancel なら何もしない。
     void confirmCloseIfDirty(std::function<void()> onProceed);
+    // 書き出し・取り込み・変換などの進捗ウィンドウのモーダル中 (操作/終了を止める判定)
+    bool isModalTaskBusy() const { return exportInProgress || ModalTaskGuard::active(); }
 
 private:
     static constexpr int toolbarHeight    { 56 };

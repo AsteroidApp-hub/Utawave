@@ -724,6 +724,7 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
     };
 
     ConvertTask task(*this, sources, targetSr);
+    const ModalTaskGuard busy;
     const bool completed = task.runThread();
     if (! completed)
     {
@@ -1000,7 +1001,7 @@ void MainComponent::openProject()
 
 void MainComponent::cleanUpUnusedAudio()
 {
-    if (isRecording || exportInProgress) return;
+    if (isRecording || isModalTaskBusy()) return;
     const auto audioDir = getProjectAudioFolder();
     if (! audioDir.isDirectory()) return;
 
@@ -1053,7 +1054,7 @@ void MainComponent::cleanUpUnusedAudio()
         {
             if (result != 1 || sp == nullptr) return;
             auto& mc = *sp;
-            if (mc.isRecording || mc.exportInProgress) return;
+            if (mc.isRecording || mc.isModalTaskBusy()) return;
             if (mc.isPlaying) mc.stopTransport();
 
             // 消したクリップ (Undo の履歴が持つ) を先に手放し、再生が開いているファイルも閉じる。
