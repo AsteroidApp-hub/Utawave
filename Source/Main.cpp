@@ -79,7 +79,7 @@ public:
                 // 書き出し・取り込み等の進捗ウィンドウのモーダル中も macOS の Cmd+Q はここへ届く。
                 // 終了すると処理スレッドが動いている最中に MainComponent を破棄するので無視する
                 // (キャンセルは進捗ウィンドウから行う)
-                if (mc->isModalTaskBusy()) return;
+                if (mc->isModalTaskBusy() || MainComponent::isAnyModalOpen()) return;
                 mc->confirmCloseIfDirty([this]
                 {
                     if (mainWindow) mainWindow->persistWindowSizeIfMain();

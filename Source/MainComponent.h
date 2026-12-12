@@ -88,6 +88,15 @@ public:
     void confirmCloseIfDirty(std::function<void()> onProceed);
     // 書き出し・取り込み・変換などの進捗ウィンドウのモーダル中 (操作/終了を止める判定)
     bool isModalTaskBusy() const { return exportInProgress || ModalTaskGuard::active(); }
+    // 確認ダイアログ等のモーダルが開いているか。macOS のメニューバーと Cmd+Q はモーダル中も
+    // 届くため、その間にプロジェクトを閉じる/入れ替えると、ダイアログの応答 (this を使う) が
+    // 破棄済みの画面に触れる。メニュー操作と終了はモーダルが閉じるまで受け付けない
+    static bool isAnyModalOpen()
+    {
+        if (auto* mcm = juce::ModalComponentManager::getInstanceWithoutCreating())
+            return mcm->getNumModalComponents() > 0;
+        return false;
+    }
 
 private:
     static constexpr int toolbarHeight    { 56 };

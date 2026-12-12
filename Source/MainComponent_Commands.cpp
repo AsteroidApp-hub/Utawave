@@ -89,7 +89,7 @@ void MainComponent::menuItemSelected(int menuItemID, int /*topLevelMenuIndex*/)
     // 書き出し中はメニュー操作を無視する。macOS のメインメニューショートカット (Cmd+O 等) は
     // モーダル中も発火し得るため、「開く/閉じる」でのプロジェクト差し替え → トラック破棄 →
     // 書き出しスレッドの UAF を塞ぐ (MainComponent.h の exportInProgress 参照)
-    if (isModalTaskBusy()) return;
+    if (isModalTaskBusy() || isAnyModalOpen()) return;
     switch (menuItemID)
     {
         case 1: confirmCloseIfDirty([this] { if (onNewProject)   onNewProject(); });   break;
