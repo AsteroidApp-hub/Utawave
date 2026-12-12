@@ -399,6 +399,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testNotPlayingIsSilent();
         testMuteAndSolo();
         testTakeLaneSoloWhilePlaying();
+        testLiveMidiTargetAfterReorder();
         testSoloSilencesClick();
         testMultiTrackClipIndexRouting();
         testClearPlaybackBarrier();
@@ -2177,6 +2178,37 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
     // クリップ 0 個の MIDI トラックも snap->midi / synths に載る (preparePlayback の変更)、
     // 停止中は内蔵シンセ + INS チェーン (VSTi) の両方が鳴る、再生中に二重発音しない
     // (drain の直接 noteOn と mb 経由が重ならない)、ターゲット解除で鳴り止む、を固定する
+    // 停止中にトラックを並べ替えた後 (停止中は再生の準備をやり直さない)、MIDI キーボードの
+    // 出力先が index の古い対応で別トラックのシンセを鳴らさないこと
+    void testLiveMidiTargetAfterReorder()
+    {
+        beginTest("live MIDI: reorder while stopped -> target re-resolves to the moved track");
+        const float kCenterPan = std::cos(0.5f * juce::MathConstants<float>::halfPi);
+        Scene s;
+        auto* a = s.tm->addTrack({}, false);  a->setMidiTrack(true);  a->setSynthEnabled(true);
+        auto* b = s.tm->addTrack({}, false);  b->setMidiTrack(true);  b->setSynthEnabled(false);
+        for (auto* t : { a, b }) { t->setVolume(0.0f); t->setPan(0.0f); }
+        s.start();
+
+        s.tm->moveTrack(1, 0);   // b が index 0 へ (停止中: スナップショットは古いまま)
+        expect(s.tm->getTrack(0) == b, "b moved to index 0");
+
+        s.engine.ensureLiveMidiTargetPrepared(*s.tm, 0);
+        s.engine.setLiveMidiTargetTrack(0);
+        s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+        float pL = 0, pR = 0;
+        runBlocks(s.engine, 8, &pL, &pR);
+        expect(pL < 0.01f, "synth-off track b at index 0 stays silent (not a's synth)");
+        s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 69));
+        runBlocks(s.engine, 30);
+
+        s.engine.ensureLiveMidiTargetPrepared(*s.tm, 1);
+        s.engine.setLiveMidiTargetTrack(1);
+        s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+        runBlocks(s.engine, 8, &pL, &pR);
+        expectWithinAbsoluteError(pL, 0.25f * kCenterPan, 0.03f, "track a at index 1 sounds");
+    }
+
     void testLiveMidiInput()
     {
         beginTest("live MIDI input: empty MIDI track sounds via synth and INS chain (stopped/playing)");

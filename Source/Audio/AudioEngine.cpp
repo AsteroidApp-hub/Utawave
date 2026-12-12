@@ -1062,17 +1062,26 @@ void AudioEngine::preparePlayback(TrackManager& tm)
         {
             if (mp.trackIdx < 0 || mp.trackIdx >= (int)snap->synths.size()) continue;
             std::shared_ptr<InternalSynth> syn;
-            if (srUnchanged && prevSnap
-                && mp.trackIdx < (int)prevSnap->synths.size()
-                && prevSnap->synths[(size_t)mp.trackIdx])
+            // 持ち回し元は同じトラック (Track* 一致) の旧エントリ。index で引くと、並べ替えや
+            // 途中へのトラック追加の後は別トラックのシンセ (音色/移調の状態) を引き継いでしまう。
+            // clearPlayback 直後の旧スナップショットは midi が空なので、その時だけ index で引く
+            int prevIdx = -1;
+            const MidiPlayback* prevMp = nullptr;
+            if (srUnchanged && prevSnap)
             {
-                syn = prevSnap->synths[(size_t)mp.trackIdx];   // 持ち回し (UI からは触らない)
+                for (const auto& pm : prevSnap->midi)
+                    if (pm.track == mp.track) { prevIdx = pm.trackIdx; prevMp = &pm; break; }
+                if (prevIdx < 0 && prevSnap->midi.empty()) prevIdx = mp.trackIdx;
+            }
+            if (prevIdx >= 0 && prevIdx < (int)prevSnap->synths.size()
+                && prevSnap->synths[(size_t)prevIdx])
+            {
+                syn = prevSnap->synths[(size_t)prevIdx];   // 持ち回し (UI からは触らない)
                 // 持ち越したシンセは旧 transpose で鳴っているボイスを保持している。lastTranspose も
                 // 引き継がないと、再生中の Octave/Semitone 変更が invalidatePlayback で再構築を
                 // 起こした際 (Undo の SnapshotAction::perform 経由) に lastTranspose が現在値へ
                 // リセットされ、audio thread の差分検知が空振りして旧ピッチの音が鳴り続ける。
-                for (const auto& pm : prevSnap->midi)
-                    if (pm.trackIdx == mp.trackIdx) { mp.lastTranspose = pm.lastTranspose; break; }
+                if (prevMp) mp.lastTranspose = prevMp->lastTranspose;
             }
             else
             {
@@ -1385,8 +1394,15 @@ void AudioEngine::ensureLiveMidiTargetPrepared(TrackManager& tm, int trackIdx)
     {
         std::shared_ptr<PlaybackSnapshot> snap;
         { const juce::SpinLock::ScopedLockType l(snapshotLock); snap = activeSnapshot; }
+        // 同じ index でも、並べ替えやトラックの途中追加の後は別のトラックを指していることがある
+        // (停止中は再構築しないため)。index に載っているトラックが今のものと一致する時だけ準備済み
         if (snap && trackIdx < (int) snap->synths.size() && snap->synths[(size_t) trackIdx])
-            ready = true;
+            for (const auto& mp : snap->midi)
+                if (mp.trackIdx == trackIdx)
+                {
+                    ready = (mp.track == tm.getTrack(trackIdx));
+                    break;
+                }
     }
     if (!ready)
         preparePlayback(tm);   // message thread 専用 (readerPool)。呼び出し側が保証する

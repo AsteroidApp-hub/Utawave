@@ -131,6 +131,11 @@ MainComponent::MainComponent()
         trackHeaderPanel.refresh();
         timelineView.refresh();
         statusBar.setTrackCount(trackManager.getTrackCount());
+        // トラックの追加 (途中への挿入)・並べ替えで index がずれたら再生の準備をやり直す。
+        // 再生の準備はトラックを index で持つため、ずれたままだとメーターや MIDI キーボードの
+        // 出力先が別トラックになる
+        if (playLanesChanged())
+            audioEngine.invalidatePlayback();
     };
 
     trackManager.onChanged = refreshTracks;
@@ -270,7 +275,7 @@ MainComponent::MainComponent()
         // (Rev スライダー変更も onChanged 経由でここを通るのでモニターリバーブが即追従する)
         syncInputMonitorStateToEngine();
 
-        // テイクレーンのソロ切替は再生するレーンを変えるので再生の準備をやり直す
+        // テイクレーンのソロ切替・トラックの並べ替えは再生の準備をやり直す
         // (変わった時だけ。音量ドラッグ等のたびに作り直すと毎回つなぎ処理が走る)
         if (playLanesChanged())
             audioEngine.invalidatePlayback();

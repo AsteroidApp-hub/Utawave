@@ -587,7 +587,7 @@ private:
     // markProjectDirty を抑止するカウンタ。開いた直後のプロジェクトが「未保存の変更あり」に
     // ならないようにする (対の decrement は callAsync で FIFO 順にチップ再構築より後に走る)
     int  chainRestoreQuiet { 0 };
-    // ヘッダ経由の変更で再生レーン (テイクのソロ) が変わったかを見るための控え (Track*, レーン)
+    // トラックの並び・再生レーン (テイクのソロ) が変わったかを見るための控え (Track*, レーン)
     std::vector<std::pair<const Track*, int>> lastPlayLanes;
     bool playLanesChanged();
     bool applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d);
