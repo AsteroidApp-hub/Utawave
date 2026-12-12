@@ -1206,8 +1206,8 @@ void TimelineView::drawMidiClip(juce::Graphics& g, MidiClip& clip,
         if (off) t1 = off->message.getTimeStamp();
 
         // クリップの範囲外 (左端/右端を縮めて隠れた部分) のノートは描かない (鳴らさないので)
-        if (t0 >= clipDur || t1 <= 0.0) continue;
-        const float x0 = (float)noteArea.getX() + (float)(juce::jmax(0.0, t0) / clipDur) * noteArea.getWidth();
+        if (t0 < 0.0 || t0 >= clipDur) continue;   // 先頭が範囲外のノートは鳴らない (appendPlayableEvents と同じ)
+        const float x0 = (float)noteArea.getX() + (float)(t0 / clipDur) * noteArea.getWidth();
         const float x1 = (float)noteArea.getX() + (float)(juce::jmin(t1, clipDur) / clipDur) * noteArea.getWidth();
         // シーケンスは時刻順なので x0 が可視右端を越えたら以降全部スキップ
         if (x0 > visR) break;

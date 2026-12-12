@@ -387,6 +387,7 @@ void PianoRollEditor::rebuildNotesFromClip()
 
     notes.clear();
     ctrlMsgs.clear();
+    hiddenNoteMsgs.clear();
     auto& seq = clip.getSequence();
     for (int i = 0; i < seq.getNumEvents(); ++i)
     {
@@ -400,6 +401,13 @@ void PianoRollEditor::rebuildNotesFromClip()
             continue;
         }
         if (!msg.isNoteOn()) continue;
+        if (msg.getTimeStamp() < 0.0 || msg.getTimeStamp() >= clip.getDuration())
+        {
+            hiddenNoteMsgs.push_back(msg);
+            if (const int off = seq.getIndexOfMatchingKeyUp(i); off >= 0)
+                hiddenNoteMsgs.push_back(seq.getEventPointer(off)->message);
+            continue;
+        }
         Note n;
         n.pitch    = msg.getNoteNumber();
         n.velocity = msg.getFloatVelocity();
@@ -477,6 +485,8 @@ void PianoRollEditor::writeNotesToClip()
     // ノート以外のイベント (CC / ピッチベンド等・下部レーンで編集) も書き戻す。
     // addEvent は時刻順に挿入されるためノートペアの並び (on → off) は壊れない
     for (const auto& m : ctrlMsgs)
+        seq.addEvent(m);
+    for (const auto& m : hiddenNoteMsgs)
         seq.addEvent(m);
     seq.updateMatchedPairs();
     if (onChanged) onChanged();

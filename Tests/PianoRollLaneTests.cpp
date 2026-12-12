@@ -48,6 +48,38 @@ public:
 
     void runTest() override
     {
+        beginTest("notes hidden outside the clip stay out of edits and are written back as they were");
+        {
+            MidiClip clip(0.0, 2.0);
+            auto add = [&clip](int note, double on, double off)
+            {
+                auto a = juce::MidiMessage::noteOn(1, note, (juce::uint8) 100); a.setTimeStamp(on);
+                auto b = juce::MidiMessage::noteOff(1, note);                   b.setTimeStamp(off);
+                clip.getSequence().addEvent(a);
+                clip.getSequence().addEvent(b);
+            };
+            add(60, 0.30, 0.80);   // 範囲内
+            add(62, 3.10, 3.50);   // 右端を縮めて隠れた
+            add(64, -0.70, -0.20); // 左端を縮めて隠れた
+            clip.getSequence().updateMatchedPairs();
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.setSnapMode(SnapMode::Quarter);
+            ed.selectAllAndQuantizeForTests();
+            std::vector<juce::MidiMessage> playable;
+            clip.appendPlayableEvents(playable, 0.0);
+            expectEquals((int) playable.size(), 2, "only the visible note sounds after select-all + quantize");
+            int hiddenKept = 0;
+            const auto& seq = clip.getSequence();
+            for (int i = 0; i < seq.getNumEvents(); ++i)
+            {
+                const auto& m = seq.getEventPointer(i)->message;
+                if (m.isNoteOn() && m.getNoteNumber() == 62 && std::abs(m.getTimeStamp() - 3.10) < 1.0e-9) ++hiddenKept;
+                if (m.isNoteOn() && m.getNoteNumber() == 64 && std::abs(m.getTimeStamp() + 0.70) < 1.0e-9) ++hiddenKept;
+            }
+            expectEquals(hiddenKept, 2, "hidden notes are kept where they were");
+        }
+
         beginTest("control lane: plain drag selects, Cmd/pen drags draw");
 
         MidiClip clip(0.0, 8.0);

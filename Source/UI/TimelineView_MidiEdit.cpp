@@ -309,8 +309,13 @@ void TimelineView::mergeSelectedMidiClips(Track* track)
     merged.name     = targets.front()->getName();
     merged.colour   = targets.front()->getColour();
     merged.channel  = targets.front()->getChannel();
+    // 各クリップで鳴っている分だけを写す (端を縮めて隠れたノートを結合で復活させない)
     for (auto* c : targets)
-        merged.sequence.addSequence(c->getSequence(), c->getStartPosition() - newStart);
+    {
+        std::vector<juce::MidiMessage> events;
+        c->appendPlayableEvents(events, c->getStartPosition() - newStart);
+        for (auto& m : events) merged.sequence.addEvent(m);
+    }
     merged.sequence.updateMatchedPairs();
 
     clearAllSelections();  // 元クリップを指す選択を先に解除 (差し替えで破棄されるため)
@@ -392,6 +397,7 @@ void TimelineView::placeRecordedMidiClip(Track* track,
                     continue;
                 }
                 const double onT  = m.getTimeStamp();
+                if (onT < 0.0 || onT >= c->getDuration()) continue;   // 端を縮めて隠れたノート (鳴らない) は運ばない
                 const int    offI = seq.getIndexOfMatchingKeyUp(i);
                 const double offT = (offI >= 0)
                     ? seq.getEventPointer(offI)->message.getTimeStamp() : onT + 0.25;
@@ -441,6 +447,14 @@ void TimelineView::quantizeMidiClip(Track* track, MidiClip* clip)
         if (m.isNoteOff()) continue;                       // ペアの off は on 側で出す
         if (!m.isNoteOn()) { after.addEvent(m); continue; } // CC / ピッチベンド等は保持
         const double onT  = m.getTimeStamp();
+        if (onT < 0.0 || onT >= dur)
+        {
+            // 端を縮めて隠れたノートは触らない (クリップ内へ引き込むと鳴り出してしまう)
+            after.addEvent(m);
+            const int hiddenOff = seq.getIndexOfMatchingKeyUp(i);
+            if (hiddenOff >= 0) after.addEvent(seq.getEventPointer(hiddenOff)->message);
+            continue;
+        }
         const int    offI = seq.getIndexOfMatchingKeyUp(i);
         const double offT = (offI >= 0)
             ? seq.getEventPointer(offI)->message.getTimeStamp() : onT + 0.25;

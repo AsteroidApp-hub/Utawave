@@ -124,6 +124,7 @@ public:
     void setCtrlLaneForTests(int idx)    { selectCtrlLane((CtrlLane) idx); }
     bool hasCtrlSelectionForTests() const { return ctrlSelActive; }
     int  getSelectedCountForTests() const { return (int) selected.size(); }
+    void selectAllAndQuantizeForTests()  { selectAll(); quantizeSelected(); }
     void setStepModeForTests(bool v)
     {
         setMidiInputAvailable(true);   // ボタンは MIDI 接続中のみ有効なので先に開放
@@ -223,6 +224,9 @@ private:
     // レーンの枠 (背景 / 左ヘッダセル / 目盛りラベル / 拍グリッド)。Velocity・コントロール共用
     void drawLaneFrame(juce::Graphics&) const;
     std::vector<juce::MidiMessage> ctrlMsgs;       // ノート以外の全イベント (時刻順・クリップ相対秒)
+    // クリップの端を縮めて隠れたノート (先頭が範囲外 = 鳴らない) の note-on/off。編集の対象にせず
+    // そのまま書き戻す (全選択して動かす/クオンタイズすると範囲内へ入って鳴り出すため)
+    std::vector<juce::MidiMessage> hiddenNoteMsgs;
 
     static bool msgMatchesLane(const juce::MidiMessage& m, CtrlLane lane);
     juce::MidiMessage makeLaneMessage(CtrlLane lane, int value, double t) const;
