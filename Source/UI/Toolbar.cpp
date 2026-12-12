@@ -178,8 +178,11 @@ TransportBar::TransportBar()
         auto* dlg = new TapTempoDialog(currentBpm);
         dlg->onApply = [this](double newBpm)
         {
-            currentBpm = newBpm;
-            bpmLabel.setText(juce::String((int)newBpm) + " BPM", juce::dontSendNotification);
+            // 表示 (小数 1 桁) と実際の値をそろえる (119.63 を 119.6 と表示して違う値で鳴らさない)
+            newBpm = std::round(newBpm * 10.0) / 10.0;
+            // 表示は setBpm と同じ形式 (整数へ切り捨てると、実際に設定される 119.6 等と
+            // 表示の 119 が食い違っていた)
+            setBpm(newBpm);
             if (onBpmChanged) onBpmChanged(newBpm);
         };
 
@@ -473,7 +476,7 @@ TransportBar::TransportBar()
             currentBpm = newBpm;
             if (onBpmChanged) onBpmChanged(newBpm);
         }
-        bpmLabel.setText(juce::String(currentBpm, 1) + " BPM", juce::dontSendNotification);
+        setBpm(currentBpm);   // 他の場所と同じ表示形式 (整数なら "120 BPM")
     };
     styleLabel(barsBeatLabel, "1 | 1 | 000", 14.0f, true);
     styleLabel(timeLabel,     "00:00:000",   11.5f);
