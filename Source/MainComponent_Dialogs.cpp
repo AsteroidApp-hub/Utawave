@@ -152,8 +152,8 @@ void MainComponent::importAudioFilesAtDrop(const juce::Array<juce::File>& source
         if (targetTrack)
         {
             // 既存トラックの Lane 0 のドロップ位置へ (頭固定にせずドロップ位置を尊重)
+            // 既存トラックのフェーダーは書き換えない (音量の自動調整は新しいトラックだけ)
             targetTrack->addClipToLane0(it.file, juce::jmax(0.0, dropTime), it.dur);
-            if (it.hasVol) targetTrack->setVolume(it.volDb);
             added = true;
         }
         else if (Track* t = trackManager.addTrack(it.name, it.stereo))
@@ -430,16 +430,27 @@ void MainComponent::placeImportedAudioFiles(const juce::Array<juce::File>& audio
     // ── 配置フェーズ (メッセージスレッド) ──
     // インポートしたクリップは常にプロジェクト先頭 (再生バー 0 秒) に配置する。
     // 歌い手用途では「カラオケ音源を頭から並べる」が定番フローのため。
+    // 選択中のトラックへ置くのは 1 ファイルで、そのトラックの先頭が空いている時だけ。
+    // 埋まっているとテイクレーンに入り (採用するまで鳴らない)、読み込んだのに音が出ない。
+    // それ以外 (複数ファイル / 先頭に音声がある) は 1 ファイルずつ新しいトラックへ。
+    // 音量の自動調整は新しいトラックにだけかける (既存トラックのフェーダーを書き換えない)
     const double dropTime = 0.0;
     bool added = false;
     for (auto& it : items)
     {
-        Track* t = (selectedTrackIndex >= 0
+        Track* t = (items.size() == 1 && selectedTrackIndex >= 0
                     && selectedTrackIndex < trackManager.getTrackCount())
                    ? trackManager.getTrack(selectedTrackIndex) : nullptr;
-        if (!t || t->isClickTrack() || t->isFolderTrack() || t->isAppCaptureTrack() || t->isMidiTrack())
-            t = trackManager.addTrack(it.name, it.stereo);
-        if (t)
+        if (t != nullptr && (t->isClickTrack() || t->isFolderTrack() || t->isAppCaptureTrack()
+                             || t->isMidiTrack()
+                             || (t->getLane(0) != nullptr && t->getLane(0)->overlaps(dropTime, dropTime + it.dur))))
+            t = nullptr;
+        if (t != nullptr)
+        {
+            t->addClipToLane0(it.file, dropTime, it.dur);
+            added = true;
+        }
+        else if ((t = trackManager.addTrack(it.name, it.stereo)) != nullptr)
         {
             t->addClip(it.file, dropTime, it.dur);
             if (it.hasVol) t->setVolume(it.volDb);   // ラウドネス調整 (変換時に測定済み)
