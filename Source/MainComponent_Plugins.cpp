@@ -497,11 +497,6 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
     if (playheadInClip < 0.0 || playheadInClip > clip->getDuration())
         playheadInClip = 0.0;
 
-    // プレビュー用にトラック index を取得 (内蔵シンセは track index ベース)
-    int trackIdx = -1;
-    for (int i = 0; i < trackManager.getTrackCount(); ++i)
-        if (trackManager.getTrack(i) == track) { trackIdx = i; break; }
-
     auto* win = new PianoRollWindow(
         *clip, *track, bpm,
         playheadInClip,
@@ -516,9 +511,14 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
             midiEditedSincePlay = true;   // 再生中なら定期処理で再生用のデータへ反映する
             timelineView.repaint();
         },
-        [this, trackIdx](int note, float vel, bool isOn)
+        [this, track](int note, float vel, bool isOn)
         {
+            // 内蔵シンセは track index で引くので、鳴らす時点の index を求める (開いている間に
+            // 並べ替え・途中へのトラック追加があると、開いた時点の index は別トラックを指す)。
+            // track は比較にだけ使う (トラック削除時はこの窓が先に閉じる)
+            const int trackIdx = trackManager.indexOf(track);
             if (trackIdx < 0) return;
+            if (isOn) audioEngine.ensureLiveMidiTargetPrepared(trackManager, trackIdx);
             audioEngine.previewMidiNote(trackIdx, note, vel, isOn);
         },
         [this, clip](double secsInClip)

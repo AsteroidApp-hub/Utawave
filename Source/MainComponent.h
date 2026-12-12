@@ -590,6 +590,8 @@ private:
     // トラックの並び・再生レーン (テイクのソロ) が変わったかを見るための控え (Track*, レーン)
     std::vector<std::pair<const Track*, int>> lastPlayLanes;
     bool playLanesChanged();
+    // 主選択 index の付け直し用に、前回のトラックの並びを控える (比較にだけ使う)
+    std::vector<const Track*> lastTrackOrder;
     bool applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d);
     void startPendingPluginRestores();       // 読み込み完了後に非同期復元を開始
     void processNextPendingPluginRestore();  // 1 件生成して次を予約

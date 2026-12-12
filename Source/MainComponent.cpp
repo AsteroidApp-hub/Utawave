@@ -128,6 +128,17 @@ MainComponent::MainComponent()
     // Track management
     auto refreshTracks = [this]
     {
+        // 主選択 (インポート先・Shift+M 等のキー操作の対象) は index で持つので、トラックの
+        // 途中追加や並べ替えでずれた分を同じトラックへ付け直す (消えたトラックなら -1)
+        {
+            const Track* sel = (selectedTrackIndex >= 0 && selectedTrackIndex < (int) lastTrackOrder.size())
+                                   ? lastTrackOrder[(size_t) selectedTrackIndex] : nullptr;
+            lastTrackOrder.clear();
+            for (int i = 0; i < trackManager.getTrackCount(); ++i)
+                lastTrackOrder.push_back(trackManager.getTrack(i));
+            if (sel != nullptr)
+                selectedTrackIndex = trackManager.indexOf(sel);
+        }
         trackHeaderPanel.refresh();
         timelineView.refresh();
         statusBar.setTrackCount(trackManager.getTrackCount());

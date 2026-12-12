@@ -598,6 +598,22 @@ void TrackHeaderPanel::refresh()
         return;
     }
 
+    // 選択は index で持つので、トラックの途中追加や並べ替えでずれた分を同じトラックへ付け直す
+    // (旧ポインタは比較にだけ使う。消えたトラックの選択は外れる)
+    {
+        auto newIndexOf = [&current, this](int oldIdx) -> int
+        {
+            if (oldIdx < 0 || oldIdx >= (int) displayedTracks.size()) return -1;
+            auto it = std::find(current.begin(), current.end(), displayedTracks[(size_t) oldIdx]);
+            return it == current.end() ? -1 : (int) (it - current.begin());
+        };
+        std::set<int> remapped;
+        for (int i : selectedIndices)
+            if (const int j = newIndexOf(i); j >= 0) remapped.insert(j);
+        selectedIndices = std::move(remapped);
+        selectionAnchor = newIndexOf(selectionAnchor);
+    }
+
     displayedTracks = current;
 
     headerViews.clear();
