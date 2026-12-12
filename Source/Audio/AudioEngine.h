@@ -93,7 +93,7 @@ public:
         isRecordingActive.store(active);
         recordingStartSecs.store(startSecs);
         recordingWriteFromSecs.store(writeFromSecs >= 0.0 ? writeFromSecs : startSecs);
-        if (active) recordedSamples.store(0);
+        if (active) { recordedSamples.store(0); recPeak.store(0.0f); }
     }
 
     // 直前に setRecordingActive(true) されてから recordingTarget に
@@ -102,6 +102,8 @@ public:
 
     // 書き込みバッファが一杯で捨てたブロック数 (ディスクが追いつかない時)。増えるだけの累計
     int getRecordingDroppedBlocks() const { return recDroppedBlocks.load(); }
+    // 今の録音で入力に来た音の最大値 (無音のまま録ったことを知らせる用)
+    float getRecordingPeak() const { return recPeak.load(); }
     int getRetroDroppedBlocks()     const { return retroDroppedBlocks.load(); }
 
     // 再生中に編集された音量カーブを音声処理へ反映する (message thread・タイマーから呼ぶ)
@@ -760,6 +762,7 @@ private:
     // setRecordingActive(true) 以降に recordingTarget へ書き込んだサンプル累計
     std::atomic<juce::int64>                      recordedSamples       { 0 };
     std::atomic<int>                              recDroppedBlocks      { 0 };
+    std::atomic<float>                            recPeak               { 0.0f };
     std::atomic<int>                              retroDroppedBlocks    { 0 };
     std::atomic<juce::uint32>                     callbackCount         { 0 };
 

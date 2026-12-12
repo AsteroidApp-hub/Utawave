@@ -2061,6 +2061,28 @@ void MainComponent::startRecording()
         return;
     }
 
+    // 録音するトラックの入力が今の機器にあるか確かめる (機器を替えた後などに無い入力を選んでいると、
+    // 黙って別のチャンネルを録ってしまう)
+    {
+        const int numInputs = audioEngine.getNumInputChannels();
+        juce::StringArray missing;
+        for (int i = 0; i < trackManager.getTrackCount(); ++i)
+            if (auto* t = trackManager.getTrack(i); t != nullptr && t->isRecArmed() && ! t->isMidiTrack()
+                                                    && ! t->isFolderTrack() && ! t->isAppCaptureTrack()
+                                                    && t->getInputChannel() >= numInputs)
+                missing.add(t->getName());
+        if (! missing.isEmpty())
+        {
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                .withIconType(juce::MessageBoxIconType::WarningIcon)
+                .withTitle(tr(u8"録音を開始できません"))
+                .withMessage(tr(u8"次のトラックの入力が、今のオーディオ機器にありません。\nトラックの入力 (In:) を選び直してください。\n\n")
+                             + missing.joinIntoString("\n"))
+                .withButton("OK", 0), nullptr);
+            return;
+        }
+    }
+
     // 録音開始位置 = 現在の再生位置
     const double recStart = audioEngine.getCurrentPositionSeconds();
 
@@ -2068,9 +2090,16 @@ void MainComponent::startRecording()
     // 再生中のパンチインでは巻き戻さずその場から書き出し開始。
     const bool fromStop  = !isPlaying;
     const int    cBars   = fromStop ? appSettings.countInBars : 0;
-    const int    bpb     = juce::jmax(1, appSettings.meterNumerator);
-    const double secsPerBeat = 60.0 / juce::jmax(1.0, bpm);
-    const double countInDur = cBars * bpb * secsPerBeat;
+    // カウントイン = 録音位置の手前 N 小節ぶん。途中のテンポ/拍子の変化を反映するため、
+    // 曲頭のテンポ/拍子ではなくルーラーの小節位置から長さを取る (曲頭より前は 0 で頭打ち)
+    double countInDur = 0.0;
+    if (cBars > 0)
+    {
+        const auto& ruler = timelineView.getRuler();
+        const int bar = ruler.barAtTime(recStart);
+        countInDur = bar - cBars >= 1 ? ruler.barStartSecs(bar) - ruler.barStartSecs(bar - cBars)
+                                      : recStart;
+    }
     const double preRollDur = fromStop ? juce::jmax(0.0, appSettings.preRollSecs) : 0.0;
 
     const double playFrom   = juce::jmax(0.0, recStart - countInDur - preRollDur);
@@ -2233,8 +2262,13 @@ void MainComponent::stopRecording(bool takesOnly)
     if (!isRecording) return;
 
     double stopPos = audioEngine.getCurrentPositionSeconds();
+    const bool hadAudioRecording = recordingMgr.isRecording();
     recordingMgr.stopRecording(stopPos, takesOnly);
     showRecordingProblemIfAny();
+    // 入力がずっと無音だった (マイクの使用許可が無い / 入力の選択違い) 録音を知らせる
+    if (hadAudioRecording && audioEngine.getRecordedSampleCount() > (juce::int64) audioEngine.getSampleRate()
+        && audioEngine.getRecordingPeak() < 1.0e-4f)
+        statusBar.setMessage(tr(u8"録音した音が無音でした。マイクの使用許可と、トラックの入力 (In:) を確認してください"), 12000);
     // MIDI 録音の確定 (テイクレーンが無いので takesOnly = Q リテイクの「テイクを残す」でも
     // 破棄する。残す先が無く、次の録り直しの重なり置換で消える運命のクリップを置かない)
     finalizeMidiRecording(stopPos, /*discard*/ takesOnly);

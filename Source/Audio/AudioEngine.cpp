@@ -4018,6 +4018,12 @@ void AudioEngine::processAudioSegment(
 
                 if (tgt.liveBuffer != nullptr)
                     tgt.liveBuffer->pushSamples(inputChannelData[chL], numSamples);
+                if (recPeak.load(std::memory_order_relaxed) < 1.0e-3f)   // 音が来たと分かれば以降は測らない
+                {
+                    const auto r = juce::FloatVectorOperations::findMinAndMax(inputChannelData[chL], numSamples);
+                    const float peak = juce::jmax(std::abs(r.getStart()), std::abs(r.getEnd()));
+                    if (peak > recPeak.load(std::memory_order_relaxed)) recPeak.store(peak, std::memory_order_relaxed);
+                }
             }
             // 全ターゲット同じ numSamples なので 1 度だけ加算 (ループ録音尺算出用)
             recordedSamples.fetch_add(numSamples);
