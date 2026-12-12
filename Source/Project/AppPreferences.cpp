@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "AppPreferences.h"
+#include <cmath>
 
 bool AppPreferences::adsCompiledIn()
 {
@@ -49,6 +50,9 @@ juce::File AppPreferences::getStoreFile()
     return root.getChildFile("app_prefs.xml");
 }
 
+// "nan" / "inf" も数値として読めてしまう (jlimit は NaN を素通しする) ので既定値へ戻す
+static double finiteOr(double v, double def) { return std::isfinite(v) ? v : def; }
+
 AppPreferences AppPreferences::load()
 {
     AppPreferences p;
@@ -62,7 +66,7 @@ AppPreferences AppPreferences::load()
             xml->getIntAttribute("pianoRollVelocityH", p.pianoRollVelocityH));
         p.recLatencyAutoComp = xml->getBoolAttribute("recLatencyAutoComp", p.recLatencyAutoComp);
         p.recLatencyManualMs = juce::jlimit(-300.0, 300.0,
-            xml->getDoubleAttribute("recLatencyManualMs", p.recLatencyManualMs));
+            finiteOr(xml->getDoubleAttribute("recLatencyManualMs", p.recLatencyManualMs), p.recLatencyManualMs));
         p.retakeKeepsTake    = xml->getBoolAttribute("retakeKeepsTake", p.retakeKeepsTake);
         p.swipeComping       = xml->getBoolAttribute("swipeComping", p.swipeComping);
         p.highlightUsedTakes = xml->getBoolAttribute("highlightUsedTakes", p.highlightUsedTakes);
@@ -73,7 +77,7 @@ AppPreferences AppPreferences::load()
         p.enableFolderTracks = xml->getBoolAttribute("enableFolderTracks", p.enableFolderTracks);
         p.showFolderPanRev   = xml->getBoolAttribute("showFolderPanRev", p.showFolderPanRev);
         p.showExportCompleteDialog = xml->getBoolAttribute("showExportCompleteDialog", p.showExportCompleteDialog);
-        p.lastProjectSampleRate = xml->getDoubleAttribute("lastProjectSampleRate", p.lastProjectSampleRate);
+        p.lastProjectSampleRate = finiteOr(xml->getDoubleAttribute("lastProjectSampleRate", p.lastProjectSampleRate), p.lastProjectSampleRate);
         p.lastProjectBitDepth   = xml->getIntAttribute("lastProjectBitDepth", p.lastProjectBitDepth);
         p.lastProjectLocation   = xml->getStringAttribute("lastProjectLocation", p.lastProjectLocation);
         p.diskStreaming      = xml->getBoolAttribute("diskStreaming", p.diskStreaming);
@@ -89,7 +93,7 @@ AppPreferences AppPreferences::load()
         p.lyricsWindowState  = xml->getStringAttribute("lyricsWindowState", p.lyricsWindowState);
         p.araEditorWindowState = xml->getStringAttribute("araEditorWindowState", p.araEditorWindowState);
         p.uiScale            = juce::jlimit(minUiScale, maxUiScale,
-            xml->getDoubleAttribute("uiScale", p.uiScale));
+            finiteOr(xml->getDoubleAttribute("uiScale", p.uiScale), p.uiScale));
         p.uiScaleUserSet     = xml->getBoolAttribute("uiScaleUserSet", p.uiScaleUserSet);
     }
     return p;

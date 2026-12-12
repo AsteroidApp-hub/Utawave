@@ -77,6 +77,17 @@ public:
                    "boundary -300 passes through");
         }
 
+        beginTest("load rejects nan / inf numbers (jlimit lets NaN through)");
+        {
+            const AppPreferences def;
+            writeStore("recLatencyManualMs=\"nan\" uiScale=\"inf\" lastProjectSampleRate=\"nan\"");
+            const auto p = AppPreferences::load();
+            expect(std::isfinite(p.recLatencyManualMs) && approxEq(p.recLatencyManualMs, def.recLatencyManualMs),
+                   "nan latency offset falls back to default");
+            expect(std::isfinite(p.uiScale), "inf ui scale stays finite");
+            expect(std::isfinite(p.lastProjectSampleRate), "nan last sample rate falls back");
+        }
+
         beginTest("load falls back to defaults when attributes are missing");
         {
             const AppPreferences def {};
