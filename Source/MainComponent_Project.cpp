@@ -12,6 +12,24 @@
 #include "VST/PluginChain.h"
 #include "Audio/SampleRateCheck.h"
 
+namespace
+{
+// ARA の編集データ (Melodyne の修正等) の保存先: <プロジェクトフォルダ>/ARA/<プロジェクト名>/。
+// 以前は ARA/ 直下だったが、別名で保存で同じフォルダに置いた別のプロジェクトを保存すると、
+// 「書かなかった保存データ = 使っていない分」として相手の編集データを消していた
+juce::File araArchiveDir(const juce::File& projectFile)
+{
+    return projectFile.getParentDirectory().getChildFile("ARA")
+               .getChildFile(juce::File::createLegalFileName(projectFile.getFileNameWithoutExtension()));
+}
+// 読み込みはプロジェクト別のフォルダが無ければ旧配置 (ARA/ 直下) から読む (既存プロジェクト用)
+juce::File araArchiveDirForLoad(const juce::File& projectFile)
+{
+    const auto d = araArchiveDir(projectFile);
+    return d.isDirectory() ? d : projectFile.getParentDirectory().getChildFile("ARA");
+}
+}
+
 // ── 自動保存 / 世代バックアップ ──────────────────────────────────────
 juce::File MainComponent::getBackupDir() const
 {
@@ -95,7 +113,7 @@ void MainComponent::performAutoSave()
         // 「保存済み」扱いにすると、閉じる時の確認が出ないまま編集が消える
         const bool savedProject = ProjectManager::save(currentProjectFile, s);
         const bool savedAra = savedProject
-            && araHost.saveArchives(currentProjectFile.getParentDirectory().getChildFile("ARA"));
+            && araHost.saveArchives(araArchiveDir(currentProjectFile));
         if (savedProject && savedAra)
             clearProjectDirty();
         savedAny = savedAny || savedProject;
@@ -133,6 +151,10 @@ void MainComponent::offerAutoSaveRecoveryIfNeeded(const juce::File& projectFile)
                 if (loadProjectFrom(newest, /*isRecovery=*/true))
                 {
                     currentProjectFile = projectFile;
+                    // ARA の編集データはバックアップ (Backup/ 内) の横には無いので、本来の
+                    // プロジェクトの分を読み直す。読まずに保存すると、保存が「使っていない分」と
+                    // みなして Melodyne 等の編集データを消してしまう
+                    araHost.loadArchives(araArchiveDirForLoad(projectFile));
                     saveProjectTo(projectFile, /*announce=*/false);  // 復旧の内部保存は通知しない
                     restartAutoSaveTimer();
                 }
@@ -293,7 +315,7 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
     currentProjectFile = f;
     clearProjectDirty();
     // ARA の編集データ (Melodyne の修正等) を ARA/ フォルダへ保存
-    if (! araHost.saveArchives(f.getParentDirectory().getChildFile("ARA")))
+    if (! araHost.saveArchives(araArchiveDir(f)))
         statusBar.setMessage(tr(u8"ARA の編集データの保存に失敗しました"), 5000);
     // 世代バックアップは履歴として残す（手動保存で本体の更新時刻が最新になるため、
     // 次回起動の復旧プロンプトは出ない）。
@@ -386,7 +408,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     currentProjectFile = f;
     clearProjectDirty();
     // ARA の編集データ (Melodyne の修正等) は次の sync でドキュメントを作る時に流し込む
-    araHost.loadArchives(f.getParentDirectory().getChildFile("ARA"));
+    araHost.loadArchives(araArchiveDirForLoad(f));
 
     // UI と AudioEngine に反映
     toolbar.setBpm(bpm);
