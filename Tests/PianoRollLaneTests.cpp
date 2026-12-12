@@ -214,6 +214,27 @@ public:
             expect(rem < 1e-6, "moved cursor is snapped to the grid");
         }
 
+        // (6b) ステップ入力がクリップ末尾に着いたら、クリップを延ばして置き続ける
+        // (旧実装は末尾で捨てていて、1 小節のクリップだと 2 小節目以降を入力できなかった)
+        {
+            MidiClip clip(0.0, 2.0);              // 1 小節 @120bpm
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.setStepModeForTests(true);
+            const int n = 24;                     // 既定 1/16 = 0.125s → 3.0s ぶん
+            for (int i = 0; i < n; ++i)
+            {
+                ed.handleStepInputMidi(60 + (i % 12), 0.8f, true);
+                ed.handleStepInputMidi(60 + (i % 12), 0.0f, false);
+            }
+            int notesIn = 0;
+            const auto& seq = clip.getSequence();
+            for (int i = 0; i < seq.getNumEvents(); ++i)
+                if (seq.getEventPointer(i)->message.isNoteOn()) ++notesIn;
+            expect(notesIn == n, "every step-input note is placed (none dropped at the clip end)");
+            expect(clip.getDuration() >= 4.0 - 1e-6, "clip grows to the next bar boundary");
+        }
+
         // (7) Cmd+Option = GRID を一時解除したフリー描画 (Cmd のみはグリッドへスナップ)
         {
             const auto cmdOnly = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier

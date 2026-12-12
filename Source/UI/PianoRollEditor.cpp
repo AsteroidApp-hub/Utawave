@@ -2897,16 +2897,18 @@ void PianoRollEditor::handleStepInputMidi(int note, float velocity, bool isOn)
     }
     stepHeldKeys.insert(note);
 
-    // クリップ末尾より先には置けない (advance の対称性のため held には積んだままにする)
-    if (clipLen > 0.0 && stepChordPos >= clipLen - 1e-9)
-        return;
-
     snapshotForUndo();
+    // クリップ末尾に着いたら、複製/貼り付けと同じくクリップを次の小節境界まで延ばして置き続ける
+    // (旧実装は末尾で何も言わずに捨てていた。ダブルクリックで作る 1 小節のクリップだと
+    //  2 小節目以降のメロディが入力できなかった)
+    juce::ignoreUnused(clipLen);
+    extendClipToFit(stepChordPos + len);
+    const double newClipLen = clip.getDuration();
     Note n;
     n.pitch       = juce::jlimit(0, 127, note);
     n.velocity    = juce::jlimit(0.05f, 1.0f, velocity);
     n.startSec    = stepChordPos;
-    n.durationSec = juce::jmax(0.01, (clipLen > 0.0) ? juce::jmin(len, clipLen - stepChordPos) : len);
+    n.durationSec = juce::jmax(0.01, (newClipLen > 0.0) ? juce::jmin(len, newClipLen - stepChordPos) : len);
     notes.push_back(n);
     selected.insert((int) notes.size() - 1);
     writeNotesToClip();
