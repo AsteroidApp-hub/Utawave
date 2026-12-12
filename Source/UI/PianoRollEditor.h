@@ -192,6 +192,7 @@ private:
     void copySelected();
     void cutSelected();
     void pasteAtPlayhead();
+    void extendClipToFit(double noteEndSec);
     void nudgeSelected(double secs, int semis);
     void legatoSelected();  // L: 選択ノートを次のノートの開始位置まで伸ばす (レガート)
     void quantizeSelected(); // Q: 選択ノート (未選択なら全ノート) の開始を GRID にスナップ

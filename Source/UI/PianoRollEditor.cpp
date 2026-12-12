@@ -1562,17 +1562,26 @@ void PianoRollEditor::pasteAtPlayhead()
 {
     if (clipboard.empty()) return;
     snapshotForUndo();
-    // 既存ノートの末尾 + 0.05 を起点に配置 (シンプル運用)
+    // 再生バーがクリップ内にあればそこへ、無ければ既存ノートの末尾の後ろへ置く
+    const double clipLen = clip.getDuration();
     double base = 0.0;
-    for (auto& n : notes) base = juce::jmax(base, n.startSec + n.durationSec);
+    if (playheadSec >= 0.0 && playheadSec < clipLen)
+        base = playheadSec;
+    else
+        for (auto& n : notes) base = juce::jmax(base, n.startSec + n.durationSec);
     selected.clear();
+    double maxEnd = 0.0;
     for (auto& src : clipboard)
     {
         Note nn = src;
         nn.startSec = (src.startSec - clipboardMinStart) + base;
+        maxEnd = juce::jmax(maxEnd, nn.startSec + nn.durationSec);
         notes.push_back(nn);
         selected.insert((int) notes.size() - 1);
     }
+    // クリップ末尾を越えたらクリップを延ばす (越えたノートは表示も再生もされず、貼り付けても
+    // 何も起きないように見えていた。複製と同じく次の小節境界まで)
+    extendClipToFit(maxEnd);
     writeNotesToClip();
     repaint();
 }
@@ -1646,6 +1655,19 @@ void PianoRollEditor::legatoSelected()
 // Cmd+D: 選択ノートを「選択スパン (先頭〜末尾)」分だけ後ろへずらして複製する。
 // GRID オン時はスパンをグリッド倍数へ切り上げ、複製が拍に乗るようにする。
 // 複製後は複製側を選択 (連打で繰り返し並べられる)
+// ノートの終端 (クリップ相対秒) がクリップ末尾を越えるなら、クリップを次の小節境界まで延ばす。
+// クリップ範囲は常に小節単位の不変条件を守るため、タイムライン絶対時間で 4/4 (エディタの小節番号
+// 描画と同じ前提) の小節境界へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
+void PianoRollEditor::extendClipToFit(double noteEndSec)
+{
+    const double clipLen = clip.getDuration();
+    if (clipLen <= 0.0 || noteEndSec <= clipLen + 1e-9) return;
+    const double barSecs = 4.0 * 60.0 / juce::jmax(1.0, bpm);
+    const double absEnd  = clip.getStartPosition() + noteEndSec;
+    const double newDur  = std::ceil(absEnd / barSecs - 1e-9) * barSecs - clip.getStartPosition();
+    clip.setDuration(juce::jmax(newDur, clipLen));
+}
+
 void PianoRollEditor::duplicateSelected()
 {
     if (selected.empty()) return;
@@ -1681,15 +1703,7 @@ void PianoRollEditor::duplicateSelected()
     // 破棄していて「複製すると短いノートになる」不具合だった)。クリップ範囲は常に小節単位の
     // 不変条件を守るため、タイムライン絶対時間で次の小節境界 (4/4・エディタの小節番号描画と
     // 同じ前提) へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
-    const double clipLen = clip.getDuration();
-    if (clipLen > 0.0 && maxCopyEnd > clipLen + 1e-9)
-    {
-        const double barSecs = 4.0 * 60.0 / juce::jmax(1.0, bpm);
-        const double absEnd  = clip.getStartPosition() + maxCopyEnd;
-        const double newDur  = std::ceil(absEnd / barSecs - 1e-9) * barSecs
-                               - clip.getStartPosition();
-        clip.setDuration(juce::jmax(newDur, clipLen));
-    }
+    extendClipToFit(maxCopyEnd);
     selected = std::move(newSel);
     writeNotesToClip();
     repaint();

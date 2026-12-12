@@ -350,6 +350,32 @@ public:
             expect(foundShifted, "duplicate places copies one span later");
         }
 
+        // 貼り付け (Cmd+V): 再生バーがクリップ内ならそこへ。末尾を越えたらクリップを延ばす
+        // (旧実装は常に既存ノートの後ろへ置き、クリップ外の見えない・鳴らないノートになっていた)
+        {
+            const auto cmdC = juce::KeyPress('C', juce::ModifierKeys(juce::ModifierKeys::commandModifier), 0);
+            const auto cmdV = juce::KeyPress('V', juce::ModifierKeys(juce::ModifierKeys::commandModifier), 0);
+            MidiClip clip(0.0, 2.0);          // 1 小節 @120bpm
+            putNote(clip, 60, 0.0, 0.5);
+            putNote(clip, 64, 1.0, 1.0);      // 末尾 2.0 まで
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.keyPressed(cmdA);
+            ed.keyPressed(cmdC);
+            ed.keyPressed(cmdV);              // 再生バー未設定 → 末尾 2.0 の後ろへ = クリップ外
+            auto ns = readNotes(clip);
+            expect((int) ns.size() == 4, "paste adds the copied notes");
+            expect(clip.getDuration() >= 4.0 - 1e-6, "clip grows to the next bar so pasted notes stay inside");
+
+            ed.setPlayheadPosition(0.5);      // クリップ内の再生バー位置へ
+            ed.keyPressed(cmdV);
+            ns = readNotes(clip);
+            bool atPlayhead = false;
+            for (const auto& n : ns)
+                if (n.pitch == 60 && std::abs(n.start - 0.5) < 1e-6) atPlayhead = true;
+            expect(atPlayhead, "paste goes to the playhead when it is inside the clip");
+        }
+
         // 複製 (単一ノート・同一ピッチ隣接): 複製が元と同じ長さを保つ
         // (span == dur で複製の note-on が元の note-off と同時刻になるケース)
         {
