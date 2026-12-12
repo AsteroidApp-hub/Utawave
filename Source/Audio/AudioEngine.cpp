@@ -1048,16 +1048,10 @@ void AudioEngine::preparePlayback(TrackManager& tm)
             {
                 auto* clip = tr->getMidiClip(ci);
                 if (!clip) continue;
-                const double clipStart = clip->getStartPosition();
-                const auto& seq = clip->getSequence();
-                for (int i = 0; i < seq.getNumEvents(); ++i)
-                {
-                    auto msg = seq.getEventPointer(i)->message;
-                    msg.setTimeStamp(msg.getTimeStamp() + clipStart);
-                    mp.events.push_back(msg);
-                }
+                clip->appendPlayableEvents(mp.events, clip->getStartPosition());
             }
-            std::sort(mp.events.begin(), mp.events.end(),
+            // stable: 同じ時刻の note-on と note-off (長さ 0 のノート) の順序を保つ
+            std::stable_sort(mp.events.begin(), mp.events.end(),
                       [](const juce::MidiMessage& a, const juce::MidiMessage& b)
                       { return a.getTimeStamp() < b.getTimeStamp(); });
             // 初期トランスポーズ値を記録（最初のブロックで差分検知させない）

@@ -41,6 +41,37 @@ public:
 
     void runTest() override
     {
+        beginTest("appendPlayableEvents: only what is inside the clip sounds");
+        {
+            MidiClip c(10.0, 2.0);
+            auto add = [&c](int note, double on, double off)
+            {
+                auto a = juce::MidiMessage::noteOn(1, note, (juce::uint8) 100); a.setTimeStamp(on);
+                auto b = juce::MidiMessage::noteOff(1, note);                   b.setTimeStamp(off);
+                c.getSequence().addEvent(a);
+                c.getSequence().addEvent(b);
+            };
+            add(60, 0.5, 1.0);    // 中
+            add(62, 1.5, 3.0);    // 終わりをまたぐ → 2.0 で止める
+            add(64, 2.5, 3.0);    // 外 (右端を縮めて隠れた)
+            add(65, -1.0, 0.5);   // 外 (左端を縮めて隠れた)
+            auto cc = juce::MidiMessage::controllerEvent(1, 1, 64); cc.setTimeStamp(2.2);
+            c.getSequence().addEvent(cc);
+            c.getSequence().updateMatchedPairs();
+
+            std::vector<juce::MidiMessage> out;
+            c.appendPlayableEvents(out, c.getStartPosition());
+            expectEquals((int) out.size(), 4, "two notes, on and off each");
+            int on62 = -1, off62 = -1;
+            for (int i = 0; i < (int) out.size(); ++i)
+            {
+                expect(out[(size_t) i].getNoteNumber() == 60 || out[(size_t) i].getNoteNumber() == 62, "only the visible notes");
+                if (out[(size_t) i].getNoteNumber() == 62) (out[(size_t) i].isNoteOn() ? on62 : off62) = i;
+            }
+            expect(on62 >= 0 && off62 > on62, "note-off follows its note-on");
+            if (off62 >= 0) expect(std::abs(out[(size_t) off62].getTimeStamp() - 12.0) < 1.0e-9, "stopped at the clip end");
+        }
+
         testTranspose();
         testTransposeClampAndNonNote();
         testScaleVelocity();

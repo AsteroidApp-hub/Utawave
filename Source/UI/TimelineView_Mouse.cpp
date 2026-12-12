@@ -225,6 +225,7 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
                 midiResizeLeft      = mh.leftEdge;
                 midiResizeOrigStart = mh.clip->getStartPosition();
                 midiResizeOrigEnd   = mh.clip->getEndPosition();
+                midiResizeOrigSeq   = mh.clip->getSequence();
                 return;
             }
             // ヘッダ → 移動ドラッグ開始
@@ -836,6 +837,12 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
             newStart = juce::jlimit(0.0, midiResizeOrigEnd - minSize, newStart);
             resizingMidiClip->setStartPosition(newStart);
             resizingMidiClip->setDuration(midiResizeOrigEnd - newStart);
+            // ノートの時刻はクリップ先頭からの秒なので、先頭が動いた分だけ逆にずらして
+            // タイムライン上の位置を保つ (前へはみ出したノートは鳴らさず、左端を戻すと元に戻る)
+            auto& seq = resizingMidiClip->getSequence();
+            seq = midiResizeOrigSeq;
+            seq.addTimeToMessages(midiResizeOrigStart - newStart);
+            seq.updateMatchedPairs();
         }
         else
         {
@@ -1297,6 +1304,15 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
             undoManager->perform(new EditActions::MidiClipPropertyAction(
                 clip, oldStart, oldDur, newStart, newDur,
                 [this] { if (editChangeCb) editChangeCb(); repaint(); }));
+            if (newStart != oldStart)   // 左端: ノートの時刻の付け替えも同じ Undo に積む
+                undoManager->perform(new EditActions::MidiSequenceAction(
+                    clip, midiResizeOrigSeq, clip->getSequence(),
+                    [this](MidiClip* c)
+                    {
+                        if (onMidiClipContentChanged) onMidiClipContentChanged(c);
+                        if (editChangeCb) editChangeCb();
+                        repaint();
+                    }));
         }
         else if (editChangeCb) editChangeCb();
         return;

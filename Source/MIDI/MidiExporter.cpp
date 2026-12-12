@@ -80,13 +80,13 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
         {
             const MidiClip* clip = track->getMidiClip(ci);
             if (clip == nullptr) continue;
-            const double clipStart = clip->getStartPosition();
             const int    channel1  = juce::jlimit(1, 16, clip->getChannel() + 1);  // 0-based → 1-based
-            const auto&  src       = clip->getSequence();
+            // 再生と同じく、クリップの範囲内のイベントだけ (はみ出したノートは終わりで止める)
+            std::vector<juce::MidiMessage> src;
+            clip->appendPlayableEvents(src, clip->getStartPosition());
 
-            for (int i = 0; i < src.getNumEvents(); ++i)
+            for (auto m : src)
             {
-                juce::MidiMessage m = src.getEventPointer(i)->message;  // コピーして加工
                 const bool playable = m.isNoteOnOrOff() || m.isPitchWheel() || m.isController()
                                    || m.isProgramChange() || m.isAftertouch() || m.isChannelPressure()
                                    || m.isSustainPedalOn() || m.isSustainPedalOff();
@@ -96,7 +96,7 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
                     m.setNoteNumber(juce::jlimit(0, 127, m.getNoteNumber() + transpose));
                 m.setChannel(channel1);  // クリップのチャンネルを尊重 (ch10 ドラム保持)
 
-                const double absSec = clipStart + m.getTimeStamp();
+                const double absSec = m.getTimeStamp();
                 m.setTimeStamp(secsToTicks(settings, absSec));
                 seq.addEvent(m);
 

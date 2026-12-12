@@ -31,6 +31,31 @@ public:
     juce::MidiMessageSequence&       getSequence()       { return sequence; }
     const juce::MidiMessageSequence& getSequence() const { return sequence; }
 
+    // 再生/書き出しで鳴らすイベント。クリップの範囲 [0, 尺) の外は鳴らさず、範囲内で始まって
+    // 外まで伸びるノートはクリップの終わりで止める (右端を縮めると見えないノートが鳴っていた)。
+    // timeOffset はタイムスタンプに足す値 (通常はクリップの開始位置)。ノートは on→off の順で並ぶ
+    void appendPlayableEvents(std::vector<juce::MidiMessage>& out, double timeOffset) const
+    {
+        juce::MidiMessageSequence seq(sequence);   // 対応関係を必ず付け直す (元は触らない)
+        seq.updateMatchedPairs();
+        for (int i = 0; i < seq.getNumEvents(); ++i)
+        {
+            const auto* ev = seq.getEventPointer(i);
+            auto m = ev->message;
+            const double t = m.getTimeStamp();
+            if (m.isNoteOff()) continue;                 // on 側でまとめて出す
+            if (t < 0.0 || t >= duration) continue;
+            m.setTimeStamp(t + timeOffset);
+            out.push_back(m);
+            if (! m.isNoteOn()) continue;
+            auto off = ev->noteOffObject != nullptr ? ev->noteOffObject->message
+                                                    : juce::MidiMessage::noteOff(m.getChannel(), m.getNoteNumber());
+            const double offT = ev->noteOffObject != nullptr ? juce::jmin(off.getTimeStamp(), duration) : duration;
+            off.setTimeStamp(juce::jmax(t, offT) + timeOffset);
+            out.push_back(off);
+        }
+    }
+
     // ── 編集機能 ──
     // 全ノートを半音単位で移調（範囲外は -127..127 にクランプ）
     void transposeSemitones(int semitones)
