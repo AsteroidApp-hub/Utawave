@@ -12,7 +12,10 @@
 class LiveRecordingBuffer
 {
 public:
-    static constexpr int maxPeaks       { 120000 };
+    // 録音中に表示できる長さ = maxPeaks * samplesPerPeak サンプル (48kHz で約 93 分・96kHz で約 46 分)。
+    // 以前は 120000 (96kHz で約 5 分) で、長めのテイクだと録音は続いているのに波形が途中で止まって
+    // 見えた。録音アームしたトラックだけが初回録音時に確保する (1 本 4MB)
+    static constexpr int maxPeaks       { 1 << 20 };
     static constexpr int samplesPerPeak { 256 };  // ~5.3ms @48kHz
 
     void reset()

@@ -675,6 +675,17 @@ public:
         expect(approxEq(buf.getDurationSeconds(48000.0), 4.0 * spp / 48000.0, 1e-9),
                "duration = peakCount * samplesPerPeak / sampleRate");
 
+        // 96kHz で 10 分のテイクも最後まで表示できる (旧上限 120000 ピーク = 約 5 分で止まっていた)
+        {
+            LiveRecordingBuffer longBuf;
+            longBuf.reset();
+            std::vector<float> chunk(1 << 16, 0.25f);
+            const long long total = 96000LL * 600;
+            for (long long done = 0; done < total; done += (long long) chunk.size())
+                longBuf.pushSamples(chunk.data(), (int) chunk.size());
+            expect(longBuf.getDurationSeconds(96000.0) > 599.0, "10 min @96k fits in the live buffer");
+        }
+
         // reset でクリア
         buf.reset();
         expect(buf.getPeakCount() == 0, "reset clears peaks");
