@@ -412,6 +412,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testLoopWrapFromOutside();
         testLoopIsSampleExact();
         testMidiNotesDoNotHang();
+        testClipsCoveredWhilePlaying();
+        testGainEnvelopeEditedWhilePlaying();
         testMonitorThroughInserts();
         testStoppedPluginPreview();
         testLiveMidiInput();
@@ -1622,6 +1624,58 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
                 runBlocks(c.engine, 31);
             }
         }
+    }
+
+    // 再生中のテイク採用/録音の確定でクリップが覆われて消える時、音声処理が読み終えるまで破棄しない
+    // (旧実装はその場で破棄しており、ASan が heap-use-after-free を検出した)
+    void testClipsCoveredWhilePlaying()
+    {
+        beginTest("clips covered by a new recording while playing are kept until the audio thread lets go");
+        auto wav = tempDir.getChildFile("covered.wav");
+        expect(writeMonoConstWav(wav, (int) (kSR * 6.0), 0.5f), "write wav");
+        Scene s;
+        auto* t = s.addConstTrack(wav, 4.0);
+        s.start(); s.engine.play();
+        runBlocks(s.engine, 20);
+
+        auto* nc = t->getLane(0)->addClip(wav, 0.0, 5.0, t->getFormatManager(), t->getThumbnailCache());
+        std::vector<std::unique_ptr<AudioClip>> removed;
+        t->trimAndCrossfadeOnLane0(nc, 0.0, 5.0, &removed);
+        expectEquals((int) removed.size(), 1, "the covered clip is handed over, not destroyed");
+        s.engine.deferClipDestruction(std::move(removed));
+        float p = 0.0f;
+        runBlocks(s.engine, 5, &p);
+        expectWithinAbsoluteError(p, 0.5f, 0.01f, "the old clip keeps sounding until the rebuild");
+        s.engine.invalidatePlayback();
+        runBlocks(s.engine, 10, &p);
+        expectWithinAbsoluteError(p, 0.5f, 0.01f, "the new clip takes over");
+    }
+
+    void testGainEnvelopeEditedWhilePlaying()
+    {
+        beginTest("gain envelope edited while playing is published as a copy");
+        auto wav = tempDir.getChildFile("env.wav");
+        expect(writeMonoConstWav(wav, (int) (kSR * 6.0), 0.5f), "write wav");
+        Scene s;
+        auto* t = s.addConstTrack(wav, 5.0);
+        s.start(); s.engine.play();
+        float p = 0.0f;
+        runBlocks(s.engine, 10, &p);
+        expectWithinAbsoluteError(p, 0.5f, 0.01f, "no envelope yet");
+
+        auto& pts = t->getLane(0)->clips.front()->getGainPointsRW();
+        for (int i = 0; i < 100; ++i) pts.push_back({ i * 0.05, -20.0f });
+        runBlocks(s.engine, 2, &p);
+        expectWithinAbsoluteError(p, 0.5f, 0.01f, "edits are not read directly");
+        s.engine.refreshGainEnvelopes();
+        runBlocks(s.engine, 2);
+        runBlocks(s.engine, 2, &p);
+        expectWithinAbsoluteError(p, 0.05f, 0.005f, "published");
+        pts.clear();
+        s.engine.refreshGainEnvelopes();
+        runBlocks(s.engine, 2);
+        runBlocks(s.engine, 2, &p);
+        expectWithinAbsoluteError(p, 0.5f, 0.01f, "cleared");
     }
 
     void testMidiNotesDoNotHang()

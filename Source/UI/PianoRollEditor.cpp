@@ -1374,6 +1374,7 @@ bool PianoRollEditor::keyPressed(const juce::KeyPress& k)
             if (pendingCommit) commitPendingUndoAction();
             // 共有 UndoManager の redo が AudioClip 編集を巻き戻した場合に備え、実際に
             // やり直したときだけタイムライン側の選択生ポインタをクリアしてもらう (UAF 防止)
+            if (externalUndoAllowed && ! externalUndoAllowed()) return true;
             if (externalUndoManager->redo() && externalUndoRedoCallback)
                 externalUndoRedoCallback();
         }
@@ -1396,6 +1397,7 @@ bool PianoRollEditor::keyPressed(const juce::KeyPress& k)
             if (pendingCommit) commitPendingUndoAction();
             // 共有 UndoManager の undo が AudioClip 編集を巻き戻した場合に備え、実際に
             // 巻き戻したときだけタイムライン側の選択生ポインタをクリアしてもらう (UAF 防止)
+            if (externalUndoAllowed && ! externalUndoAllowed()) return true;
             if (externalUndoManager->undo() && externalUndoRedoCallback)
                 externalUndoRedoCallback();
         }

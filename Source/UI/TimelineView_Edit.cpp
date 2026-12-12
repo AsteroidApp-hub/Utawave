@@ -146,6 +146,7 @@ void TimelineView::deleteSelectionRange()
                 EditActions::ClipState after = before;
                 after.startPos   = plan.rightStart;
                 after.fileOffset = before.fileOffset + plan.rightFileOffsetDelta;
+                after.gainPoints = AudioClip::trimmedEnvelope(before.gainPoints, plan.rightFileOffsetDelta);
                 after.duration   = plan.rightDuration;
                 after.fadeIn     = juce::jmin(0.010, plan.rightDuration * 0.5);
                 undoManager->perform(new EditActions::ClipsPropertyAction(
@@ -417,6 +418,7 @@ void TimelineView::copySelectedClips()
                     e.params.customColour = clip->hasCustomColour();
                     e.params.stretch      = clip->getStretch();
                     e.params.ara      = clip->getAra();
+                    e.params.copyCurvesFrom(*clip, interStart - origCS);
                     e.sourceTrack       = track;
                     e.sourceLane        = lane;
                     clipboard.push_back(e);
@@ -449,6 +451,7 @@ void TimelineView::copySelectedClips()
         e.params.customColour = r.clip->hasCustomColour();
         e.params.stretch      = r.clip->getStretch();
         e.params.ara      = r.clip->getAra();
+        e.params.copyCurvesFrom(*r.clip);
         e.sourceTrack       = r.track;
         e.sourceLane        = r.lane;
         clipboard.push_back(e);
@@ -540,6 +543,7 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
                 EditActions::ClipState after = before;
                 after.startPos   = plan.rightStart;
                 after.fileOffset = before.fileOffset + plan.rightFileOffsetDelta;
+                after.gainPoints = AudioClip::trimmedEnvelope(before.gainPoints, plan.rightFileOffsetDelta);
                 after.duration   = plan.rightDuration;
                 after.fadeIn     = (plan.rightFadeIn > 0.001) ? plan.rightFadeIn
                                                               : juce::jmin(before.fadeIn, plan.rightDuration * 0.5);
@@ -576,7 +580,7 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
         Track* targetTrack = nullptr;
         Lane*  targetLane  = nullptr;
         // 1) preferredTrack（選択中トラック）が指定されていればそこへ
-        if (preferredTrack && !preferredTrack->isClickTrack())
+        if (preferredTrack && !preferredTrack->isClickTrack() && !preferredTrack->isMidiTrack())
         {
             for (int i = 0; i < trackManager.getTrackCount(); ++i)
                 if (trackManager.getTrack(i) == preferredTrack)
@@ -603,7 +607,8 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
             for (int i = 0; i < trackManager.getTrackCount(); ++i)
             {
                 auto* t = trackManager.getTrack(i);
-                if (!t->isClickTrack()) { targetTrack = t; targetLane = t->getLane(0); break; }
+                if (!t->isClickTrack() && !t->isMidiTrack() && !t->isFolderTrack() && !t->isAppCaptureTrack())
+                { targetTrack = t; targetLane = t->getLane(0); break; }
             }
         }
         if (!targetTrack || !targetLane) continue;
@@ -661,6 +666,7 @@ void TimelineView::duplicateSelectedClips()
         p.customColour = c->hasCustomColour();
         p.stretch      = c->getStretch();
         p.ara      = c->getAra();
+        p.copyCurvesFrom(*c);
 
         if (undoManager)
         {
@@ -903,6 +909,8 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
     // ── Lane 0 の既存クリップで [trimT1, trimT2] と被る部分を分割/トリム/削除 ──
     auto& dstClips = dstLane->clips;
     std::vector<std::unique_ptr<AudioClip>> appended;
+    // 置き換えられて消えるクリップ。再生中の音声処理がまだ読んでいるので、ここでは破棄しない
+    std::vector<std::unique_ptr<AudioClip>> removed;
     for (auto it = dstClips.begin(); it != dstClips.end(); )
     {
         auto* clip = it->get();
@@ -921,6 +929,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
                                             && ce <= t2 + kXfade + 0.001);
             if (overlapsRange && containedInMargin)
             {
+                removed.push_back(std::move(*it));
                 it = dstClips.erase(it);
                 continue;
             }
@@ -930,6 +939,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
 
         if (cs >= trimT1 - 0.001 && ce <= trimT2 + 0.001)
         {
+            removed.push_back(std::move(*it));
             it = dstClips.erase(it);
             continue;
         }
@@ -938,6 +948,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
         {
             const double origOffset      = clip->getFileOffset();
             const float  origGain        = clip->getGain();
+            const double origFadeOut     = clip->getFadeOutSecs();
             const juce::String origName  = clip->getName();
             const juce::Colour origColour = clip->getColour();
             const bool   origHasCustomCol = clip->hasCustomColour();
@@ -955,6 +966,9 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             rightClip->setStretch(clip->getStretch());
             rightClip->setAra(clip->getAra());
             rightClip->setFadeInSecs(juce::jmin(kXfade, rightClip->getDuration() * 0.5));
+            rightClip->setFadeOutCurve(clip->getFadeOutCurve());
+            rightClip->setFadeOutSecs(origFadeOut);
+            rightClip->getGainPointsRW() = AudioClip::trimmedEnvelope(clip->getGainPoints(), trimT2 - cs);
             appended.push_back(std::move(rightClip));
 
             ++it;
@@ -975,6 +989,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             clip->setStartPosition(trimT2);
             clip->setDuration(ce - trimT2);
             clip->setFileOffset(clip->getFileOffset() + trim);
+            clip->getGainPointsRW() = AudioClip::trimmedEnvelope(clip->getGainPoints(), trim);
             clip->setFadeInSecs(juce::jmin(kXfade, clip->getDuration() * 0.5));
             ++it;
             continue;
@@ -1004,6 +1019,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
         {
             nc->setFileOffset(newOffset);
             nc->setGain(src->getGain());
+            nc->getGainPointsRW() = AudioClip::trimmedEnvelope(src->getGainPoints(), rs - clipS);
             nc->setName(src->getName());
             // src がカスタム色を持っている場合のみ引き継ぐ。
             // 持っていない場合はトラック色に従わせるため何もしない (デフォルト)。
@@ -1053,12 +1069,14 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
                     const double newBDur   = bE - newBStart;
                     if (newBDur <= 0.01)
                     {
+                        removed.push_back(std::move(cs[j]));
                         cs.erase(cs.begin() + (std::ptrdiff_t)j);
                     }
                     else
                     {
                         B->setStartPosition(newBStart);
                         B->setFileOffset(B->getFileOffset() + shift);
+                        B->getGainPointsRW() = AudioClip::trimmedEnvelope(B->getGainPoints(), shift);
                         B->setDuration(newBDur);
                         B->setFadeInSecs(0.0);
                     }
@@ -1158,6 +1176,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
                 {
                     B->setStartPosition(B->getStartPosition() - extB);
                     B->setFileOffset   (B->getFileOffset()   - extB);
+                    B->getGainPointsRW() = AudioClip::trimmedEnvelope(B->getGainPoints(), -extB);
                     B->setDuration     (B->getDuration()     + extB);
                 }
                 overlap = A->getEndPosition() - B->getStartPosition();
@@ -1189,6 +1208,8 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             }
         }
     }
+
+    if (editBeforeChangeCb && ! removed.empty()) editBeforeChangeCb(std::move(removed));
 
     // Undo 用に最終状態をスナップショットし、レーン全体置き換えアクションとして記録
     if (undoManager)

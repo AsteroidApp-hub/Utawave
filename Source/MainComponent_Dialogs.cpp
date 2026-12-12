@@ -437,7 +437,7 @@ void MainComponent::placeImportedAudioFiles(const juce::Array<juce::File>& audio
         Track* t = (selectedTrackIndex >= 0
                     && selectedTrackIndex < trackManager.getTrackCount())
                    ? trackManager.getTrack(selectedTrackIndex) : nullptr;
-        if (!t || t->isClickTrack() || t->isFolderTrack() || t->isAppCaptureTrack())
+        if (!t || t->isClickTrack() || t->isFolderTrack() || t->isAppCaptureTrack() || t->isMidiTrack())
             t = trackManager.addTrack(it.name, it.stereo);
         if (t)
         {

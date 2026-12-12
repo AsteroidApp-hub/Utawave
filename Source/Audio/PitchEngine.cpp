@@ -60,7 +60,9 @@ namespace PitchEngine
                           { if (onProgress) onProgress(p); return true; }))
             return false;
 
-        auto stream = std::make_unique<juce::FileOutputStream>(outputFile);
+        // 途中まで書いたファイルが完成品として使われ続けないよう、書き終えてから正式な名前にする
+        const auto tmpFile = outputFile.getSiblingFile(outputFile.getFileName() + ".tmp");
+        auto stream = std::make_unique<juce::FileOutputStream>(tmpFile);
         if (! stream->openedOk()) return false;
         stream->setPosition(0);
         stream->truncate();
@@ -75,9 +77,15 @@ namespace PitchEngine
                             : juce::AudioFormatWriterOptions::SampleFormat::integral);
         std::unique_ptr<juce::OutputStream> outStream = std::move(stream);
         auto writer = wav.createWriterFor(outStream, opts);
-        if (writer == nullptr) return false;
-        writer->writeFromAudioSampleBuffer(outBuf, 0, outBuf.getNumSamples());
-        writer->flush();
+        const bool ok = writer != nullptr
+                        && writer->writeFromAudioSampleBuffer(outBuf, 0, outBuf.getNumSamples());
+        writer.reset();
+        outStream.reset();
+        if (! ok || ! tmpFile.moveFileTo(outputFile))
+        {
+            tmpFile.deleteFile();
+            return false;
+        }
         return true;
     }
 

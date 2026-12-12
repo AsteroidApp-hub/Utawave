@@ -369,6 +369,7 @@ public:
     void duplicateSelectedClips();
     void selectAllClips();
     void consolidateSelectedClips();
+    std::function<juce::File()> getAudioFolder;   // プロジェクトの Audio フォルダ (結合した音声の保存先)
     void showStripSilenceDialog(const ClipRef& ref);
     // F = fade-in / fade-out のみ、X = crossfade のみ
     enum class FadeOpMode { FadesOnly, CrossfadeOnly };

@@ -104,6 +104,9 @@ public:
     int getRecordingDroppedBlocks() const { return recDroppedBlocks.load(); }
     int getRetroDroppedBlocks()     const { return retroDroppedBlocks.load(); }
 
+    // 再生中に編集された音量カーブを音声処理へ反映する (message thread・タイマーから呼ぶ)
+    void refreshGainEnvelopes();
+
     // オーディオコールバックの累計回数 (機器が止まったことの検出用)
     juce::uint32 getCallbackCount() const { return callbackCount.load(std::memory_order_relaxed); }
 
@@ -370,8 +373,25 @@ public:
 private:
     struct PlaybackSnapshot;   // 定義は MidiPlayback / TrackDelay の後 (lock-free 再生スナップショット)
     // 再生クリップのスナップショット（audio thread が使用）
+    // クリップの音量カーブを音声処理へ渡す。編集中の配列を直接読ませると、ポイントの追加で配列が
+    // 作り直された瞬間に解放済みメモリを読むので、写しを作って差し替える。古い写しは
+    // スナップショットごと解放されるまで残す (message thread だけが kept を触る)
+    struct GainEnvelope
+    {
+        using Points = std::vector<GainPoint>;
+        explicit GainEnvelope(const Points& p) { publish(p); }
+        void publish(const Points& p)
+        {
+            kept.push_back(std::make_unique<const Points>(p));
+            current.store(kept.back().get(), std::memory_order_release);
+        }
+        std::atomic<const Points*> current { nullptr };
+        std::vector<std::unique_ptr<const Points>> kept;
+    };
+
     struct PlaybackClip
     {
+        std::shared_ptr<GainEnvelope> envelope;
         int          trackIdx       { 0 };
         juce::File   file;
         AudioClip*   sourceClip     { nullptr };  // ライブ参照（gain/fade のリアルタイム反映）

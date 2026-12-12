@@ -15,103 +15,109 @@
 
 void TimelineView::consolidateSelectedClips()
 {
+    pruneStaleClipSelections();
     std::vector<ClipRef> all;
     if (selectedClip.valid()) all.push_back(selectedClip);
     for (auto& r : extraSelections) all.push_back(r);
     if (all.size() < 2) return;
 
-    // 同一トラック / 同一レーン内のクリップのみを対象とする（混在は警告）
+    // 同一トラック / 同一レーン内のクリップのみを対象とする
     Track* track = all.front().track;
     Lane*  lane  = all.front().lane;
     for (auto& r : all)
         if (r.track != track || r.lane != lane) return;
 
-    // 範囲を決定
+    auto fail = [](const juce::String& message)
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"クリップを結合できませんでした"))
+            .withMessage(message)
+            .withButton("OK", 0), nullptr);
+    };
+
+    // 範囲と、音声ファイルの形式を確かめる (1 つでも扱えなければ何も変えない)
+    auto& fmt = track->getFormatManager();
+    std::vector<std::unique_ptr<juce::AudioFormatReader>> readers;
     double minStart = all.front().clip->getStartPosition();
     double maxEnd   = all.front().clip->getEndPosition();
+    int numCh = 1;
     for (auto& r : all)
     {
+        if (r.clip->getAra().isRendered())
+            return fail(tr(u8"ARA を使っているクリップは結合できません。先に右クリックの「レンダー」で音声ファイルにしてください。"));
+        readers.emplace_back(fmt.createReaderFor(r.clip->getFile()));
+        auto* rd = readers.back().get();
+        if (rd == nullptr || rd->sampleRate <= 0.0)
+            return fail(tr(u8"元の音声ファイルが見つかりませんでした。"));
+        if (std::abs(rd->sampleRate - readers.front()->sampleRate) > 0.5)
+            return fail(tr(u8"サンプリングレートの違う音声は結合できません。"));
+        numCh    = juce::jmax(numCh, juce::jmin(2, (int) rd->numChannels));
         minStart = juce::jmin(minStart, r.clip->getStartPosition());
         maxEnd   = juce::jmax(maxEnd,   r.clip->getEndPosition());
     }
-    double durationSecs = maxEnd - minStart;
+    const double sr = readers.front()->sampleRate;
+    const double durationSecs = maxEnd - minStart;
     if (durationSecs < 0.05) return;
+    if (durationSecs * sr > 1.0e9) return;
 
-    // バウンス先 WAV ファイルを作成（録音用と同じディレクトリに置く）
-    auto outFile = juce::File::getSpecialLocation(juce::File::userMusicDirectory)
-                       .getChildFile("Utawave")
-                       .getChildFile("Consolidated_" + juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S") + ".wav");
-    outFile.getParentDirectory().createDirectory();
-
-    // ファイルを開いて WAV ライターを作成
-    juce::WavAudioFormat wavFormat;
-    juce::AudioFormatManager& fmt = track->getFormatManager();
-    int outSampleRate = (int)sampleRate;
-
-    // 対象クリップのチャンネル数の最大値で出力（モノラルのみならモノラル）
-    int outNumChannels = 1;
-    for (auto& r : all)
-    {
-        std::unique_ptr<juce::AudioFormatReader> rd(fmt.createReaderFor(r.clip->getFile()));
-        if (rd) outNumChannels = juce::jmax(outNumChannels, (int)rd->numChannels);
-    }
-
-    std::unique_ptr<juce::OutputStream> outStream(outFile.createOutputStream());
-    if (!outStream) return;
-    auto writer = wavFormat.createWriterFor(outStream,
-        juce::AudioFormatWriterOptions{}.withSampleRate(outSampleRate)
-                                        .withNumChannels(outNumChannels)
-                                        .withBitsPerSample(24));
-    if (!writer) return;
-
-    // 全クリップを順に読み込んでミックス、書き出し
-    juce::AudioBuffer<float> mixBuf(outNumChannels, (int)(durationSecs * outSampleRate) + 1);
+    // 全クリップを読み込んでミックスする
+    juce::AudioBuffer<float> mixBuf(numCh, (int) std::ceil(durationSecs * sr) + 1);
     mixBuf.clear();
-
-    for (auto& r : all)
+    for (size_t ci = 0; ci < all.size(); ++ci)
     {
-        auto* reader = fmt.createReaderFor(r.clip->getFile());
-        if (!reader) continue;
-        std::unique_ptr<juce::AudioFormatReader> readerOwner(reader);
-
-        double clipDur     = r.clip->getDuration();
-        double clipFileOfs = r.clip->getFileOffset();
-        double offsetInMix = r.clip->getStartPosition() - minStart;
-
-        int destStart = (int)(offsetInMix * outSampleRate);
-        int numSamps  = (int)(clipDur * outSampleRate);
-        if (destStart + numSamps > mixBuf.getNumSamples())
-            numSamps = mixBuf.getNumSamples() - destStart;
+        auto* clip = all[ci].clip;
+        auto* rd   = readers[ci].get();
+        const double clipDur = clip->getDuration();
+        const int destStart  = juce::roundToInt((clip->getStartPosition() - minStart) * sr);
+        const int numSamps   = juce::jmin(juce::roundToInt(clipDur * sr), mixBuf.getNumSamples() - destStart);
         if (numSamps <= 0) continue;
 
-        juce::AudioBuffer<float> tmp((int)reader->numChannels, numSamps);
-        reader->read(&tmp, 0, numSamps, (juce::int64)(clipFileOfs * reader->sampleRate), true, true);
+        juce::AudioBuffer<float> tmp(juce::jmin(2, (int) rd->numChannels), numSamps);
+        rd->read(&tmp, 0, numSamps, (juce::int64) std::llround(clip->getFileOffset() * sr), true, true);
 
-        // フェード適用（簡易版: リニアのみ）
-        float fInSecs  = (float)r.clip->getFadeInSecs();
-        float fOutSecs = (float)r.clip->getFadeOutSecs();
+        const double fIn  = clip->getFadeInSecs();
+        const double fOut = clip->getFadeOutSecs();
+        const bool hasEnv = clip->hasGainEnvelope();
+        float g0 = clip->getGain();
         for (int i = 0; i < numSamps; ++i)
         {
-            float pos = (float)i / outSampleRate;
-            float g = r.clip->getGain();
-            if (fInSecs > 0.0f && pos < fInSecs)
-                g *= AudioClip::applyFadeCurve(pos / fInSecs, r.clip->getFadeInCurve());
-            if (fOutSecs > 0.0f)
-            {
-                float fOutStart = (float)clipDur - fOutSecs;
-                if (pos > fOutStart)
-                    g *= AudioClip::applyFadeCurve(((float)clipDur - pos) / fOutSecs, r.clip->getFadeOutCurve());
-            }
-            for (int ch = 0; ch < mixBuf.getNumChannels(); ++ch)
-            {
-                int srcCh = juce::jmin(ch, tmp.getNumChannels() - 1);
-                mixBuf.addSample(ch, destStart + i, tmp.getSample(srcCh, i) * g);
-            }
+            const double pos = (double) i / sr;
+            if (hasEnv && (i % 16) == 0)
+                g0 = clip->getGain() * juce::Decibels::decibelsToGain(clip->getEnvelopeDBAt(pos), -60.0f);
+            float g = g0;
+            if (fIn > 0.0 && pos < fIn)
+                g *= AudioClip::applyFadeCurve((float) (pos / fIn), clip->getFadeInCurve());
+            if (fOut > 0.0 && pos > clipDur - fOut)
+                g *= AudioClip::applyFadeCurve((float) ((clipDur - pos) / fOut), clip->getFadeOutCurve());
+            for (int ch = 0; ch < numCh; ++ch)
+                mixBuf.addSample(ch, destStart + i, tmp.getSample(juce::jmin(ch, tmp.getNumChannels() - 1), i) * g);
         }
     }
+    readers.clear();
 
-    writer->writeFromAudioSampleBuffer(mixBuf, 0, mixBuf.getNumSamples());
-    writer.reset();
+    // プロジェクトの Audio フォルダへ書く (外に置くと、プロジェクトを移した時に音が出なくなる)
+    auto folder = getAudioFolder ? getAudioFolder() : juce::File();
+    if (folder == juce::File()) folder = all.front().clip->getFile().getParentDirectory();
+    folder.createDirectory();
+    const auto outFile = folder.getChildFile("Consolidated_"
+        + juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S") + ".wav").getNonexistentSibling(false);
+    bool written = false;
+    {
+        std::unique_ptr<juce::OutputStream> os = outFile.createOutputStream();
+        if (os != nullptr)
+        {
+            auto writer = juce::WavAudioFormat().createWriterFor(os, juce::AudioFormatWriterOptions{}
+                .withSampleRate(sr).withNumChannels(numCh).withBitsPerSample(32)
+                .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            written = writer != nullptr && writer->writeFromAudioSampleBuffer(mixBuf, 0, mixBuf.getNumSamples());
+        }
+    }
+    if (! written)
+    {
+        outFile.deleteFile();
+        return fail(tr(u8"音声ファイルを書き出せませんでした。ディスクの空き容量を確認してください。"));
+    }
 
     // 元クリップを削除して、新クリップを追加（Undo 1 トランザクション）
     if (undoManager) undoManager->beginNewTransaction();

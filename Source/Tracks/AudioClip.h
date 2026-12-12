@@ -245,23 +245,37 @@ public:
 
     // 時刻 t (クリップ内秒数) におけるエンベロープのdBを返す（線形補間）
     // ポイントがない場合は 0dB（= 倍率なし）
-    float getEnvelopeDBAt(double timeInClip) const
+    float getEnvelopeDBAt(double timeInClip) const { return envelopeDBAt(gainPoints, timeInClip); }
+
+    static float envelopeDBAt(const std::vector<GainPoint>& pts, double t)
     {
-        if (gainPoints.empty()) return 0.0f;
-        if (gainPoints.size() == 1) return gainPoints.front().dB;
-        if (timeInClip <= gainPoints.front().time) return gainPoints.front().dB;
-        if (timeInClip >= gainPoints.back().time)  return gainPoints.back().dB;
-        for (size_t i = 0; i + 1 < gainPoints.size(); ++i)
+        if (pts.empty()) return 0.0f;
+        if (t <= pts.front().time) return pts.front().dB;
+        if (t >= pts.back().time)  return pts.back().dB;
+        for (size_t i = 0; i + 1 < pts.size(); ++i)
         {
-            const auto& a = gainPoints[i];
-            const auto& b = gainPoints[i + 1];
-            if (timeInClip >= a.time && timeInClip <= b.time)
+            const auto& a = pts[i];
+            const auto& b = pts[i + 1];
+            if (t >= a.time && t <= b.time)
             {
-                double t = (timeInClip - a.time) / juce::jmax(1e-6, b.time - a.time);
-                return a.dB + (float)(t * (b.dB - a.dB));
+                const double x = (t - a.time) / juce::jmax(1e-6, b.time - a.time);
+                return a.dB + (float) (x * (b.dB - a.dB));
             }
         }
-        return gainPoints.back().dB;
+        return pts.back().dB;
+    }
+
+    // クリップの左端を start 秒だけ詰めた (負なら伸ばした) 後のエンベロープ。ポイントはクリップ先頭
+    // からの秒なので、ずらさないと音に対してカーブの位置が動いてしまう
+    static std::vector<GainPoint> trimmedEnvelope(const std::vector<GainPoint>& pts, double start)
+    {
+        std::vector<GainPoint> out;
+        if (pts.empty()) return out;
+        if (start > 0.0) out.push_back({ 0.0, envelopeDBAt(pts, start) });
+        for (const auto& p : pts)
+            if (p.time > start || start <= 0.0)
+                out.push_back({ p.time - start, p.dB });
+        return out;
     }
 
 private:

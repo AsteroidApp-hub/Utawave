@@ -187,6 +187,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
     // Cmd+Z / Cmd+Shift+Z = Undo / Redo、Cmd+Y = Redo (Windows 標準・Mac でも受理)
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z'))
     {
+        if (isRecording) return true;   // 録音中のレーンを作り直すと、録音を止めた時に壊れる
         const bool did = key.getModifiers().isShiftDown() ? undoManager.redo()
                                                           : undoManager.undo();
         // 構造編集の Undo/Redo はクリップを破棄/再生成するため、タイムラインの選択中
@@ -198,6 +199,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
     if (key.getModifiers().isCommandDown() && !key.getModifiers().isShiftDown()
         && (key.getKeyCode() == 'y' || key.getKeyCode() == 'Y'))
     {
+        if (isRecording) return true;
         if (undoManager.redo()) timelineView.clearSelectionsAfterExternalEdit();
         return true;
     }

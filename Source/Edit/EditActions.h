@@ -65,6 +65,18 @@ struct ClipParams
     bool         customColour { false };
     ClipStretch  stretch;   // ソースクリップから作る時は src->getStretch() を渡す (伸縮情報の継承)
     ClipAra     ara;
+    // ソースクリップから作る時は copyCurvesFrom で渡す (渡さないとコピー/移動で音量カーブが消える)
+    FadeCurve   fadeInCurve  { FadeCurve::Linear };
+    FadeCurve   fadeOutCurve { FadeCurve::Linear };
+    std::vector<GainPoint> gainPoints;
+
+    // src の offset 秒目から始まるクリップとして、カーブ類を引き継ぐ
+    void copyCurvesFrom(const AudioClip& src, double offset = 0.0)
+    {
+        fadeInCurve  = src.getFadeInCurve();
+        fadeOutCurve = src.getFadeOutCurve();
+        gainPoints   = AudioClip::trimmedEnvelope(src.getGainPoints(), offset);
+    }
 };
 
 // クリップ全プロパティのスナップショット
@@ -232,6 +244,9 @@ public:
                 if (params.customColour) addedPtr->setColour(params.colour);
                 addedPtr->setStretch(params.stretch);
                 addedPtr->setAra(params.ara);
+                addedPtr->setFadeInCurve(params.fadeInCurve);
+                addedPtr->setFadeOutCurve(params.fadeOutCurve);
+                addedPtr->getGainPointsRW() = params.gainPoints;
             }
         }
         if (onChange) onChange();

@@ -548,6 +548,7 @@ MainComponent::MainComponent()
                 if (auto* ed = w->getEditor())
                     ed->reloadNotesFromClip();
     };
+    timelineView.getAudioFolder = [this] { return getProjectAudioFolder(); };
     timelineView.onWaveformRefreshNeeded = [this]
     {
         scheduleWaveformRefresh();
@@ -1249,6 +1250,7 @@ void MainComponent::timerCallback()
     updateLiveMidiTarget();
 
     checkAudioHealth();
+    if (isPlaying) audioEngine.refreshGainEnvelopes();
 
     // 停止時に開始位置へ戻らない設定のときだけ、再生中の再生ボタンを一時停止マークにする
     // (プロジェクト設定なので読み込み/新規/環境設定の全経路を毎 tick で吸収。変化時のみ再描画)
@@ -2605,6 +2607,7 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
 
 void MainComponent::deleteTracks(std::vector<int> indices)
 {
+    if (isRecording) return;   // 録音先のトラックを消さない
     // 重複排除 + 範囲外除去
     std::sort(indices.begin(), indices.end());
     indices.erase(std::unique(indices.begin(), indices.end()), indices.end());

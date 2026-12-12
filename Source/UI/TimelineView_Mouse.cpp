@@ -1018,6 +1018,10 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
             selectedClip.clip->setStartPosition(newStart);
             selectedClip.clip->setFileOffset(juce::jmax(0.0, newFO));
             selectedClip.clip->setDuration(newDur);
+            for (auto& st : preDragStates)   // 音量カーブを音に対して動かさない (ドラッグ前の形から毎回作る)
+                if (st.clip == selectedClip.clip && ! st.gainPoints.empty())
+                    selectedClip.clip->getGainPointsRW() =
+                        AudioClip::trimmedEnvelope(st.gainPoints, newStart - clipOrigStart);
             break;
         }
         case DragMode::ResizeRight:
@@ -1392,6 +1396,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
             p.customColour = clip->hasCustomColour();   // トラック色追従なら追従のまま移す
             p.stretch = clip->getStretch();
             p.ara = clip->getAra();
+            p.copyCurvesFrom(*clip);
             return p;
         };
 
@@ -1420,7 +1425,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
             int trackH    = track->getTotalHeight();
             // フォルダ/アプリケーショントラック行へは波形クリップを置けない。
             // 非表示行 (高さ 0) は範囲に入らないので自然にスキップされる。
-            if (track->isFolderTrack() || track->isAppCaptureTrack()) continue;
+            if (track->isFolderTrack() || track->isAppCaptureTrack() || track->isMidiTrack()) continue;
             if (mouseY >= trackTop2 && mouseY < trackTop2 + trackH)
             {
                 destTrack    = track;
@@ -1581,6 +1586,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
                         {
                             c->setStartPosition(plan.rightStart);
                             c->setFileOffset(c->getFileOffset() + plan.rightFileOffsetDelta);
+                            c->getGainPointsRW() = AudioClip::trimmedEnvelope(before.gainPoints, plan.rightFileOffsetDelta);
                             c->setDuration(plan.rightDuration);
                             if (plan.rightFadeIn > 0.001)
                             {
@@ -1871,6 +1877,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
                         const double shift = dE - cS;
                         c->setStartPosition(dE);
                         c->setFileOffset(c->getFileOffset() + shift);
+                        c->getGainPointsRW() = AudioClip::trimmedEnvelope(c->getGainPoints(), shift);
                         const double newDur = juce::jmax(0.01, cE - dE);
                         c->setDuration(newDur);
                         if (c->getFadeInSecs() > newDur * 0.5)

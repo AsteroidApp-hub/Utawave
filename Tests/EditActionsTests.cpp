@@ -84,6 +84,25 @@ public:
     // 「同一作法」回帰テスト (本体は GUI 側のため直接リンクできない)。
     void testRangeDeleteRecipe()
     {
+        beginTest("ClipAddAction: carries the volume curve and fade curves (copy / move)");
+        {
+            juce::AudioFormatManager f; f.registerBasicFormats();
+            juce::AudioThumbnailCache tc(2);
+            Lane src, dst;
+            auto* c = src.addClip(juce::File("/tmp/curveA.wav"), 0.0, 4.0, f, tc);
+            c->setFadeOutCurve(FadeCurve::SCurve);
+            c->getGainPointsRW() = { { 0.0, -6.0f }, { 4.0, 6.0f } };
+            EditActions::ClipParams p;
+            p.file = c->getFile(); p.startPos = 10.0; p.duration = 3.0; p.fileOffset = 1.0;
+            p.copyCurvesFrom(*c, 1.0);
+            EditActions::ClipAddAction add(&dst, p, f, tc, nullptr);
+            expect(add.perform(), "added");
+            auto* n = add.getAddedClip();
+            expect(n != nullptr && n->getFadeOutCurve() == FadeCurve::SCurve, "fade curve");
+            expect(n != nullptr && std::abs(n->getEnvelopeDBAt(1.0) - c->getEnvelopeDBAt(2.0)) < 1.0e-4f,
+                   "volume curve at the same place in the audio");
+        }
+
         beginTest("Range delete recipe: trim/covered leaves gap, undo round-trip");
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
         juce::AudioThumbnailCache cache(8);

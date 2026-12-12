@@ -100,6 +100,8 @@ public:
     // 共有 UndoManager を直接 undo/redo すると、履歴の先頭が AudioClip 編集 (分割/削除等) の
     // 場合にタイムラインの選択生ポインタがダングリングしうるため、メイン側で
     // clearSelectionsAfterExternalEdit() を呼んでもらう (メイン経路の keyPressed と同じ後始末)。
+    // false を返す間は共有の Undo/Redo を受け付けない (録音中など)
+    std::function<bool()> externalUndoAllowed;
     void setExternalUndoRedoCallback(std::function<void()> cb)
     {
         externalUndoRedoCallback = std::move(cb);

@@ -29,6 +29,20 @@ public:
 
     void runTest() override
     {
+        beginTest("trimmedEnvelope: the curve stays with the audio when the left edge moves");
+        {
+            const std::vector<GainPoint> src { { 0.0, -12.0f }, { 1.0, 0.0f }, { 3.0, -6.0f } };
+            for (double start : { 0.0, 0.5, 2.0, -1.5 })
+            {
+                const auto out = AudioClip::trimmedEnvelope(src, start);
+                for (double t : { 2.0, 2.5, 3.0, 4.0 })
+                    expectWithinAbsoluteError(AudioClip::envelopeDBAt(out, t - start),
+                                              AudioClip::envelopeDBAt(src, t), 1.0e-4f);
+            }
+            expect(AudioClip::trimmedEnvelope({}, 1.0).empty(), "nothing stays nothing");
+            expectEquals((int) AudioClip::trimmedEnvelope(src, 9.0).size(), 1, "past the last point: constant");
+        }
+
         testApplyFadeCurve();
         testEnvelope();
         testFadeAndDurationClamp();

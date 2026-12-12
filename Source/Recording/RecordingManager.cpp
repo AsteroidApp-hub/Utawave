@@ -185,6 +185,9 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
 
     audioEngine.setRecordingActive(false);
 
+    // 新しい録音に覆われて消えるクリップ。再生中の音声処理がまだ読んでいるので破棄を遅らせる
+    std::vector<std::unique_ptr<AudioClip>> removed;
+
     // ── Punch From Retro: retro ライターをそのまま終了し、offset 付きクリップで配置 ──
     // (他のアームトラックが併走録音していれば activeRecordings 側にあり、下の通常処理で配置)
     if (punchFromRetro)
@@ -220,7 +223,7 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
                         // 録音直後のファイルはキャッシュが古い/未完なので必ず再読込
                         clip->refreshThumbnail();
                         // パンチイン境界に最小クロスフェード作成
-                        retroTrack->trimAndCrossfadeOnLane0(clip, p.start, p.dur);
+                        retroTrack->trimAndCrossfadeOnLane0(clip, p.start, p.dur, &removed);
                     }
                 }
                 // Take レーンにもバックアップ (録音履歴を残す)
@@ -246,8 +249,19 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
 
         // リアルタイムに作成されたクリップのサムネイルを再生成
         // （録音中はファイル末尾が伸び続けていて全体が読めていないため）
+        // (録音中の編集で消えたものは触らない)
+        auto stillThere = [&ar](AudioClip* clip)
+        {
+            for (int li = 0; li < ar.track->getLaneCount(); ++li)
+                if (auto* lane = ar.track->getLane(li))
+                    for (auto& c : lane->clips)
+                        if (c.get() == clip) return true;
+            return false;
+        };
+        ar.realtimeClips.erase(std::remove_if(ar.realtimeClips.begin(), ar.realtimeClips.end(),
+            [&](AudioClip* c) { return ! stillThere(c); }), ar.realtimeClips.end());
         for (auto* clip : ar.realtimeClips)
-            if (clip) clip->refreshThumbnail();
+            clip->refreshThumbnail();
 
         // 通常録音は再生位置ベースで尺を出す（ループ無し前提）
         // ループ録音時は AudioEngine が書き込んだサンプル数で実書き出し時間を出す
@@ -296,7 +310,7 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
                     ar.track->cancelLiveRecording();
                 }
                 else
-                    ar.track->finishLiveRecording(ar.file, p.start, p.dur, p.fileOffset);
+                    ar.track->finishLiveRecording(ar.file, p.start, p.dur, p.fileOffset, &removed);
             }
             else
                 ar.track->cancelLiveRecording();
@@ -412,11 +426,14 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
                 {
                     c->setFileOffset(lastFO);
                     c->refreshThumbnail();
-                    ar.track->trimAndCrossfadeOnLane0(c, lastStart, lastDur);
+                    ar.track->trimAndCrossfadeOnLane0(c, lastStart, lastDur, &removed);
                 }
             }
         }
     }
+
+    if (! removed.empty())
+        audioEngine.deferClipDestruction(std::move(removed));
 
     activeRecordings.clear();
     recording = false;

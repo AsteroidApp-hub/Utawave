@@ -235,7 +235,10 @@ public:
         auto* t = tm.addTrack();
         const juce::File dummy("/tmp/utawave_punch.wav");
 
-        addLane0(t, dummy, 0.0, 4.0, /*fo=*/0.0);   // existing [0,4]
+        auto* old = addLane0(t, dummy, 0.0, 4.0, /*fo=*/0.0);   // existing [0,4]
+        old->setGain(0.5f);
+        old->setFadeOutSecs(0.4);
+        old->getGainPointsRW() = { { 0.0, -12.0f }, { 4.0, 0.0f } };
         auto* nc = addLane0(t, dummy, 1.0, 2.0);    // new [1,3] (punch start=1 dur=2)
         t->trimAndCrossfadeOnLane0(nc, 1.0, 2.0);
 
@@ -258,6 +261,10 @@ public:
             expect(approxEq(right->getFileOffset(), 3.0 - kXfade, 1e-3),
                    "right fileOffset recalculated to keep file continuity");
             expect(approxEq(right->getFadeInSecs(), kXfade, 1e-4), "right has 30ms fade-in");
+            expect(approxEq(right->getGain(), 0.5, 1e-6), "right keeps the gain");
+            expect(approxEq(right->getFadeOutSecs(), 0.4, 1e-4), "right keeps the fade-out");
+            expect(approxEq(right->getEnvelopeDBAt(0.5), -12.0 + 3.0 * (3.0 - kXfade + 0.5), 1e-3),
+                   "right keeps the envelope at the same place in the audio");
         }
 
         expect(approxEq(nc->getFadeInSecs(), kXfade, 1e-4),  "new clip has 30ms fade-in");

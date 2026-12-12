@@ -795,6 +795,7 @@ void AudioEngine::preparePlayback(TrackManager& tm)
             pc.trackIdx       = ti;
             pc.file           = clip->getFile();
             pc.sourceClip     = clip;
+            pc.envelope       = std::make_shared<GainEnvelope>(clip->getGainPoints());
             pc.sourceTrack    = track;
             pc.clipStart      = clip->getStartPosition();
             pc.clipEnd        = clip->getEndPosition();
@@ -1403,6 +1404,22 @@ void AudioEngine::ensureLiveMidiTargetPrepared(TrackManager& tm, int trackIdx)
         preparePlayback(tm);   // message thread 専用 (readerPool)。呼び出し側が保証する
 }
 
+void AudioEngine::refreshGainEnvelopes()
+{
+    std::shared_ptr<PlaybackSnapshot> snap;
+    { const juce::SpinLock::ScopedLockType l(snapshotLock); snap = activeSnapshot; }
+    for (auto& pc : snap->clips)
+    {
+        if (pc.sourceClip == nullptr || pc.envelope == nullptr) continue;
+        const auto& now = pc.sourceClip->getGainPoints();
+        const auto& shown = *pc.envelope->kept.back();
+        const bool same = now.size() == shown.size()
+            && std::equal(now.begin(), now.end(), shown.begin(),
+                          [](const GainPoint& a, const GainPoint& b) { return a.time == b.time && a.dB == b.dB; });
+        if (! same) pc.envelope->publish(now);
+    }
+}
+
 void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
                               juce::AudioBuffer<float>& scratch,
                               double posStart, int numSamples, bool preFader, bool allowStreaming)
@@ -1527,12 +1544,13 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
     float panR = (liveTrackPan >= 0.0f) ? 1.0f : (1.0f + liveTrackPan);
 
     // エンベロープがある場合: ブロックの開始/終端でのdBから線形ランプ
-    if (pc.sourceClip && pc.sourceClip->hasGainEnvelope())
+    const auto* env = pc.envelope != nullptr ? pc.envelope->current.load(std::memory_order_acquire) : nullptr;
+    if (env != nullptr && ! env->empty())
     {
         double clipPlayStartT = juce::jmax(0.0, posStart - pc.clipStart);
         double clipPlayEndT   = clipPlayStartT + (double)nRead / currentSampleRate;
-        float envDBStart      = pc.sourceClip->getEnvelopeDBAt(clipPlayStartT);
-        float envDBEnd        = pc.sourceClip->getEnvelopeDBAt(clipPlayEndT);
+        float envDBStart      = AudioClip::envelopeDBAt(*env, clipPlayStartT);
+        float envDBEnd        = AudioClip::envelopeDBAt(*env, clipPlayEndT);
         float envGainStart    = juce::Decibels::decibelsToGain(envDBStart, -60.0f);
         float envGainEnd      = juce::Decibels::decibelsToGain(envDBEnd, -60.0f);
 

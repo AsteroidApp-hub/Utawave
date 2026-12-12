@@ -930,6 +930,7 @@ void MainComponent::saveProjectAs(std::function<void(bool)> onDone)
 
 void MainComponent::confirmCloseIfDirty(std::function<void()> onProceed)
 {
+    if (isRecording) stopTransport();   // 録音中のテイクを確定してから確認する (未保存扱いになる)
     if (!projectDirty) { if (onProceed) onProceed(); return; }
 
     juce::AlertWindow::showAsync(

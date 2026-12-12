@@ -77,7 +77,8 @@ void Track::startLiveRecording(double startPosSecs, double bufferLeadSecs)
 }
 
 AudioClip* Track::finishLiveRecording(const juce::File& file, double startPos, double dur,
-                                      double fileOffset)
+                                      double fileOffset,
+                                      std::vector<std::unique_ptr<AudioClip>>* removed)
 {
     if (liveRecordingLaneIdx < 0 || lanes.empty())
     {
@@ -101,7 +102,7 @@ AudioClip* Track::finishLiveRecording(const juce::File& file, double startPos, d
     }
 
     // 既存クリップをトリムして境界に最小クロスフェードを作成
-    trimAndCrossfadeOnLane0(clip, startPos, dur);
+    trimAndCrossfadeOnLane0(clip, startPos, dur, removed);
 
     // 新しいクリップ自体もTakeレーンにバックアップ
     // （テイク選びで最新録音も参照できるように）
@@ -117,7 +118,8 @@ void Track::cancelLiveRecording()
     liveRecordingLaneIdx = -1;
 }
 
-void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double dur)
+void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double dur,
+                                     std::vector<std::unique_ptr<AudioClip>>* removed)
 {
     if (lanes.empty() || newClip == nullptr) return;
     const double endPos = startPos + dur;
@@ -131,6 +133,11 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
 
     auto& lane0 = lanes[0]->clips;
     std::vector<std::unique_ptr<AudioClip>> splitPieces;
+    auto eraseClip = [&lane0, removed](std::vector<std::unique_ptr<AudioClip>>::iterator it)
+    {
+        if (removed != nullptr) removed->push_back(std::move(*it));
+        return lane0.erase(it);
+    };
 
     for (auto it = lane0.begin(); it != lane0.end(); )
     {
@@ -144,7 +151,7 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
 
         if (cs >= startPos && ce <= endPos)
         {
-            it = lane0.erase(it);
+            it = eraseClip(it);
         }
         else if (cs < startPos && ce > endPos)
         {
@@ -164,6 +171,10 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
             right->setAra(c->getAra());
             const double rf = juce::jmin(kPunchXfade, right->getDuration() * 0.5, newHalf);
             right->setFadeInSecs(rf);
+            right->setGain(c->getGain());
+            right->setFadeOutCurve(c->getFadeOutCurve());
+            right->setFadeOutSecs(c->getFadeOutSecs());
+            right->getGainPointsRW() = AudioClip::trimmedEnvelope(c->getGainPoints(), rightTrimStart - cs);
             rightFade = juce::jmin(rightFade, rf);   // newClip 右端と同値に
             splitPieces.push_back(std::move(right));
 
@@ -172,7 +183,7 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
             const double lf = juce::jmin(kPunchXfade, c->getDuration() * 0.5, newHalf);
             c->setFadeOutSecs(lf);
             leftFade = juce::jmin(leftFade, lf);     // newClip 左端と同値に
-            if (c->getDuration() <= 0.01) it = lane0.erase(it);
+            if (c->getDuration() <= 0.01) it = eraseClip(it);
             else                          ++it;
         }
         else if (cs < startPos)
@@ -182,7 +193,7 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
             const double lf = juce::jmin(kPunchXfade, c->getDuration() * 0.5, newHalf);
             c->setFadeOutSecs(lf);
             leftFade = juce::jmin(leftFade, lf);
-            if (c->getDuration() <= 0.01) it = lane0.erase(it);
+            if (c->getDuration() <= 0.01) it = eraseClip(it);
             else                          ++it;
         }
         else
@@ -191,11 +202,12 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
             double newFO = c->getFileOffset() + (newCStart - cs);
             c->setFileOffset(newFO);
             c->setStartPosition(newCStart);
+            c->getGainPointsRW() = AudioClip::trimmedEnvelope(c->getGainPoints(), newCStart - cs);
             c->setDuration(juce::jmax(0.01, ce - newCStart));
             const double rf = juce::jmin(kPunchXfade, c->getDuration() * 0.5, newHalf);
             c->setFadeInSecs(rf);
             rightFade = juce::jmin(rightFade, rf);
-            if (c->getDuration() <= 0.01) it = lane0.erase(it);
+            if (c->getDuration() <= 0.01) it = eraseClip(it);
             else                          ++it;
         }
     }

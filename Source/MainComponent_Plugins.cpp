@@ -565,6 +565,7 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
         // ピアノロール起点の undo/redo 後、タイムラインの選択生ポインタをクリアする
         // (共有 UndoManager で AudioClip が破棄された場合の UAF 防止。メイン経路の
         //  keyPressed が呼ぶ clearSelectionsAfterExternalEdit と同じ後始末)
+        ed->externalUndoAllowed = [this] { return ! isRecording; };
         ed->setExternalUndoRedoCallback([this]
         {
             timelineView.clearSelectionsAfterExternalEdit();

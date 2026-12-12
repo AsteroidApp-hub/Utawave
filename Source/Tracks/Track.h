@@ -211,7 +211,8 @@ public:
     // bufferLeadSecs 以降だけを描く (録音はその手前から行われているが表には出さない)
     void       startLiveRecording(double startPosSecs, double bufferLeadSecs = 0.0);
     AudioClip* finishLiveRecording(const juce::File& file, double startPos, double dur,
-                                   double fileOffset = 0.0);
+                                   double fileOffset = 0.0,
+                                   std::vector<std::unique_ptr<AudioClip>>* removed = nullptr);
     void       cancelLiveRecording();
     // 指定範囲を Take レーンへバックアップ (重ならない既存レーンを探し、無ければ新規作成)
     AudioClip* backupToTakeLane(const juce::File& file, double startPos, double dur,
@@ -221,7 +222,10 @@ public:
     // backupToTakeLane が共用する (空きテイクレーンの再利用を一箇所に集約)
     int findFreeTakeLaneIndex(double start, double end, int minLaneIdx = 1);
     // Lane 0 内で newClip と重なるクリップをトリムし、境界に最小クロスフェードを作る
-    void trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double dur);
+    // removed: 覆われて消えたクリップの渡し先。再生中の音声処理がまだ読んでいるので、呼び出し側は
+    // AudioEngine::deferClipDestruction へ渡す (nullptr ならその場で破棄 = 再生していない時だけ)
+    void trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double dur,
+                                 std::vector<std::unique_ptr<AudioClip>>* removed = nullptr);
     bool       hasLiveRecording()          const { return liveRecordingLaneIdx >= 0; }
     int        getLiveRecordingLaneIndex() const { return liveRecordingLaneIdx; }
     LiveRecordingBuffer& getLiveBuffer()         { return liveBuffer; }
