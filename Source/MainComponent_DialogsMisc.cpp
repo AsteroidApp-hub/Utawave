@@ -803,6 +803,13 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
             }
             // ファイル名に使えない文字 (/ : 等) を除く。除いて空になったらプロジェクト名
             auto base = juce::File::createLegalFileName(options.baseName.trim());
+            // 名前に拡張子まで入力された時 ("song.mp3") に "song.mp3.mp3" にしない
+            for (const char* ext : { ".wav", ".wave", ".aif", ".aiff", ".mp3" })
+                if (base.endsWithIgnoreCase(ext))
+                {
+                    base = base.dropLastCharacters((int) std::strlen(ext)).trimEnd();
+                    break;
+                }
             if (base.isEmpty()) base = projectStem;
             auto outF = folder.getChildFile(base + extStr);
             if (options.autoRename && outF.existsAsFile())
