@@ -363,7 +363,8 @@ void StartupComponent::persistProjectLocation(const juce::String& path)
 
 void StartupComponent::chooseLocation()
 {
-    juce::File current(locationEditor.getText());
+    const auto curText = locationEditor.getText().trim();
+    juce::File current = juce::File::isAbsolutePath(curText) ? juce::File(curText) : juce::File();
     if (!current.isDirectory())
         current = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
 
@@ -409,11 +410,25 @@ void StartupComponent::browseExisting()
 
 void StartupComponent::createNewProject()
 {
-    auto name = nameEditor.getText().trim();
+    // 前後の . と空白は除く ("." や ".." は親/同じフォルダを指し、Windows は末尾の . と空白を
+    // 落としてフォルダ名がずれる)
+    auto name = juce::File::createLegalFileName(nameEditor.getText().trim())
+                    .trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
     if (name.isEmpty()) name = "Untitled";
-    name = juce::File::createLegalFileName(name);
 
-    juce::File loc(locationEditor.getText().trim());
+    // 手入力の保存先が相対パスだと、アプリの作業フォルダ (Windows はインストール先 =
+    // アンインストールで消える場所) に作られてしまうので受け付けない
+    const auto locText = locationEditor.getText().trim();
+    if (! juce::File::isAbsolutePath(locText))
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"保存先エラー"))
+            .withMessage(tr(u8"保存先のフォルダを正しく指定してください (右の「…」ボタンから選べます)"))
+            .withButton("OK", 0), nullptr);
+        return;
+    }
+    juce::File loc(locText);
     if (!loc.isDirectory())
     {
         if (!loc.createDirectory())
