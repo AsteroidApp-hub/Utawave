@@ -1189,8 +1189,11 @@ MainComponent::MainComponent()
 
     // プラグインのネイティブ Cocoa UI 越しでも Space 等が効くよう、
     // NSEvent ローカルモニターを設置（macOS のみ実体動作）
+    // キー処理は後で (非同期に) 実行するので、その時点でこの画面が残っているか確かめる
+    // (プロジェクトを閉じた直後のキーが、破棄済みの画面を触らないように)。
+    // 初期化キャプチャの this は MSVC が外側ラムダと解釈するため、別名で渡す
     globalKeyMonitor = std::make_unique<GlobalKeyMonitor>(
-        [this](int unicode, int mods) -> bool
+        [this, self = this](int unicode, int mods) -> bool
         {
             // 書き出し中は transport を叩かない (書き出しスレッドと同一チェーンの並行処理 =
             // 書き出し破損の防止)。イベントは消費せずモーダルの進捗ウィンドウへ流す
@@ -1199,10 +1202,10 @@ MainComponent::MainComponent()
             switch (unicode)
             {
                 case ' ':           // Space
-                    juce::MessageManager::callAsync([this] { togglePlay(); });
+                    juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->togglePlay(); });
                     return true;
                 case 's': case 'S':
-                    if (mods == 0) { juce::MessageManager::callAsync([this] { stopTransport(); }); return true; }
+                    if (mods == 0) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->stopTransport(); }); return true; }
                     // プラグインの編集画面 (Melodyne 等) が前面のときの Cmd+S / Cmd+Shift+S は
                     // プラグインのネイティブ画面に吸われて保存されないため、ここで受け取る
                     // (メイン画面は keyPressed が処理するので触らない)
@@ -1223,12 +1226,12 @@ MainComponent::MainComponent()
                     }
                     return false;
                 case 'r': case 'R':
-                    if (mods == 0) { juce::MessageManager::callAsync([this] { toggleRecord(); }); return true; }
+                    if (mods == 0) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->toggleRecord(); }); return true; }
                     return false;
                 case 'q': case 'Q':
                     // リテイクは録音中のみ (録音中でなければキーを消費しない)
                     if (mods == 0 && isRecording)
-                    { juce::MessageManager::callAsync([this] { retakeRecording(); }); return true; }
+                    { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->retakeRecording(); }); return true; }
                     return false;
                 default:
                     return false;

@@ -602,6 +602,10 @@ void MainComponent::showExportDialog()
             for (auto& cp : lane->clips)
                 if (cp) projectEnd = juce::jmax(projectEnd, cp->getEndPosition());
         }
+        // MIDI クリップも含める (含めないと MIDI だけのプロジェクトや、音声より長い MIDI が切れる)
+        for (int ci = 0; ci < track->getMidiClipCount(); ++ci)
+            if (auto* mc = track->getMidiClip(ci))
+                projectEnd = juce::jmax(projectEnd, mc->getEndPosition());
     }
     if (projectEnd <= 0.0) projectEnd = 60.0;
     ctx.projectEndSec = projectEnd;
@@ -613,14 +617,15 @@ void MainComponent::showExportDialog()
         ctx.rulerStartSec  = loopStartSecs;
         ctx.rulerEndSec    = loopEndSecs;
         const int sb = timelineView.getRuler().barAtTime(loopStartSecs);
-        const int eb = timelineView.getRuler().barAtTime(loopEndSecs);
+        // 終わりは範囲に含まれない時刻なので、小節の頭ちょうどなら前の小節が最後の小節
+        const int eb = juce::jmax(sb, timelineView.getRuler().barAtTime(loopEndSecs - 1.0e-6));
         ctx.rulerRangeDesc = tr(u8"小節") + " " + juce::String(sb)
                              + juce::String::fromUTF8(u8" 〜 ") + juce::String(eb);
     }
 
     // 小節範囲書き出し: 1-based 小節番号 → 開始秒 の変換と、末尾小節（デフォルト終了値）
     ctx.barToSec      = [this](int bar1) { return timelineView.getRuler().barStartSecs(bar1); };
-    ctx.projectEndBar = timelineView.getRuler().barAtTime(projectEnd);
+    ctx.projectEndBar = timelineView.getRuler().barAtTime(juce::jmax(0.0, projectEnd - 1.0e-6));
 
     ctx.projectSr   = (appSettings.projectSampleRate > 0.0)
                           ? appSettings.projectSampleRate
