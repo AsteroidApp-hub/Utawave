@@ -491,6 +491,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/RecordingTests.cpp
         Tests/AppSettingsTests.cpp
         Tests/MidiClipTests.cpp
+        Tests/MidiClipCarveTests.cpp
         Tests/SilenceDetectorTests.cpp
         Tests/ClipInsertGeometryTests.cpp
         Tests/RulerRangeMathTests.cpp

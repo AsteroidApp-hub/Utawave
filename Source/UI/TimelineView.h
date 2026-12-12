@@ -354,9 +354,9 @@ public:
     // トラックヘッダの選択ハイライトを timeline 選択に追従させるのに使う (昇順・重複なし)。
     std::vector<int> getInvolvedTrackIndices() const;
     bool hasSelectedMidiClip()   const { return selectedMidiClip != nullptr; }
-    bool hasClipboardClip()      const { return !clipboard.empty(); }
+    bool hasClipboardClip()      const { return !clipboard.empty() || !midiClipboard.empty(); }
     // 別プロジェクトへ切り替える時に呼ぶ (旧プロジェクトのトラック/音声/ARA 状態を指すため)
-    void clearClipboard() { clipboard.clear(); clipboardSelectionStart = -1.0; }
+    void clearClipboard() { clipboard.clear(); clipboardSelectionStart = -1.0; midiClipboard.clear(); midiClipboardRangeStart = -1.0; }
     void deleteSelectedClips();
     void deleteSelectedMidiClip();   // 選択中の MIDI クリップを削除
     void deleteSelectedCrossfade();
@@ -609,6 +609,10 @@ private:
     // MIDI クリップの差し替え (分割/削除/作成) を Undo 対応で実行する。
     // toRemove を取り除き toAdd を生成。undo/redo で同一インスタンス復元 + ピアノロール整合。
     // newTransaction=false で直前のトランザクションへ合流 (複数トラックの一括削除を 1 Undo に)
+    EditActions::MidiClipReplaceAction::NewMidiClip makeMidiPiece(const MidiClip* c, double pieceStart,
+                                                                  double pieceEnd) const;
+    void   carveMidiRange(Track* track, double a, double b, std::vector<MidiClip*>& removes,
+                          std::vector<EditActions::MidiClipReplaceAction::NewMidiClip>& adds) const;
     void   pushMidiReplaceAction(Track* track,
                                  std::vector<MidiClip*> toRemove,
                                  std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> toAdd,
@@ -816,6 +820,18 @@ private:
         int    sourceLaneIdx { 0 };       // レーンは index で持つ (貼り付け時に今のトラックから引き直す)
     };
     std::vector<ClipboardEntry> clipboard;
+    // MIDI クリップのクリップボード (startPos はコピー元のタイムライン絶対位置)
+    struct MidiClipboardEntry
+    {
+        EditActions::MidiClipReplaceAction::NewMidiClip clip;
+        Track* sourceTrack { nullptr };   // 比較にだけ使う (参照外ししない)
+    };
+    std::vector<MidiClipboardEntry> midiClipboard;
+    double midiClipboardRangeStart { -1.0 };   // 範囲コピー時のアンカー (負値 = 範囲コピーではない)
+    void copySelectedMidiToClipboard();
+    void pasteMidiClipboard(Track* preferredTrack, double earliest);
+    void duplicateSelectedMidiClips();
+    std::vector<std::pair<MidiClip*, Track*>> liveMidiSelection() const;
     double clipboardSelectionStart { -1.0 };  // 範囲コピー時のアンカー（負値=範囲コピーではない）
 
     // カット操作プレビュー

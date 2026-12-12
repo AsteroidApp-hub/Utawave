@@ -174,6 +174,22 @@ void TimelineView::deleteSelectionRange()
             }
         }
     }
+
+    // MIDI トラックも範囲の部分を消す (範囲の外へはみ出した部分は断片として残す)。
+    // 同じトランザクションに積むので Cmd+Z 1 回で音声と一緒に戻る
+    std::vector<Track*> midiTracks;
+    for (auto& [track, lane] : targets)
+        if (track->isMidiTrack()
+            && std::find(midiTracks.begin(), midiTracks.end(), track) == midiTracks.end())
+            midiTracks.push_back(track);
+    for (auto* track : midiTracks)
+    {
+        std::vector<MidiClip*> removes;
+        std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
+        carveMidiRange(track, t1, t2, removes, adds);
+        if (! removes.empty())
+            pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
+    }
     repaint();
 }
 
@@ -328,6 +344,7 @@ void TimelineView::copySelectedClips()
     pruneStaleClipSelections();
     clipboard.clear();
     clipboardSelectionStart = -1.0;
+    copySelectedMidiToClipboard();   // MIDI クリップも一緒に (範囲選択なら範囲の部分)
 
     // クロスフェード由来のフェード判定は clipEdgeOverlapsNeighbor (ファイル先頭) を使う。
     // コピー先には重なり相手がいないため、重なり端 (クロスフェード由来) のフェードは小さな
@@ -473,26 +490,33 @@ void TimelineView::cutSelectedClips()
         deleteSelectionRange();
         return;
     }
-    if (!selectedClip.valid() && extraSelections.empty()) return;
+    const bool anyMidi = ! liveMidiSelection().empty();
+    if (!selectedClip.valid() && extraSelections.empty() && ! anyMidi) return;
     copySelectedClips();
-    deleteSelectedClips();
+    if (selectedClip.valid() || ! extraSelections.empty()) deleteSelectedClips();
+    if (anyMidi) deleteSelectedMidiClip();
 }
 
 void TimelineView::pasteAtPlayhead(Track* preferredTrack)
 {
-    if (clipboard.empty()) return;
+    if (clipboard.empty() && midiClipboard.empty()) return;
 
-    // アンカー: 範囲コピー時は selection 開始、それ以外は最早の clip start
+    // アンカー: 範囲コピー時は selection 開始、それ以外は最早の clip start (音声と MIDI の両方で
+    // 共通 = 一緒にコピーしたクリップの相対位置を保つ)
     double earliest;
     if (clipboardSelectionStart >= 0.0)
         earliest = clipboardSelectionStart;
+    else if (midiClipboardRangeStart >= 0.0)
+        earliest = midiClipboardRangeStart;
     else
     {
-        earliest = clipboard.front().params.startPos;
-        for (auto& e : clipboard) earliest = juce::jmin(earliest, e.params.startPos);
+        earliest = std::numeric_limits<double>::max();
+        for (auto& e : clipboard)     earliest = juce::jmin(earliest, e.params.startPos);
+        for (auto& e : midiClipboard) earliest = juce::jmin(earliest, e.clip.startPos);
     }
 
     if (undoManager) undoManager->beginNewTransaction();
+    if (undoManager && ! midiClipboard.empty()) pasteMidiClipboard(preferredTrack, earliest);
 
     // ペーストは「最新 (上) を優先」: 追加するクリップと重なる既存クリップの重なり分をカットして
     // 重ならないようにする (録音やドラッグ重ねと同じ挙動)。重なったままだと最小クロスフェードを
@@ -657,9 +681,11 @@ void TimelineView::duplicateSelectedClips()
     std::vector<ClipRef> all;
     if (selectedClip.valid()) all.push_back(selectedClip);
     for (auto& r : extraSelections) all.push_back(r);
-    if (all.empty()) return;
+    const bool anyMidi = ! liveMidiSelection().empty();
+    if (all.empty() && ! anyMidi) return;
 
     if (undoManager) undoManager->beginNewTransaction();
+    if (undoManager && anyMidi) duplicateSelectedMidiClips();
     for (auto& r : all)
     {
         auto* c = r.clip;
@@ -1358,7 +1384,15 @@ void TimelineView::selectAllClips()
                 else extraSelections.push_back(ref);
             }
         }
+        // MIDI クリップも選択する
+        for (int ci = 0; ci < track->getMidiClipCount(); ++ci)
+            if (auto* mc = track->getMidiClip(ci))
+            {
+                if (selectedMidiClip == nullptr) { selectedMidiClip = mc; selectedMidiTrack = track; }
+                else extraMidiSelections.push_back({ mc, track });
+            }
     }
+    notifySelectionChanged();
     repaint();
 }
 
