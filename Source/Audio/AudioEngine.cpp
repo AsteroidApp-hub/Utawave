@@ -740,13 +740,7 @@ void AudioEngine::preparePlayback(TrackManager& tm)
         float trackGainLin = juce::Decibels::decibelsToGain(track->getVolume());
 
         // Take レーンに Solo があればそれを再生、なければ Lane 0
-        int playLaneIdx = 0;
-        for (int li = 1; li < track->getLaneCount(); ++li)
-        {
-            auto* l = track->getLane(li);
-            if (l && l->soloed) { playLaneIdx = li; break; }
-        }
-        auto* lane = track->getLane(playLaneIdx);
+        auto* lane = track->getLaneCount() > 0 ? track->getLane(track->getPlayLaneIndex()) : nullptr;
         if (!lane) continue;
 
         for (auto& clipPtr : lane->clips)

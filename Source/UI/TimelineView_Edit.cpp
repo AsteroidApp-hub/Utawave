@@ -351,13 +351,7 @@ void TimelineView::copySelectedClips()
         if (track)
         {
             // 再生対象レーンを特定（ソロ優先、なければ Lane 0）
-            int playLaneIdx = 0;
-            for (int li = 1; li < track->getLaneCount(); ++li)
-            {
-                auto* l = track->getLane(li);
-                if (l && l->soloed) { playLaneIdx = li; break; }
-            }
-            auto* lane = track->getLane(playLaneIdx);
+            auto* lane = track->getLaneCount() > 0 ? track->getLane(track->getPlayLaneIndex()) : nullptr;
             // フォーカストラックのみが対象。レーンが無ければコピーするものは無い。
             if (!lane) { clipboardSelectionStart = -1.0; return; }
 

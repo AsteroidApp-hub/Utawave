@@ -398,6 +398,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testPlaybackRendersClip();
         testNotPlayingIsSilent();
         testMuteAndSolo();
+        testTakeLaneSoloWhilePlaying();
         testSoloSilencesClick();
         testMultiTrackClipIndexRouting();
         testClearPlaybackBarrier();
@@ -1038,6 +1039,44 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         tb->setSoloed(true);
         runBlocks(s.engine, 3, &pl, &pr);
         expect(std::abs(pl - 0.2f) < 0.01f, "solo silences the other track (~0.2)");
+    }
+
+    // テイクレーンのソロを再生中に切り替えると、再生の準備をやり直した後は選んだテイクが鳴る。
+    // (ヘッダ経由の切替で準備をやり直していなかった不具合の修正で、getPlayLaneIndex に
+    //  一本化した再生レーンの決め方を固定する)
+    void testTakeLaneSoloWhilePlaying()
+    {
+        beginTest("take-lane solo switches the playing lane after rebuild");
+        auto wavA = tempDir.getChildFile("lane0.wav");
+        auto wavB = tempDir.getChildFile("lane1.wav");
+        expect(writeMonoConstWav(wavA, (int)kSR * 2, 0.4f), "source A write");
+        expect(writeMonoConstWav(wavB, (int)kSR * 2, 0.2f), "source B write");
+
+        Scene s;
+        auto* t = s.addConstTrack(wavA, 2.0);
+        auto* take = t->ensureLane(1);
+        auto* c = take->addClip(wavB, 0.0, 2.0, s.fmt, s.tm->getThumbnailCache());
+        c->setFadeInSecs(0.0); c->setFadeOutSecs(0.0);
+        expectEquals(t->getPlayLaneIndex(), 0, "no solo -> lane 0");
+        s.start();
+        s.engine.play();
+
+        float pl = 0, pr = 0;
+        runBlocks(s.engine, 3, &pl, &pr);
+        expect(std::abs(pl - 0.4f) < 0.01f, "lane 0 plays (~0.4)");
+
+        take->soloed = true;
+        expectEquals(t->getPlayLaneIndex(), 1, "soloed take -> lane 1");
+        s.engine.invalidatePlayback();
+        runBlocks(s.engine, 12);   // つなぎ処理の数ブロックを流す
+        runBlocks(s.engine, 3, &pl, &pr);
+        expect(std::abs(pl - 0.2f) < 0.01f, "soloed take plays (~0.2)");
+
+        take->soloed = false;
+        s.engine.invalidatePlayback();
+        runBlocks(s.engine, 12);
+        runBlocks(s.engine, 3, &pl, &pr);
+        expect(std::abs(pl - 0.4f) < 0.01f, "back to lane 0 (~0.4)");
     }
 
     // ── ソロ中は CLICK (メトロノーム) も黙る (要望 2026-07 の回帰テスト) ──

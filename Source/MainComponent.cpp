@@ -270,6 +270,11 @@ MainComponent::MainComponent()
         // (Rev スライダー変更も onChanged 経由でここを通るのでモニターリバーブが即追従する)
         syncInputMonitorStateToEngine();
 
+        // テイクレーンのソロ切替は再生するレーンを変えるので再生の準備をやり直す
+        // (変わった時だけ。音量ドラッグ等のたびに作り直すと毎回つなぎ処理が走る)
+        if (playLanesChanged())
+            audioEngine.invalidatePlayback();
+
         // INS スロット表示の切替に追従してレイアウトを更新
         resized();
 
@@ -2961,4 +2966,16 @@ void MainComponent::resized()
 
     trackHeaderPanel.setBounds(b.removeFromLeft(headerW));
     timelineView.setBounds(b);
+}
+
+bool MainComponent::playLanesChanged()
+{
+    std::vector<std::pair<const Track*, int>> now;
+    now.reserve((size_t) trackManager.getTrackCount());
+    for (int i = 0; i < trackManager.getTrackCount(); ++i)
+        if (auto* t = trackManager.getTrack(i))
+            now.emplace_back(t, t->getPlayLaneIndex());
+    if (now == lastPlayLanes) return false;
+    lastPlayLanes = std::move(now);
+    return true;
 }
