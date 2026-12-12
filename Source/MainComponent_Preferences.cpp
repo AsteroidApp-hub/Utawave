@@ -1410,6 +1410,8 @@ void MainComponent::updateLiveMidiTarget()
     // (停止中の編集は playbackDirty を立てるだけで再構築しない)。ターゲットの synth を
     // その場で用意して、クリップが無くてもキーボード入力で鳴るようにする (要望 2026-07)。
     // 20Hz で呼ばれるが synth が既にあれば no-op なので毎 tick の再構築は起きない。
-    if (target >= 0)
+    // 書き出し等の進捗ウィンドウ中は作り直さない (書き出しスレッドが処理中のチェーンを
+    // preparePlayback が prepare し直すと、同じプラグインを 2 つのスレッドから触ることになる)
+    if (target >= 0 && ! isModalTaskBusy())
         audioEngine.ensureLiveMidiTargetPrepared(trackManager, target);
 }
