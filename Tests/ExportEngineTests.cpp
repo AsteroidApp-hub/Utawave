@@ -26,6 +26,7 @@
 #include "../Source/Tracks/AudioClip.h"
 #include "../Source/Tracks/MidiClip.h"
 #include "../Source/Export/ExportEngine.h"
+#include "../Source/Export/Mp3EncoderWriter.h"
 #include "../Source/VST/PluginChain.h"
 
 namespace
@@ -308,6 +309,24 @@ public:
                + " (expected " + juce::String(value, 6) + " +/- " + juce::String(tol, 8) + ")");
     }
 
+    // MP3 はプロジェクトが 88.2k / 96k / 192k でも書き出せる (MPEG の規格は 48k まで)
+    void testMp3HighSampleRates()
+    {
+        beginTest("MP3 encodes at high project sample rates (88.2k / 96k / 192k)");
+        for (double sr : { 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+        {
+            juce::AudioBuffer<float> buf(2, (int) sr);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < buf.getNumSamples(); ++i)
+                    buf.setSample(ch, i, 0.3f * std::sin(2.0 * juce::MathConstants<double>::pi * 440.0 * i / sr));
+            auto f = outDir.getChildFile("hi_" + juce::String((int) sr) + ".mp3");
+            juce::String err;
+            const bool ok = Mp3EncoderWriter::encodeBuffer(buf, sr, 192, f, &err);
+            expect(ok, "mp3 at " + juce::String((int) sr) + " Hz: " + err);
+            expect(f.getSize() > 1000, "mp3 file has data at " + juce::String((int) sr));
+        }
+    }
+
     void runTest() override
     {
         outDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -316,6 +335,7 @@ public:
         outDir.createDirectory();
 
         testInvalidRange();
+        testMp3HighSampleRates();
         testHeader16and24();
         testFloat32HeaderAndExactContent();
         testAiffContrast();
