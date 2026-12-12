@@ -494,7 +494,7 @@ void MainComponent::showAudioSettings()
                     if (cb->getItemText(i).endsWithIgnoreCase("hz"))
                     {
                         cb->setEnabled(false);
-                        cb->setTooltip(juce::String::fromUTF8(
+                        cb->setTooltip(tr(
                             u8"サンプリングレートはプロジェクト設定により固定されています"));
                         break;
                     }

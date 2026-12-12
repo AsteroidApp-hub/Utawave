@@ -430,7 +430,7 @@ TrackHeaderView::TrackHeaderView(Track& t) : track(t)
         clickAccentBtn.setClickingTogglesState(true);
         clickAccentBtn.setToggleState(track.isClickAccent(), juce::dontSendNotification);
         clickAccentBtn.setWantsKeyboardFocus(false);
-        clickAccentBtn.setTooltip(juce::String::fromUTF8(
+        clickAccentBtn.setTooltip(tr(
             u8"アクセント (Accent): 小節頭の 1 拍目だけ強めに鳴らす"));
         clickAccentBtn.onClick = [this] {
             track.setClickAccent(clickAccentBtn.getToggleState());

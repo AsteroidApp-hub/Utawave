@@ -103,7 +103,7 @@ void MasterPanel::setCollapsed(bool v)
     if (collapsed == v)
     {
         collapseBtn.setButtonText(v ? ">" : "<");
-        collapseBtn.setTooltip(juce::String::fromUTF8(
+        collapseBtn.setTooltip(tr(
             v ? u8"マスターパネルを展開" : u8"マスターパネルを折りたたむ"));
         return;
     }
@@ -118,7 +118,7 @@ void MasterPanel::setCollapsed(bool v)
     for (auto* sw : fxBypassBtns) if (sw) sw->setVisible(showContent && insertSlotsVisible);
 
     collapseBtn.setButtonText(collapsed ? ">" : "<");
-    collapseBtn.setTooltip(juce::String::fromUTF8(
+    collapseBtn.setTooltip(tr(
         collapsed ? u8"マスターパネルを展開" : u8"マスターパネルを折りたたむ"));
 
     if (onCollapseToggled) onCollapseToggled(collapsed);

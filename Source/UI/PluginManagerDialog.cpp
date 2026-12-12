@@ -35,7 +35,7 @@ PluginManagerDialog::PluginManagerDialog(PluginManager& mgr)
     styleBtn(clearBtn);
     styleBtn(removeSelBtn);
     styleBtn(pathsBtn);
-    rescanAllBtn.setTooltip(juce::String::fromUTF8(
+    rescanAllBtn.setTooltip(tr(
         u8"既知のプラグインも含めて全て再スキャンします (バージョンアップ後の認識更新用)"));
 
     cancelBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffc44a4a));
@@ -163,7 +163,7 @@ void PluginManagerDialog::cancelScan()
         scanThread->signalThreadShouldExit();
         pm.abortOutOfProcessScan();
         cancelBtn.setEnabled(false);
-        statusLabel.setText(juce::String::fromUTF8(
+        statusLabel.setText(tr(
                 u8"停止中... 現在のプラグイン処理完了を待っています（数秒かかります）"),
             juce::dontSendNotification);
         // 後処理は timerCallback で thread 終了を検知して行う

@@ -34,6 +34,7 @@ public:
         testCjkTables();
         testDisplayName();
         testEverySourceStringTranslated();
+        testNoRawJapaneseUiText();
 
         // グローバル mappings を既定 (Japanese) に戻して後続テストへ影響させない
         Localisation::install(Localisation::Language::Japanese);
@@ -107,6 +108,42 @@ public:
             expectEquals(missing, 0, "untranslated strings in language " + juce::String((int) lang));
         }
         Localisation::install(L::Japanese);
+       #endif
+    }
+
+    // juce::String::fromUTF8(u8"<日本語>") で文言を直接表示すると、翻訳表に訳があっても訳されない
+    // (tr() を通らない)。言語名 (日本語/简体中文/繁體中文) と言語別のサンプル広告だけ許す
+    void testNoRawJapaneseUiText()
+    {
+        beginTest("no UI text bypasses tr() via fromUTF8(u8\"<Japanese>\")");
+       #ifdef UTAWAVE_TESTS_DIR
+        const auto sourceDir = juce::File(juce::String::fromUTF8(UTAWAVE_TESTS_DIR)).getSiblingFile("Source");
+        int found = 0;
+        for (const auto& f : sourceDir.findChildFiles(juce::File::findFiles, true, "*.cpp;*.h"))
+        {
+            const auto name = f.getFileName();
+            if (name == "Localisation.cpp" || name == "AdService.cpp") continue;
+            const auto text = f.loadFileAsString().toStdString();
+            for (size_t pos = text.find("fromUTF8"); pos != std::string::npos; pos = text.find("fromUTF8", pos + 8))
+            {
+                size_t p = pos + 8;
+                while (p < text.size() && std::isspace((unsigned char) text[p])) ++p;
+                if (p >= text.size() || text[p] != '(') continue;
+                ++p;
+                // 引数の最初の 200 文字に、かな/漢字を含む u8 リテラルがあるか
+                const auto arg = juce::String::fromUTF8(text.substr(p, juce::jmin<size_t>(200, text.size() - p)).c_str())
+                                     .upToFirstOccurrenceOf(")", false, false);
+                if (! arg.contains("u8\"")) continue;
+                const auto lit = arg.fromFirstOccurrenceOf("u8\"", false, false).upToFirstOccurrenceOf("\"", false, false);
+                if (lit == juce::String::fromUTF8(u8"日本語") || lit == juce::String::fromUTF8(u8"简体中文")
+                    || lit == juce::String::fromUTF8(u8"繁體中文")) continue;
+                bool japanese = false;
+                for (auto c : lit)
+                    if ((c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9fff)) { japanese = true; break; }
+                if (japanese && ++found <= 10) logMessage("  raw text: " + name + ": " + lit);
+            }
+        }
+        expectEquals(found, 0, "UI text shown without tr()");
        #endif
     }
 
