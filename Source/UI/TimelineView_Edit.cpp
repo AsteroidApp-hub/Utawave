@@ -456,6 +456,14 @@ void TimelineView::copySelectedClips()
 void TimelineView::cutSelectedClips()
 {
     pruneStaleClipSelections();
+    // 範囲選択があるときは、コピーが範囲の部分だけを取るので、削除も範囲だけにする
+    // (Delete キーと同じ)。旧実装は選択クリップを丸ごと消し、範囲外の部分まで失っていた
+    if (hasSelectionRange())
+    {
+        copySelectedClips();
+        deleteSelectionRange();
+        return;
+    }
     if (!selectedClip.valid() && extraSelections.empty()) return;
     copySelectedClips();
     deleteSelectedClips();
