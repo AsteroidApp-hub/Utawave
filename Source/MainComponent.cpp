@@ -59,6 +59,11 @@ MainComponent::MainComponent()
     {
         auto root = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                         .getChildFile("Utawave");
+        // 以前のバージョンが残した、録音も自動保存も無い仮フォルダを片付ける
+        // (プロジェクトを開くたびに空のフォルダが 1 つずつ増えていた)
+        for (const auto& old : root.findChildFiles(juce::File::findDirectories, false, "Untitled-*"))
+            if (isUnusedUntitledFolder(old))
+                old.deleteRecursively();
         auto ts = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
         untitledProjectDir = root.getChildFile("Untitled-" + ts);
         untitledProjectDir.getChildFile("Audio").createDirectory();

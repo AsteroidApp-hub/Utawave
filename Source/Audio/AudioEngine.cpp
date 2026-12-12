@@ -4122,7 +4122,9 @@ void AudioEngine::processAudioSegment(
             loopWrapCount.fetch_add(1);
         }
     }
-    currentPosition.store(newPos);
+    // 処理中に UI がシークしていたら、そちらを優先する (上書きするとクリックした位置へ動かない)
+    double expected = oldPos;
+    currentPosition.compare_exchange_strong(expected, newPos);
 }
 
 void AudioEngine::measureLevel(const float* data, int numSamples,

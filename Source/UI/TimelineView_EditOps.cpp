@@ -273,9 +273,6 @@ void TimelineView::showStripSilenceDialog(const ClipRef& ref)
         segs.reserve(keep.size());
         for (auto& r : keep) segs.push_back({ r.start, r.end });
 
-        // ゲインエンベロープを持つクリップは Strip Silence 実行で破棄される
-        // (StripSilenceAction はセグメント分割の複雑度を抑えるためエンベロープを引き継がない)。
-        // ユーザに警告し、続行確認を取る。
         auto runAction = [this, ref, segs = std::move(segs), fadeSecs]() mutable
         {
             if (undoManager)
@@ -290,24 +287,6 @@ void TimelineView::showStripSilenceDialog(const ClipRef& ref)
             clearAllSelections();
             repaint();
         };
-
-        if (ref.clip->hasGainEnvelope())
-        {
-            juce::AlertWindow::showAsync(
-                juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::QuestionIcon)
-                    .withTitle(tr(u8"ゲインエンベロープを破棄しますか?"))
-                    .withMessage(tr(u8"このクリップにはボリュームエンベロープが設定されています。\n"
-                                    u8"無音区間カットを実行するとエンベロープは破棄されます。\n"
-                                    u8"続行しますか?"))
-                    .withButton(tr(u8"続行"), 1)
-                    .withButton(tr(u8"キャンセル"), 0),
-                [runAction = std::move(runAction)](int result) mutable
-                {
-                    if (result == 1) runAction();
-                });
-            return;
-        }
 
         runAction();
     };

@@ -50,6 +50,11 @@ MainComponent::~MainComponent()
     // 配信ミラーを先に止める (ミラーデバイス停止 + エンジンからリング登録解除の drain)
     streamMirror.stop(audioEngine);
     audioEngine.shutdown();
+
+    // 未保存プロジェクト用の仮フォルダは毎回作るので、録音も自動保存も無ければ片付ける
+    // (残すと開くたびに空の Untitled-日時 フォルダが増える)
+    if (untitledProjectDir.isDirectory() && isUnusedUntitledFolder(untitledProjectDir))
+        untitledProjectDir.deleteRecursively();
 }
 
 // ── PluginEditorWindow 実装 ──────────────────────────────────────────

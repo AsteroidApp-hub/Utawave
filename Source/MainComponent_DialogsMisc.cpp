@@ -707,6 +707,10 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
 
         if (options.stems)
         {
+            // 同じ名前のトラック (ファイル名にすると同じになるものも) が上書きし合わないよう、
+            // このジョブ内で使った名前を覚えて番号を足す。大文字小文字だけの違いも同じとみなす
+            // (Windows / macOS の既定はファイル名の大文字小文字を区別しない)
+            juce::StringArray usedNames;
             for (int trackIdx : options.selectedTrackIndices)
             {
                 auto* track = trackManager.getTrack(trackIdx);
@@ -729,6 +733,9 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                 job.opts.preFader = (faIt != options.trackPreFaderMap.end())
                                          ? faIt->second
                                          : false;
+                for (int n = 2; usedNames.contains(safeName, /*ignoreCase*/ true); ++n)
+                    safeName = juce::File::createLegalFileName(track->getName()) + " (" + juce::String(n) + ")";
+                usedNames.add(safeName);
                 auto outF = folder.getChildFile(safeName + extStr);
                 if (options.autoRename && outF.existsAsFile())
                     outF = outF.getNonexistentSibling(true);

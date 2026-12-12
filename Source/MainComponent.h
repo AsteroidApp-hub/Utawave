@@ -565,6 +565,14 @@ private:
     bool loadProjectFrom(const juce::File& f, bool isRecovery = false);
     juce::File currentProjectFile;
     juce::File untitledProjectDir;  // 未保存時の仮プロジェクトフォルダ
+    // 仮フォルダに残す価値のあるファイルが無いか (波形キャッシュと .DS_Store 以外のファイルが 1 つも無い)
+    static bool isUnusedUntitledFolder(const juce::File& dir)
+    {
+        const auto cache = dir.getChildFile("Cache");
+        for (const auto& f : dir.findChildFiles(juce::File::findFiles, true, "*"))
+            if (f.getFileName() != ".DS_Store" && ! f.isAChildOf(cache)) return false;
+        return true;
+    }
 
     // ── プラグインの遅延復元 (プロジェクトを開く体感短縮) ──
     // loadProjectFrom は VST3 の実生成を ProjectManager::load で行わずここへ積み、UI 表示後に

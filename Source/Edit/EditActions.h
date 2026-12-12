@@ -553,6 +553,9 @@ public:
             if (origHasCustomCol) nc->setColour(origColour);
             nc->setStretch(origStretch);
             nc->setAra(origAra);
+            nc->setFadeInCurve(origState.fadeInCurve);
+            nc->setFadeOutCurve(origState.fadeOutCurve);
+            nc->getGainPointsRW() = AudioClip::trimmedEnvelope(origState.gainPoints, seg.startInClip);
 
             // フェード: 先頭/末尾セグメントは元のフェード値を継承、内側境界には短いフェードを当てる
             const bool isFirst = (i == 0);
@@ -568,9 +571,6 @@ public:
 
             createdClips.push_back(nc);
         }
-
-        // 元クリップにゲインエンベロープがあった場合は警告として捨てる（複雑化を避ける）
-        // 必要なら後でセグメントごとに分割して引き継ぎ可能
 
         if (onChange) onChange();
         juce::ignoreUnused(origDur);

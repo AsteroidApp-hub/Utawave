@@ -604,7 +604,7 @@ public:
     // ── StripSilenceAction ──
     void testStripSilence()
     {
-        beginTest("StripSilenceAction: keep segments with boundary fades; envelope dropped; undo restores");
+        beginTest("StripSilenceAction: keep segments with boundary fades; volume curve kept; undo restores");
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
         juce::AudioThumbnailCache cache(8);
         Lane lane;
@@ -612,7 +612,7 @@ public:
         orig->setFileOffset(0.5);   // 非ゼロにして fileOffset = origOffset + segStart の origOffset 項を検証
         orig->setFadeInSecs(0.1);
         orig->setFadeOutSecs(0.2);
-        orig->getGainPointsRW() = { { 0.0, 0.0f }, { 5.0, -3.0f } };   // 破棄される想定
+        orig->getGainPointsRW() = { { 0.0, 0.0f }, { 5.0, -3.0f } };   // 各セグメントへ引き継がれる
 
         int deferred = 0, changes = 0;
         EditActions::ClipSink sink = [&](std::vector<std::unique_ptr<AudioClip>>&& v) { deferred += (int) v.size(); };
@@ -639,8 +639,12 @@ public:
             expect(approxEq(s1->getFileOffset(), 5.5, 1e-9), "second fileOffset = origOffset (0.5) + segStart (5)");
             expect(approxEq(s1->getFadeInSecs(), 0.01, 1e-9), "second inner boundary fade-in");
             expect(approxEq(s1->getFadeOutSecs(), 0.2, 1e-9), "last keeps original fade-out");
-            expect(s0->getGainPoints().empty() && s1->getGainPoints().empty(),
-                   "gain envelope dropped on the keep segments");
+            for (double t : { 0.5, 2.5, 5.5, 8.0 })
+            {
+                auto* seg = t < 5.0 ? s0 : s1;
+                expect(std::abs(seg->getEnvelopeDBAt(t - seg->getStartPosition()) - orig->getEnvelopeDBAt(t)) < 1.0e-4f,
+                       "volume curve stays with the audio at " + juce::String(t));
+            }
         }
 
         act.undo();
