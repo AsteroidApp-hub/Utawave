@@ -91,27 +91,32 @@ double TimelineView::gridUnitSecs() const
 
 void TimelineView::clearMidiSelectionIfStale()
 {
-    auto stillExists = [this](MidiClip* c) -> bool
+    if (selectedMidiClip == nullptr && extraMidiSelections.empty()) return;
+    // クリップの持ち主を今のトラックから探し直す (ポインタは比較にだけ使う)。見つかれば
+    // トラック側も今の持ち主へ付け直す (別プロジェクトを開いた後などに古い Track* を残さない)
+    auto ownerOf = [this](MidiClip* c) -> Track*
     {
-        if (c == nullptr) return false;
+        if (c == nullptr) return nullptr;
         for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
         {
             auto* tr = trackManager.getTrack(ti);
             if (!tr || !tr->isMidiTrack()) continue;
             for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
-                if (tr->getMidiClip(ci) == c) return true;
+                if (tr->getMidiClip(ci) == c) return tr;
         }
-        return false;
+        return nullptr;
     };
     // 追加選択のうち破棄されたものを間引く
     extraMidiSelections.erase(
         std::remove_if(extraMidiSelections.begin(), extraMidiSelections.end(),
-                       [&](const auto& p) { return !stillExists(p.first); }),
+                       [&](auto& p) { p.second = ownerOf(p.first); return p.second == nullptr; }),
         extraMidiSelections.end());
-    if (selectedMidiClip != nullptr && !stillExists(selectedMidiClip))
+    if (selectedMidiClip != nullptr)
     {
+        if (auto* owner = ownerOf(selectedMidiClip))
+            selectedMidiTrack = owner;
         // プライマリが消えたら生存している追加選択を昇格 (無ければ解除)
-        if (!extraMidiSelections.empty())
+        else if (!extraMidiSelections.empty())
         {
             selectedMidiClip  = extraMidiSelections.front().first;
             selectedMidiTrack = extraMidiSelections.front().second;

@@ -337,6 +337,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     undoManager.clearUndoHistory();
     // クリップボードも旧プロジェクトのトラック/音声 (別フォルダ)/ARA 状態を指すので捨てる
     timelineView.clearClipboard();
+    // ピアノロールは旧プロジェクトの MidiClip を参照で持つ (読み込みで破棄される) ので閉じる
+    pianoRollWindows.clear();
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる（古い Plugin が破棄される前に）
     araHost.clear();               // 旧プロジェクトの ARA (編集データ/インスタンス) を破棄
     // 既存マスターチェーンをクリア（新規読み込み前に古いプラグインを破棄）
@@ -415,6 +417,11 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     trackHeaderPanel.forceRebuild();
     timelineView.refresh();
     audioEngine.preparePlayback(trackManager);
+    // 開いている歌詞パッドを読み込んだプロジェクトの歌詞へ差し替える (旧プロジェクトの歌詞を
+    // 表示したままだと、そこで入力した時に新しいプロジェクトの歌詞が上書きされる)
+    if (lyricsWindow)
+        if (auto* v = lyricsWindow->getView())
+            v->setTextSilently(juce::String::fromUTF8(appSettings.lyrics.c_str()));
     // 読み込んだ CLICK トラックの状態をメトロノームへ反映 (無ければ停止)
     syncClickTrackToEngine();
     statusBar.setTrackCount(trackManager.getTrackCount());

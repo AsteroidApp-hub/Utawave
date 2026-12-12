@@ -62,6 +62,8 @@ public:
     }
 
     juce::String getText() const { return editor.getText(); }
+    // 別プロジェクトを開いた時の差し替え用 (onTextChanged を発火しない = 未保存扱いにしない)
+    void setTextSilently(const juce::String& t) { editor.setText(t, false); }
     int getFontSize() const      { return fontSize_; }
 
     void paint(juce::Graphics& g) override
