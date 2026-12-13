@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Track.h"
+#include <cstring>
 
 class TrackManager
 {
@@ -96,8 +97,51 @@ public:
     {
         thumbnailCache.clear();
         if (!cacheFile.existsAsFile()) return;
-        juce::FileInputStream in(cacheFile);
-        if (in.openedOk()) thumbnailCache.readFromStream(in);
+        juce::MemoryBlock data;
+        if (! cacheFile.loadFileAsData(data)) return;
+        // 壊れたキャッシュは使わない (波形は音声から作り直される)。JUCE は各波形の見出しの
+        // サンプル数/チャンネル数をそのまま信じて確保するため、壊れた値で巨大な確保になり固まる/落ちる
+        if (! isThumbnailCacheDataValid(data)) return;
+        juce::MemoryInputStream in(data, false);
+        thumbnailCache.readFromStream(in);
+    }
+
+    // 波形キャッシュ (AudioThumbnailCache::writeToStream の形式) の中身が壊れていないか。
+    // 形式: "ThmC" 件数 { hash(int64) 長さ(int64) 波形データ } 。波形データは AudioThumbnail::saveTo:
+    // "jatm" samplesPerThumbSample(int) total(int64) finished(int64) 波形の数(int) ch 数(int) SR(int)
+    // 予約 16 バイト + 波形の数 × ch 数 × 2 バイト
+    static bool isThumbnailCacheDataValid(const juce::MemoryBlock& data)
+    {
+        juce::MemoryInputStream in(data, false);
+        if (in.readInt() != (int) juce::ByteOrder::littleEndianInt("ThmC")) return false;
+        const int count = in.readInt();
+        if (count < 0 || count > 100000) return false;
+        for (int i = 0; i < count; ++i)
+        {
+            if (in.getNumBytesRemaining() < 16) return false;
+            in.readInt64();                         // hash
+            const juce::int64 len = in.readInt64();
+            if (len < 0 || len > in.getNumBytesRemaining()) return false;
+            const auto* p = static_cast<const char*>(data.getData()) + in.getPosition();
+            if (len > 0)
+            {
+                constexpr juce::int64 kHeader = 4 + 4 + 8 + 8 + 4 + 4 + 4 + 16;
+                if (len < kHeader || std::memcmp(p, "jatm", 4) != 0) return false;
+                juce::MemoryInputStream h(p, (size_t) kHeader, false);
+                h.skipNextBytes(4);
+                const int  spts   = h.readInt();
+                const auto total  = h.readInt64();
+                const auto done   = h.readInt64();
+                const int  thumbs = h.readInt();
+                const int  chans  = h.readInt();
+                const int  sr     = h.readInt();
+                if (spts <= 0 || total < 0 || done < 0 || thumbs < 0 || chans < 0 || chans > 64 || sr < 0)
+                    return false;
+                if ((juce::int64) thumbs * chans * 2 > len - kHeader) return false;
+            }
+            in.skipNextBytes(len);
+        }
+        return true;
     }
     // force=false: 波形が変わっていなければ (Audio フォルダの署名が既存の .sig と一致) 書き出しを
     //   スキップする。大規模プロジェクトで Cmd+S のたびに数 MB を書き出して固まるのを防ぐ。

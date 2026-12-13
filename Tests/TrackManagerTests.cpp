@@ -109,6 +109,29 @@ public:
             tm.forEachAudioClip([&](AudioClip& c) { if (c.getThumbnail().isFullyLoaded()) ++loadedNow; return true; });
             expectEquals(loadedNow, files.size(), "every waveform comes straight from the saved cache");
         }
+
+        // 壊れたキャッシュは使わない (見出しの波形の数を巨大な値に壊すと、JUCE はそれを信じて確保する)
+        {
+            juce::MemoryBlock good;
+            expect(cacheFile.loadFileAsData(good), "read cache");
+            expect(TrackManager::isThumbnailCacheDataValid(good), "a cache the app wrote is valid");
+
+            auto bad = good;
+            // magic(4) count(4) hash(8) len(8) "jatm"(4) spts(4) total(8) finished(8) → 波形の数は 48 バイト目
+            const int huge = 0x7fffffff;
+            bad.copyFrom(&huge, 48, sizeof(huge));
+            expect(! TrackManager::isThumbnailCacheDataValid(bad), "huge thumbnail count is rejected");
+
+            juce::MemoryBlock truncated(good.getData(), good.getSize() / 2);
+            expect(! TrackManager::isThumbnailCacheDataValid(truncated), "truncated cache is rejected");
+
+            auto badFile = dir.getChildFile("Cache").getChildFile("bad.bin");
+            badFile.replaceWithData(bad.getData(), bad.getSize());
+            TrackManager tm(fmt);
+            tm.loadThumbnailCache(badFile, dir);   // 固まらず、何も読み込まない
+            tm.addTrack()->addClip(files[0], 0.0, 1.0);
+            expect(waitAll(tm, 20000), "waveform is rebuilt from the audio instead");
+        }
         dir.deleteRecursively();
     }
 
