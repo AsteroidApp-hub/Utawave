@@ -1029,7 +1029,9 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
         {
             // 左端ドラッグ：開始位置を動かし右端は固定。開始位置を GRID にスナップ (Cmd で一時解除)。
             // fileOffset が 0 未満にならないよう、引き伸ばし上限を制限
-            double minStart = clipOrigStart - origFileOffset;
+            // タイムラインの 0 秒より前にも出さない (移動やクロスフェードの左端と同じ)
+            double minStart = juce::jmin(juce::jmax(0.0, clipOrigStart - origFileOffset),
+                                         clipOrigEnd - 0.05);
             double newStart = snapEdge(clipOrigStart + delta);
             newStart = juce::jlimit(minStart, clipOrigEnd - 0.05, newStart);
             double newFO    = origFileOffset + (newStart - clipOrigStart);
