@@ -313,6 +313,15 @@ void TimelineView::deleteSelectedCrossfade()
         repaint();
         return;
     }
+    // 選んだ後に片方が動かされて、もう重なっていない (離れた / 前後が入れ替わった) 場合は
+    // 何もしない。そのまま進むと clipA を clipB の開始位置まで伸ばしてしまう
+    if (! (clipB->getStartPosition() > clipA->getStartPosition()
+           && clipA->getStartPosition() + clipA->getDuration() > clipB->getStartPosition()))
+    {
+        selectedCrossfade.clear();
+        repaint();
+        return;
+    }
 
     EditActions::ClipState oldA; oldA.capture(clipA);
     EditActions::ClipState oldB; oldB.capture(clipB);
