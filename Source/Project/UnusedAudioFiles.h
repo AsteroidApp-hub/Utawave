@@ -26,26 +26,40 @@ namespace UnusedAudioFiles
         return stem.substring(0, at);
     }
 
+    // ファイル名の比較キー。Mac / Windows はファイル名の大文字・小文字を区別しない (同じファイルとして開ける) ので
+    // 小文字に揃える (juce::File の == と同じ規則)
+    inline juce::String pathKey(const juce::File& f)
+    {
+        return juce::File::areFileNamesCaseSensitive() ? f.getFullPathName() : f.getFullPathName().toLowerCase();
+    }
+
     // candidates (フォルダ内のファイル) のうち、referenced (クリップが使うファイル・タイムストレッチの元ファイル) に
     // 含まれないものを返す。キー変更したファイルが使われていれば、その元ファイル (同じ元の名前・拡張子は問わない) も残す
-    // (キーを戻す/変え直すときに元ファイルから作り直すため)
+    // (キーを戻す/変え直すときに元ファイルから作り直すため)。
+    // 名前の書き方 (大文字・小文字 / 濁点などの文字の組み立て方) が違っても同じファイルを指していれば使用中とみなす
+    // (プロジェクトに書かれた名前とフォルダ内の名前が食い違っても開けるため、名前だけで比べると使用中のファイルを消す)
     inline juce::Array<juce::File> find(const juce::Array<juce::File>& candidates,
                                         const juce::Array<juce::File>& referenced)
     {
         std::set<juce::String> keepPaths, keepStems;
+        std::set<juce::uint64> keepIds;
         for (const auto& r : referenced)
         {
-            keepPaths.insert(r.getFullPathName());
+            keepPaths.insert(pathKey(r));
+            if (r.existsAsFile())
+                if (const auto id = r.getFileIdentifier(); id != 0) keepIds.insert(id);
             if (const auto base = pitchBaseStem(r.getFileNameWithoutExtension()); base.isNotEmpty())
-                keepStems.insert(r.getParentDirectory().getChildFile(base).getFullPathName());
+                keepStems.insert(pathKey(r.getParentDirectory().getChildFile(base)));
         }
         juce::Array<juce::File> out;
         for (const auto& f : candidates)
         {
             if (! isAudioFile(f)) continue;
-            if (keepPaths.count(f.getFullPathName()) != 0) continue;
-            if (keepStems.count(f.getParentDirectory().getChildFile(f.getFileNameWithoutExtension()).getFullPathName()) != 0)
+            if (keepPaths.count(pathKey(f)) != 0) continue;
+            if (keepStems.count(pathKey(f.getParentDirectory().getChildFile(f.getFileNameWithoutExtension()))) != 0)
                 continue;
+            if (! keepIds.empty() && f.existsAsFile())
+                if (const auto id = f.getFileIdentifier(); id != 0 && keepIds.count(id) != 0) continue;
             out.add(f);
         }
         return out;

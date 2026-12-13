@@ -57,6 +57,32 @@ public:
             expect(UnusedAudioFiles::pitchBaseStem("vox_pitch+12") == "vox", "base of +12");
             expect(UnusedAudioFiles::pitchBaseStem("vox_pitch") == "", "no number -> not a key change");
         }
+
+        beginTest("a file referenced with different letter case is kept (Mac / Windows)");
+        if (! juce::File::areFileNamesCaseSensitive())
+        {
+            juce::Array<juce::File> cand { f("Vocal.wav"), f("Oke.wav"), f("Oke_pitch+2.wav") };
+            expectEquals(names(UnusedAudioFiles::find(cand, { f("vocal.WAV"), f("OKE_pitch+2.wav") })),
+                         juce::String(), "case-only differences are the same file");
+        }
+
+        beginTest("a file referenced by another spelling of the same file is kept (file identity)");
+        {
+            auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                           .getChildFile("UtawaveUnusedIdTest");
+            tmp.deleteRecursively();
+            tmp.createDirectory();
+            auto real = tmp.getChildFile("take.wav");
+            real.replaceWithText("x");
+            // 同じファイルを別の書き方 (シンボリックリンク経由) で指す。作れない環境 (権限の無い Windows) は飛ばす
+            auto other = tmp.getChildFile("link.wav");
+            if (real.createSymbolicLink(other, true))
+            {
+                expectEquals(names(UnusedAudioFiles::find({ real }, { other })), juce::String(),
+                             "same file identity -> kept");
+            }
+            tmp.deleteRecursively();
+        }
     }
 };
 

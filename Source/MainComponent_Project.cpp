@@ -1039,10 +1039,12 @@ void MainComponent::cleanUpUnusedAudio()
     referenced.addArray(timelineView.getClipboardFiles());
     // 同じフォルダに保存された別のプロジェクトが使う音声も残す (別名で保存で同じフォルダに
     // 複数のプロジェクトを置くと Audio/ を共有する。消すと他のプロジェクトの録音が消える)
+    // 開いているプロジェクトの保存済みファイルも含める (クリップを消して保存せずに整理すると、
+    // 保存せずに閉じた時に保存済みのプロジェクトが使う音声が無くなるため。消したクリップの音声は
+    // 保存してから整理すると対象になる)
     for (const auto& other : getProjectFolder().findChildFiles(juce::File::findFiles, false,
                                                                ProjectManager::openWildcard()))
-        if (other != currentProjectFile)
-            referenced.addArray(ProjectManager::referencedAudioFiles(other));
+        referenced.addArray(ProjectManager::referencedAudioFiles(other));
     const auto unused = UnusedAudioFiles::find(audioDir.findChildFiles(juce::File::findFiles, false), referenced);
 
     if (unused.isEmpty())
