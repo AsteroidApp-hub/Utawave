@@ -171,7 +171,7 @@ void PluginManager::startScan(std::function<void(double, juce::String)> progress
 
 bool PluginManager::isScanning() const
 {
-    return scanThread != nullptr
+    return scanThread != nullptr || externalScanActive.load()
         || (araRecheckThread != nullptr && araRecheckThread->isThreadRunning());
 }
 

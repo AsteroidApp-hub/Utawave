@@ -123,6 +123,7 @@ PluginManagerDialog::~PluginManagerDialog()
         scanThread.reset();
         pm.save();
     }
+    pm.setExternalScanActive(false);
     stopTimer();
 }
 
@@ -137,6 +138,7 @@ void PluginManagerDialog::startScan(juce::AudioPluginFormat& fmt, bool forceResc
     scanThread = std::make_unique<ScanThread>(*this, fmt, paths,
                                               PluginManager::getDeadMansPedalFile(),
                                               forceRescan);
+    pm.setExternalScanActive(true);
     scanThread->startThread();
 
     scanVST3Btn .setEnabled(false);
@@ -239,6 +241,7 @@ void PluginManagerDialog::timerCallback()
         if (! scanThread->isThreadRunning())
         {
             scanThread.reset();
+            pm.setExternalScanActive(false);
             pm.save();
             scanVST3Btn .setEnabled(true);
             rescanAllBtn.setEnabled(true);

@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
+#include <atomic>
 #include <JuceHeader.h>
 
 class OutOfProcessPluginScanner;
@@ -33,6 +34,9 @@ public:
 
     // スキャン中なら true
     bool isScanning() const;
+    // プラグイン管理の画面が自前のスレッドでスキャンしている間は true にする (isScanning に含める)。
+    // 起動後の ARA の確かめ直しが、画面のスキャンと同じ別プロセススキャナを同時に使わないように
+    void setExternalScanActive(bool b) { externalScanActive.store(b); }
     // スキャン (ARA の読み直しを含む) の中止
     void cancelScan();
 
@@ -76,6 +80,7 @@ private:
     std::unique_ptr<ScanThread> scanThread;
     class AraRecheckThread;
     std::unique_ptr<AraRecheckThread> araRecheckThread;
+    std::atomic<bool> externalScanActive { false };
 
     // 別プロセススキャナ (所有は knownList の CustomScanner。abort 連携用の生ポインタ)
     OutOfProcessPluginScanner* oopScanner { nullptr };
