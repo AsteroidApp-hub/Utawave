@@ -86,4 +86,46 @@ inline void carveRange(Track& track, double a, double b,
         addPiece(juce::jmax(b, cs), ce);
     }
 }
+// carveRange の複数範囲版: 既存クリップから範囲の和 (重なる範囲はまとめる) を一度に切り抜き、
+// 残る部分を断片として adds へ積む。範囲ごとに carveRange を呼ぶと、1 つ目で残した断片が
+// 2 つ目の範囲と重なったまま残るため、複数の範囲 (貼り付け・複製) はこちらを使う
+inline void carveRanges(Track& track, std::vector<std::pair<double, double>> ranges,
+                        std::vector<MidiClip*>& removes, std::vector<NewMidiClip>& adds)
+{
+    ranges.erase(std::remove_if(ranges.begin(), ranges.end(),
+                                [](const auto& r) { return r.second <= r.first; }), ranges.end());
+    if (ranges.empty()) return;
+    std::sort(ranges.begin(), ranges.end());
+    std::vector<std::pair<double, double>> merged;
+    for (const auto& r : ranges)
+    {
+        if (! merged.empty() && r.first <= merged.back().second + 1e-9)
+            merged.back().second = std::max(merged.back().second, r.second);
+        else
+            merged.push_back(r);
+    }
+    for (int ci = 0; ci < track.getMidiClipCount(); ++ci)
+    {
+        auto* c = track.getMidiClip(ci);
+        if (c == nullptr) continue;
+        if (std::find(removes.begin(), removes.end(), c) != removes.end()) continue;
+        const double cs = c->getStartPosition();
+        const double ce = c->getEndPosition();
+        bool overlaps = false;
+        for (const auto& r : merged)
+            if (ce > r.first + 1e-6 && cs < r.second - 1e-6) { overlaps = true; break; }
+        if (! overlaps) continue;
+
+        removes.push_back(c);
+        double cursor = cs;
+        for (const auto& r : merged)
+        {
+            if (r.second <= cursor) continue;
+            if (r.first >= ce) break;
+            if (r.first - cursor > 1e-4) adds.push_back(makePiece(*c, cursor, r.first));
+            cursor = std::max(cursor, r.second);
+        }
+        if (ce - cursor > 1e-4) adds.push_back(makePiece(*c, cursor, ce));
+    }
+}
 }

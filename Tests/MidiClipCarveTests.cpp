@@ -91,6 +91,35 @@ public:
             MidiClipCarve::carveRange(*t, 4.0, 8.0, removes, adds);
             expect(removes.empty(), "touching (no overlap) clips are left alone");
         }
+
+        beginTest("carveRanges: one long clip across two ranges keeps only the parts outside both");
+        {
+            auto* t2 = tm.addTrack("M2", false, -1, true);
+            auto* x = t2->addMidiClip(0.0, 10.0);
+            putNote(*x, 60, 0.5, 9.5);
+            auto* y = t2->addMidiClip(12.0, 2.0);   // 範囲の外
+            juce::ignoreUnused(y);
+            std::vector<MidiClip*> removes;
+            std::vector<MidiClipCarve::NewMidiClip> adds;
+            MidiClipCarve::carveRanges(*t2, { { 6.0, 8.0 }, { 2.0, 4.0 } }, removes, adds);
+            expect(removes.size() == 1 && removes[0] == x, "only the long clip is removed");
+            expect(adds.size() == 3, "three pieces outside both ranges");
+            if (adds.size() == 3)
+            {
+                expectWithinAbsoluteError(adds[0].startPos, 0.0, 1e-9, "piece 1 start");
+                expectWithinAbsoluteError(adds[0].duration, 2.0, 1e-9, "piece 1 ends at first range");
+                expectWithinAbsoluteError(adds[1].startPos, 4.0, 1e-9, "piece 2 between ranges");
+                expectWithinAbsoluteError(adds[1].duration, 2.0, 1e-9, "piece 2 ends at second range");
+                expectWithinAbsoluteError(adds[2].startPos, 8.0, 1e-9, "piece 3 after ranges");
+                expectWithinAbsoluteError(adds[2].duration, 2.0, 1e-9, "piece 3 ends at clip end");
+            }
+            // 隙間にあるクリップは消さない (範囲ごとに切り抜く)
+            removes.clear(); adds.clear();
+            auto* gap = t2->addMidiClip(20.0, 1.0);
+            MidiClipCarve::carveRanges(*t2, { { 18.0, 19.0 }, { 22.0, 23.0 } }, removes, adds);
+            expect(std::find(removes.begin(), removes.end(), gap) == removes.end(),
+                   "a clip in the gap between ranges is left alone");
+        }
     }
 };
 

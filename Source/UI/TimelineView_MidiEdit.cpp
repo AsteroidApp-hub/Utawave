@@ -410,8 +410,9 @@ void TimelineView::pasteMidiClipboard(Track* preferredTrack, double earliest)
     {
         std::vector<MidiClip*> removes;
         std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
-        for (const auto& c : clips)
-            carveMidiRange(track, c.startPos, c.startPos + c.duration, removes, adds);
+        std::vector<std::pair<double, double>> ranges;
+        for (const auto& c : clips) ranges.push_back({ c.startPos, c.startPos + c.duration });
+        MidiClipCarve::carveRanges(*track, std::move(ranges), removes, adds);
         for (auto& c : clips) adds.push_back(std::move(c));
         pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
     }
@@ -436,7 +437,12 @@ void TimelineView::duplicateSelectedMidiClips()
         if (offset <= 1e-6) continue;
         std::vector<MidiClip*> removes;
         std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
-        carveMidiRange(track, minS + offset, maxE + offset, removes, adds);
+        // 置き換えるのは各複製が実際に置かれる範囲だけ (選択群の端から端までまとめて取ると、
+        // 離れたクリップを複製した時に隙間にある既存のクリップまで消えていた)
+        std::vector<std::pair<double, double>> ranges;
+        for (auto* c : clips)
+            ranges.push_back({ c->getStartPosition() + offset, c->getEndPosition() + offset });
+        MidiClipCarve::carveRanges(*track, std::move(ranges), removes, adds);
         for (auto* c : clips)
         {
             auto piece = makeMidiPiece(c, c->getStartPosition(), c->getEndPosition());
