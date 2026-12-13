@@ -215,6 +215,7 @@ TrackHeaderView::TrackHeaderView(Track& t) : track(t)
     inputChBox.onChange = [this]
     {
         int id = inputChBox.getSelectedId();
+        if (id <= 0) return;   // 未選択 (一覧の作り直し中等) では入力チャンネルを -1 にしない
         if (id >= 1000) track.setInputChannel(id - 1000);  // ステレオ: 左ch index
         else            track.setInputChannel(id - 1);     // モノ: 0-based
         if (onChanged) onChanged();
