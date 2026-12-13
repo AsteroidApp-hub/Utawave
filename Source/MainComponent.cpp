@@ -851,11 +851,13 @@ MainComponent::MainComponent()
     };
     ruler.onClearLoop = [this]
     {
+        if (isRecording) return;   // 録音中のループ範囲変更は禁止 (ロケーター操作と同じ凍結ルール)
         loopActive = false;
         loopStartSecs = 0.0;
         loopEndSecs   = 0.0;
         timelineView.setRulerRange(0.0, 0.0, false);
         audioEngine.setLoopRange(0.0, 0.0, false);
+        toolbar.setLoopActive(false);   // LOOP ボタンが点いたまま残らないように
     };
     ruler.onClearMarkers = [this]
     {
