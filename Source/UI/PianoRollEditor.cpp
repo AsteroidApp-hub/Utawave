@@ -1541,8 +1541,8 @@ void PianoRollEditor::selectAll()
 
 void PianoRollEditor::copySelected()
 {
+    if (selected.empty()) return;   // 何も選んでいなければ前にコピーした内容を残す
     clipboard.clear();
-    if (selected.empty()) return;
     double minStart = std::numeric_limits<double>::max();
     for (int i : selected)
     {

@@ -367,6 +367,11 @@ void TimelineView::deleteSelectedCrossfade()
 void TimelineView::copySelectedClips()
 {
     pruneStaleClipSelections();
+    // 何も選んでいない (クリップも MIDI も範囲も無い) ときはクリップボードに触らない
+    // (空にすると、選択を外した後の Cmd+C で前にコピーした内容が消えていた)
+    if (! hasSelectionRange() && ! selectedClip.valid() && extraSelections.empty()
+        && liveMidiSelection().empty())
+        return;
     clipboard.clear();
     clipboardSelectionStart = -1.0;
     copySelectedMidiToClipboard();   // MIDI クリップも一緒に (範囲選択なら範囲の部分)
