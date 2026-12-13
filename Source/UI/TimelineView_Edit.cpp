@@ -75,28 +75,7 @@ void TimelineView::deleteSelectionRange()
     // フォーカスレーンのみ、複数行またぎは Lane 0 / テイクレーンを視覚どおりに対象
     // (Lane 0 で止めた選択はテイクレーンを含まない)。フォーカス無効 (どのトラック上
     // でもない場所からの選択 = 全トラックが全高でハイライトされる) は全トラック・全レーン。
-    std::vector<std::pair<Track*, Lane*>> targets;
-    const auto rows = getSelectionLaneRows();
-    if (!rows.empty())
-    {
-        for (auto& [ti, li] : rows)
-        {
-            auto* track = trackManager.getTrack(ti);
-            auto* lane  = track ? track->getLane(li) : nullptr;
-            if (track && lane) targets.push_back({ track, lane });
-        }
-    }
-    else
-    {
-        for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-        {
-            auto* track = trackManager.getTrack(ti);
-            if (!track) continue;
-            for (int li = 0; li < track->getLaneCount(); ++li)
-                if (auto* lane = track->getLane(li))
-                    targets.push_back({ track, lane });
-        }
-    }
+    const auto targets = getSelectionTargetLanes();
     if (targets.empty()) return;
 
     // クリップ選択は範囲編集で破棄され得るので先に解除 (stale ポインタ防止)。
@@ -770,6 +749,33 @@ bool TimelineView::getSelectionTrackSpan(int& lo, int& hi) const
         hi = juce::jmax(hi, end);
     }
     return true;
+}
+
+std::vector<std::pair<Track*, Lane*>> TimelineView::getSelectionTargetLanes() const
+{
+    std::vector<std::pair<Track*, Lane*>> targets;
+    const auto rows = getSelectionLaneRows();
+    if (!rows.empty())
+    {
+        for (auto& [ti, li] : rows)
+        {
+            auto* track = trackManager.getTrack(ti);
+            auto* lane  = track ? track->getLane(li) : nullptr;
+            if (track && lane) targets.push_back({ track, lane });
+        }
+    }
+    else
+    {
+        for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
+        {
+            auto* track = trackManager.getTrack(ti);
+            if (!track) continue;
+            for (int li = 0; li < track->getLaneCount(); ++li)
+                if (auto* lane = track->getLane(li))
+                    targets.push_back({ track, lane });
+        }
+    }
+    return targets;
 }
 
 std::vector<std::pair<int, int>> TimelineView::getSelectionLaneRows() const

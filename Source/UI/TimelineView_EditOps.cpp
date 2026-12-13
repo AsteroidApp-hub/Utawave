@@ -350,19 +350,15 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
     for (auto& r : extraSelections) sel.push_back(r);
 
     // 集める対象レーン:
-    //  ・選択範囲あり: 全トラックの全レーンを対象 (選択範囲だけで決定可能)
+    //  ・選択範囲あり: 選択中の行 (ハイライトされたレーン) を対象
     //  ・選択範囲なし: 選択中クリップのレーンのみ (従来挙動)
     std::vector<Lane*> lanes;
     if (useSelRange)
     {
-        for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-        {
-            auto* track = trackManager.getTrack(ti);
-            if (!track) continue;
-            for (int li = 0; li < track->getLaneCount(); ++li)
-                if (auto* lane = track->getLane(li))
-                    lanes.push_back(lane);
-        }
+        // ハイライトされた行だけ (範囲削除と同じ)。全トラックを見ると、別トラックのオケ等で
+        // 範囲内に端があるクリップまでフェード/クロスフェードされてしまう
+        for (auto& [track, lane] : getSelectionTargetLanes())
+            lanes.push_back(lane);
     }
     else
     {

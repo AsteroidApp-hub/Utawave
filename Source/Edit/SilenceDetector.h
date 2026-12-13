@@ -46,7 +46,6 @@ namespace SilenceDetector
                 peak = juce::jmax(peak, buf.getMagnitude(ch, 0, toRead));
 
             const double blockStartInClip = (double)(cursor - startSample) / sr;
-            const double blockEndInClip   = blockStartInClip + (double)toRead / sr;
 
             if (peak < thresholdLinear)
             {

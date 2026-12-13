@@ -441,6 +441,9 @@ public:
     // Lane 0 のみ・展開中ならテイクレーンも視覚どおり含む)。単一行選択なら
     // フォーカス行 1 件。フォーカス無効なら空 (呼び出し側で全トラック扱い)。
     std::vector<std::pair<int, int>> getSelectionLaneRows() const;
+    // 範囲選択の対象レーン (ハイライトと一致。フォーカス無効なら全トラック・全レーン)。
+    // 範囲削除 / X / F / 右クリックのクロスフェード判定が共有する
+    std::vector<std::pair<Track*, Lane*>> getSelectionTargetLanes() const;
     // 範囲選択が複数行 (トラック/テイクレーンまたぎ) か (true ならフォーカス
     // レーン単体の強調ではなく行スパンでハイライト/編集する)
     bool isSelectionMultiRow() const;

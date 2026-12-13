@@ -77,14 +77,10 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
         const double selE = loopEndTV;
         const double tol  = 0.005;
         bool junction = false;
-        for (int ti = 0; ti < trackManager.getTrackCount() && !junction; ++ti)
+        for (auto& [track, lane] : getSelectionTargetLanes())
         {
-            auto* track = trackManager.getTrack(ti);
-            if (!track) continue;
-            for (int li = 0; li < track->getLaneCount() && !junction; ++li)
+            if (junction) break;
             {
-                auto* lane = track->getLane(li);
-                if (!lane) continue;
                 for (size_t a = 0; a < lane->clips.size() && !junction; ++a)
                 {
                     auto* ca = lane->clips[a].get();
