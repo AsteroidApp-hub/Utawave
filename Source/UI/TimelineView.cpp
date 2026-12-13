@@ -397,8 +397,15 @@ void TimelineRuler::mouseDrag(const juce::MouseEvent& e)
         double t = xToSeconds(e.x);
         if (onSnapTimeForBpm) t = onSnapTimeForBpm(t);
         if (t < 0.001) t = 0.001;  // 曲頭は予約
-        bpmChanges[(size_t)draggingBpmIdx].timeSec = t;
+        auto moved = bpmChanges[(size_t)draggingBpmIdx];
+        moved.timeSec = t;
+        bpmChanges[(size_t)draggingBpmIdx] = moved;
         if (onBpmChangesUpdated) onBpmChangesUpdated(bpmChanges);
+        // 受け手が時刻順に並べ直した一覧を setBpmChanges で戻すので、他のマーカーを追い越すと
+        // index が別のマーカーを指す。動かしているマーカーを値で探し直す
+        for (size_t i = 0; i < bpmChanges.size(); ++i)
+            if (bpmChanges[i].timeSec == moved.timeSec && bpmChanges[i].bpm == moved.bpm)
+            { draggingBpmIdx = (int) i; break; }
         repaint();
         return;
     }
@@ -408,8 +415,15 @@ void TimelineRuler::mouseDrag(const juce::MouseEvent& e)
     {
         int newBar1 = xToBar1(e.x);
         int newBarIdx = juce::jmax(1, newBar1 - 1);  // 0番目（曲頭）は予約
-        meterChanges[(size_t)draggingMeterIdx].barIndex = newBarIdx;
+        auto moved = meterChanges[(size_t)draggingMeterIdx];
+        moved.barIndex = newBarIdx;
+        meterChanges[(size_t)draggingMeterIdx] = moved;
         if (onMeterChangesUpdated) onMeterChangesUpdated(meterChanges);
+        // テンポと同じく、並べ直された一覧の中で動かしているマーカーを探し直す
+        for (size_t i = 0; i < meterChanges.size(); ++i)
+            if (meterChanges[i].barIndex == moved.barIndex && meterChanges[i].numerator == moved.numerator
+                && meterChanges[i].denominator == moved.denominator)
+            { draggingMeterIdx = (int) i; break; }
         repaint();
         return;
     }
