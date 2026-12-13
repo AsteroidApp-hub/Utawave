@@ -1250,8 +1250,11 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
                 double maxByClipB = clipBOrigEnd - 0.05 - clipOrigStart;
 
                 // 左移動下限: clip B の fileOffset / start が負にならない
-                double minDelta = juce::jmax(-origFileOffset, -clipOrigStart);
+                // clip A も最低 0.05 秒は残す (左へ動かし過ぎて A の長さが 0 になるのを防ぐ)
+                double minDelta = juce::jmax(juce::jmax(-origFileOffset, -clipOrigStart),
+                                             crossfadeNeighbor->getStartPosition() + 0.05 - clipOrigEnd);
                 double maxDelta = juce::jmin(maxByFileA - clipOrigEnd, maxByClipB);
+                if (maxDelta < minDelta) maxDelta = minDelta;
 
                 double clampedDelta = juce::jlimit(minDelta, maxDelta, delta);
 
