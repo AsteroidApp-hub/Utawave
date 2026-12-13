@@ -69,6 +69,7 @@ public:
         testReferencedAudioFiles();
         testDeferredPluginRestore();
         testOutOfRangeSlotIndex();
+        testMissingPluginsKept();
 
         dir.deleteRecursively();
     }
@@ -738,6 +739,108 @@ public:
         expectEquals(deferred[2].slotIndex, 1,              "master entry slot");
         // マスターチェーンにも VST3 は入っていない (内蔵なしなので空のまま)
         expectEquals(master.getNumPlugins(), 0, "master chain untouched by deferral");
+    }
+    // 読み込めなかったプラグイン (未インストール / 認証切れ / 新しい版の内蔵エフェクト等) は捨てずに
+    // チェーンへ預け、保存でそのまま書き戻す (使えない環境で開いて保存しても設定が消えない)
+    void testMissingPluginsKept()
+    {
+        beginTest("load/save: plugins that cannot be loaded are kept and written back unchanged");
+        auto projDir = dir.getChildFile("ProjMissingPlugin");
+        projDir.createDirectory();
+        auto projFile = projDir.getChildFile("ProjMissingPlugin.uta");
+
+        juce::String eqId;
+        if (auto eq = BuiltInFactory::create("utawave.eq"))
+            eqId = eq->getPluginDescription().createIdentifierString();
+        juce::MemoryBlock stateBlob("secret-settings", 15);
+        {
+            juce::XmlElement root("UtawaveProject");
+            root.setAttribute("version", "1.0");
+            auto* trackEl = root.createNewChildElement("Tracks")->createNewChildElement("Track");
+            trackEl->setAttribute("name", "Vocal");
+            auto* pl = trackEl->createNewChildElement("Plugins");
+            auto* p0 = pl->createNewChildElement("Plugin");
+            p0->setAttribute("slotIndex", 0); p0->setAttribute("id", eqId); p0->setAttribute("format", "Utawave");
+            auto* p1 = pl->createNewChildElement("Plugin");
+            p1->setAttribute("slotIndex", 1); p1->setAttribute("id", "VST3-NotInstalled-11");
+            p1->setAttribute("name", "NotInstalled"); p1->setAttribute("manufacturer", "Someone");
+            p1->setAttribute("format", "VST3"); p1->setAttribute("bypassed", 1);
+            p1->setAttribute("state", stateBlob.toBase64Encoding());
+            auto* p3 = pl->createNewChildElement("Plugin");
+            p3->setAttribute("slotIndex", 3); p3->setAttribute("id", "Utawave-utawave.future");
+            p3->setAttribute("name", "FutureFx"); p3->setAttribute("format", "Utawave");
+            auto* mp = root.createNewChildElement("Master")->createNewChildElement("Plugins")
+                           ->createNewChildElement("Plugin");
+            mp->setAttribute("slotIndex", 0); mp->setAttribute("id", "VST3-MasterLim-2");
+            mp->setAttribute("name", "MasterLim"); mp->setAttribute("format", "VST3");
+            expect(root.writeTo(projFile), "test project XML written");
+        }
+
+        auto loadInto = [&](const juce::File& f, TrackManager& tm, PluginChain& master,
+                            std::vector<std::pair<juce::String, juce::String>>* missing)
+        {
+            AppSettings as;
+            ProjectManager::State s;
+            s.trackManager = &tm; s.appSettings = &as; s.masterChain = &master;
+            s.pluginManager = nullptr; s.missingPlugins = missing;
+            return ProjectManager::load(f, s);
+        };
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        PluginChain master;
+        std::vector<std::pair<juce::String, juce::String>> missing;
+        expect(loadInto(projFile, tm, master, &missing), "load succeeds");
+        auto* tr = tm.getTrack(0);
+        expect(tr != nullptr, "track exists");
+        if (tr == nullptr) return;
+        auto& chain = tr->getPluginChain();
+        expect(chain.getPlugin(0) != nullptr, "built-in EQ restored");
+        expect(chain.getMissingPlugin(1) != nullptr, "missing VST3 kept at slot 1");
+        expect(chain.getMissingPlugin(3) != nullptr, "unknown built-in kept at slot 3");
+        expect(master.getMissingPlugin(0) != nullptr, "missing master plugin kept");
+        expectEquals((int) missing.size(), 3, "three missing plugins reported");
+        if (missing.size() == 3)
+        {
+            expectEquals(missing[0].first, juce::String("Vocal"), "owner = track name");
+            expectEquals(missing[0].second, juce::String("NotInstalled"), "plugin name");
+            expect(missing[2].first.isEmpty(), "master owner is empty");
+        }
+
+        // 保存すると預かったプラグインが元のまま書き戻る (名前・状態・バイパス・位置)
+        auto saved = projDir.getChildFile("Saved.uta");
+        {
+            AppSettings as;
+            ProjectManager::State s;
+            s.trackManager = &tm; s.appSettings = &as; s.masterChain = &master;
+            expect(ProjectManager::save(saved, s), "save succeeds");
+        }
+        TrackManager tm2(fmt);
+        PluginChain master2;
+        expect(loadInto(saved, tm2, master2, nullptr), "reload succeeds");
+        if (auto* t2 = tm2.getTrack(0))
+        {
+            auto* x = t2->getPluginChain().getMissingPlugin(1);
+            expect(x != nullptr, "missing VST3 survives save/load");
+            if (x != nullptr)
+            {
+                expectEquals(x->getStringAttribute("id"), juce::String("VST3-NotInstalled-11"), "id kept");
+                expectEquals(x->getStringAttribute("manufacturer"), juce::String("Someone"), "manufacturer kept");
+                expectEquals(x->getStringAttribute("state"), stateBlob.toBase64Encoding(), "state kept");
+                expectEquals(x->getIntAttribute("bypassed"), 1, "bypass kept");
+            }
+            expect(t2->getPluginChain().getMissingPlugin(3) != nullptr, "unknown built-in survives");
+            expect(t2->getPluginChain().getPlugin(0) != nullptr, "built-in EQ still restored");
+        }
+        expect(master2.getMissingPlugin(0) != nullptr, "missing master plugin survives");
+
+        // 位置の入れ替えで一緒に動き、そのスロットへ別のプラグインを挿すと置き換わる
+        chain.swapSlots(1, 2);
+        expect(chain.getMissingPlugin(1) == nullptr && chain.getMissingPlugin(2) != nullptr, "moves with swap");
+        chain.insertPluginAt(2, BuiltInFactory::create("utawave.comp"));
+        expect(chain.getMissingPlugin(2) == nullptr, "inserting a plugin replaces the placeholder");
+        chain.removeMissingPlugin(3);
+        expect(chain.getMissingPluginSlots().empty(), "removeMissingPlugin removes it");
     }
     // 壊れた .uta の巨大/負の slotIndex で空スロットを何十億も作って固まらないこと
     // (ファジングの timeout-uta で見つかった回帰)。範囲外は欠落と同じく末尾へ置く

@@ -377,6 +377,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // 既存マスターチェーンをクリア（新規読み込み前に古いプラグインを破棄）
     while (audioEngine.getMasterChain().getNumPlugins() > 0)
         audioEngine.getMasterChain().removePlugin(0);
+    audioEngine.getMasterChain().clearMissingPlugins();   // 前のプロジェクトで読み込めなかったプラグイン
 
     ProjectManager::State s;
     s.trackManager   = &trackManager;
@@ -396,6 +397,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     s.pixelsPerBeat  = &loadedPpb;
     std::vector<juce::String> missingFiles;
     s.missingFiles   = &missingFiles;
+    missingPluginsAtLoad.clear();
+    s.missingPlugins = &missingPluginsAtLoad;
     // VST3 は load 内で生成せず遅延復元へ (UI 表示後に startPendingPluginRestores で生成)
     s.deferredPlugins = &pendingPluginRestores;
     // クリップ生成前に波形ディスクキャッシュを読み込む。各クリップの setSource が
@@ -493,6 +496,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // VST3 プラグインの遅延復元を開始 (UI が出た後にメッセージスレッドで 1 件ずつ生成)。
     // applyProjectSampleRateToDevice() の後なので、生成 SR は確定した実デバイス SR に一致する
     startPendingPluginRestores();
+    if (pendingPluginRestores.empty()) showMissingPluginsIfAny();   // 遅延復元があれば終わってから
 
     // 欠損ファイルがあれば警告ダイアログ (最大 10 件まで列挙)
     if (!missingFiles.empty())
@@ -804,13 +808,23 @@ bool MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlug
     if (!found)
         for (const auto& t : types)
             if (t.name == d.name) { desc = t; found = true; break; }
-    if (!found) { DBG("Deferred plugin not found: " << d.id); return false; }
+    // 読み込めなかったプラグインは保存データをチェーンに預ける (保存時に書き戻す = 設定を失わない)
+    auto keepMissing = [&]
+    {
+        missingPluginsAtLoad.push_back({ d.track != nullptr ? d.track->getName() : juce::String(), d.name });
+        if (d.xml == nullptr) return;
+        ++chainRestoreQuiet;   // 開いた直後の状態なので未保存の変更扱いにしない
+        chain->setMissingPlugin(d.slotIndex, *d.xml);
+        juce::Component::SafePointer<MainComponent> sq(this);
+        juce::MessageManager::callAsync([sq] { if (sq.getComponent() != nullptr) --sq->chainRestoreQuiet; });
+    };
+    if (!found) { DBG("Deferred plugin not found: " << d.id); keepMissing(); return false; }
 
     const double sr = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
     juce::String err;
     std::unique_ptr<juce::AudioPluginInstance> instance(
         pluginManager.getFormatManager().createPluginInstance(desc, sr, 512, err));
-    if (!instance) { DBG("Deferred plugin load failed: " << err); return false; }
+    if (!instance) { DBG("Deferred plugin load failed: " << err); keepMissing(); return false; }
 
     const auto b64 = d.stateB64;
     if (b64.isNotEmpty())
@@ -863,6 +877,7 @@ void MainComponent::processNextPendingPluginRestore()
     {
         statusBar.setMessage(tr(u8"プラグインの読み込みが完了しました"), 3000);
         audioEngine.invalidatePlayback();   // PDC (トラック遅延) を新チェーンで再構築
+        showMissingPluginsIfAny();
         return;
     }
     const int done = pendingPluginRestoreTotal - (int) pendingPluginRestores.size();
@@ -884,6 +899,31 @@ void MainComponent::flushPendingPluginRestores()
     pendingPluginRestores.clear();
     statusBar.setMessage(tr(u8"プラグインの読み込みが完了しました"), 3000);
     audioEngine.invalidatePlayback();
+    showMissingPluginsIfAny();
+}
+
+void MainComponent::showMissingPluginsIfAny()
+{
+    if (missingPluginsAtLoad.empty()) return;
+    juce::String list;
+    const int n = (int) missingPluginsAtLoad.size();
+    const int maxShow = juce::jmin(n, 10);
+    for (int i = 0; i < maxShow; ++i)
+    {
+        const auto& [owner, name] = missingPluginsAtLoad[(size_t) i];
+        list << "  • " << (owner.isEmpty() ? tr(u8"マスター") : owner) << ": " << name << "\n";
+    }
+    if (n > maxShow)
+        list << tr(u8"  ... ほか ") << juce::String(n - maxShow) << tr(u8" 件\n");
+    missingPluginsAtLoad.clear();
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon)
+        .withTitle(tr(u8"読み込めなかったプラグイン"))
+        .withMessage(tr(u8"以下のプラグインを読み込めませんでした (インストールされていない・認証が切れている等)。\n"
+                        u8"この間は音に掛かりませんが、設定はプロジェクトに残しています。"
+                        u8"プラグインを使える状態にしてから開き直すと元に戻ります。\n\n")
+                     + list)
+        .withButton("OK", 0), nullptr);
 }
 
 void MainComponent::saveProject()
@@ -913,6 +953,7 @@ bool MainComponent::createNewProject(const juce::File& projectFile,
     // マスターチェーンもクリア
     while (audioEngine.getMasterChain().getNumPlugins() > 0)
         audioEngine.getMasterChain().removePlugin(0);
+    audioEngine.getMasterChain().clearMissingPlugins();   // 前のプロジェクトで読み込めなかったプラグイン
     // 全トラックを破棄したので、旧クリップを指す Undo 履歴も破棄する (ダングリング防止)
     undoManager.clearUndoHistory();
 

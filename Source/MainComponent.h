@@ -595,6 +595,10 @@ private:
     // 「プラグインの欠けたチェーンを保存してしまう」データ損失を構造的に防ぐ。
     std::vector<ProjectManager::DeferredPlugin> pendingPluginRestores;
     int  pendingPluginRestoreTotal { 0 };   // 進捗表示用 (開始時の総数)
+    // 開いたプロジェクトで読み込めなかったプラグイン ({トラック名 (空 = マスター), プラグイン名})。
+    // 遅延復元が全部終わった時点でまとめて案内する (保存データは各チェーンが預かって書き戻す)
+    std::vector<std::pair<juce::String, juce::String>> missingPluginsAtLoad;
+    void showMissingPluginsIfAny();
     // 遅延復元の insertPluginAt が発火する onChainChanged → (callAsync) → onTrackChanged 経由の
     // markProjectDirty を抑止するカウンタ。開いた直後のプロジェクトが「未保存の変更あり」に
     // ならないようにする (対の decrement は callAsync で FIFO 順にチップ再構築より後に走る)

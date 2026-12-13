@@ -3,6 +3,8 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <map>
+#include <vector>
 
 /**
     トラック単位のインサートエフェクトチェーン。
@@ -45,6 +47,17 @@ public:
         return activePluginCount.load(std::memory_order_acquire);
     }
     juce::AudioPluginInstance* getPlugin(int index) const;
+
+    // ─── 読み込めなかったプラグイン (メッセージスレッドのみ) ───
+    // プロジェクトを開いた時に見つからなかった / 生成できなかったプラグインの保存データ (<Plugin> 要素)
+    // をスロットごとに預かる。音は通さない (処理はしない) が、保存時にそのまま書き戻すので、
+    // プラグインが使えない環境で開いて保存しても設定が消えない。そのスロットへ別のプラグインを
+    // 挿すか、removeMissingPlugin で取り除くまで残る
+    void setMissingPlugin(int slotIdx, const juce::XmlElement& pluginXml);
+    const juce::XmlElement* getMissingPlugin(int slotIdx) const;
+    std::vector<int> getMissingPluginSlots() const;
+    void removeMissingPlugin(int slotIdx);
+    void clearMissingPlugins();
 
     // ─── オーディオ処理 ───
     void prepareToPlay(double sampleRate, int blockSize);
@@ -139,6 +152,7 @@ private:
     static void prepareSlot(Slot* s, double sampleRate, int blockSize);
 
     juce::OwnedArray<Slot>      slots;
+    std::map<int, std::unique_ptr<juce::XmlElement>> missingPlugins;   // スロット → 保存データ
     // processBlock() (audio thread) でも取得するブロッキングロック。プラグインの
     // 追加/削除/並べ替えは UI 側の低頻度操作のため実用上問題ないが、原則としては妥協
     // (#R-10)。lock-free 化は Phase 2 の課題 (AudioEngine の playbackLock と同様)。

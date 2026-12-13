@@ -80,10 +80,44 @@ juce::Colour hexToColor(const juce::String& s)
     return juce::Colour(v);
 }
 
+// slotIndex の無い旧ファイル用の位置: 読み込めなかったプラグインの位置も埋まっているとみなす
+// (後続のプラグインが同じ位置へ入って、預かったプラグインを消さないように)
+int fallbackSlot(const PluginChain& chain)
+{
+    int n = chain.getNumPlugins();
+    for (int slot : chain.getMissingPluginSlots()) n = juce::jmax(n, slot + 1);
+    return n;
+}
+
+// 読み込めなかったプラグインの保存データを chain に預ける (保存時にそのまま書き戻す)。
+// names があれば「持ち主: プラグイン名」を積む (読み込み後の案内用)
+void keepMissingPlugin(PluginChain& chain, const juce::XmlElement& pEl, int slot,
+                       std::vector<std::pair<juce::String, juce::String>>* names, const juce::String& owner)
+{
+    juce::XmlElement copy(pEl);
+    copy.setAttribute("slotIndex", slot);
+    chain.setMissingPlugin(slot, copy);
+    if (names != nullptr)
+        names->push_back({ owner, pEl.getStringAttribute("name", pEl.getStringAttribute("id")) });
+}
+
+// 預かっている読み込めなかったプラグインを <Plugins> へ書き戻す
+void appendMissingPlugins(const PluginChain& chain, juce::XmlElement& pluginsEl)
+{
+    for (int slot : chain.getMissingPluginSlots())
+        if (auto* x = chain.getMissingPlugin(slot))
+        {
+            auto* copy = new juce::XmlElement(*x);
+            copy->setAttribute("slotIndex", slot);
+            pluginsEl.addChildElement(copy);
+        }
+}
+
 // 内蔵エフェクト (format="Utawave") を 1 件 chain へ復元する。knownList/formatManager に
 // 依存しない (自己完結) ので PluginManager が無いヘッドレス/テスト経路でも復元できる。
 // 戻り値 true = 内蔵として処理済み (呼び出し側は VST 経路に流さない) / false = 内蔵でない。
-bool restoreBuiltInPlugin(const juce::XmlElement* pEl, PluginChain& chain)
+bool restoreBuiltInPlugin(const juce::XmlElement* pEl, PluginChain& chain,
+                          std::vector<std::pair<juce::String, juce::String>>* missingNames, const juce::String& owner)
 {
     if (! BuiltInFactory::isBuiltInFormat(pEl->getStringAttribute("format")))
         return false;
@@ -91,8 +125,10 @@ bool restoreBuiltInPlugin(const juce::XmlElement* pEl, PluginChain& chain)
     auto inst = BuiltInFactory::createFromIdentifierString(pEl->getStringAttribute("id"));
     if (inst == nullptr)
     {
+        // 内蔵だが未知 (新しい版で作ったプロジェクト等) → 保存データを預かる (VST 経路に誤って流さない)
         DBG("Built-in effect not found: " << pEl->getStringAttribute("id"));
-        return true;   // 内蔵だが未知 → ここで処理済み扱い (VST 経路に誤って流さない)
+        keepMissingPlugin(chain, *pEl, slotAttr(pEl, fallbackSlot(chain)), missingNames, owner);
+        return true;
     }
     const auto b64 = pEl->getStringAttribute("state");
     if (b64.isNotEmpty())
@@ -101,7 +137,7 @@ bool restoreBuiltInPlugin(const juce::XmlElement* pEl, PluginChain& chain)
         if (mb.fromBase64Encoding(b64) && mb.getSize() > 0)
             inst->setStateInformation(mb.getData(), (int) mb.getSize());
     }
-    const int slotIdx = slotAttr(pEl, chain.getNumPlugins());
+    const int slotIdx = slotAttr(pEl, fallbackSlot(chain));
     chain.insertPluginAt(slotIdx, std::move(inst));
     if (pEl->getIntAttribute("bypassed", 0) != 0)
         chain.setBypassed(slotIdx, true);
@@ -289,9 +325,10 @@ bool ProjectManager::save(const juce::File& projectFile, const State& s)
         {
             auto& chain = tr->getPluginChain();
             const int nfx = chain.getNumPlugins();
-            if (nfx > 0)
+            if (nfx > 0 || ! chain.getMissingPluginSlots().empty())
             {
                 auto* pluginsEl = trackEl->createNewChildElement("Plugins");
+                appendMissingPlugins(chain, *pluginsEl);
                 for (int pi = 0; pi < nfx; ++pi)
                 {
                     auto* plugin = chain.getPlugin(pi);
@@ -369,10 +406,11 @@ bool ProjectManager::save(const juce::File& projectFile, const State& s)
     {
         auto& chain = *s.masterChain;
         const int nfx = chain.getNumPlugins();
-        if (nfx > 0)
+        if (nfx > 0 || ! chain.getMissingPluginSlots().empty())
         {
             auto* masterEl = root->createNewChildElement("Master");
             auto* pluginsEl = masterEl->createNewChildElement("Plugins");
+            appendMissingPlugins(chain, *pluginsEl);
             for (int pi = 0; pi < nfx; ++pi)
             {
                 auto* plugin = chain.getPlugin(pi);
@@ -703,7 +741,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                     if (!pEl->hasTagName("Plugin")) continue;
 
                     // 内蔵エフェクトは PluginManager に依らず復元する
-                    if (restoreBuiltInPlugin(pEl, tr->getPluginChain()))
+                    if (restoreBuiltInPlugin(pEl, tr->getPluginChain(), s.missingPlugins, tr->getName()))
                     {
                         simulatedSlots = juce::jmax(simulatedSlots,
                                                     tr->getPluginChain().getNumPlugins());
@@ -719,12 +757,19 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         d.stateB64  = pEl->getStringAttribute("state");
                         d.slotIndex = slotAttr(pEl, simulatedSlots);
                         d.bypassed  = pEl->getIntAttribute("bypassed", 0) != 0;
+                        d.xml       = std::make_shared<const juce::XmlElement>(*pEl);
                         simulatedSlots = juce::jmax(simulatedSlots, d.slotIndex + 1);
                         s.deferredPlugins->push_back(std::move(d));
                         continue;
                     }
 
-                    if (!havePM) continue;   // VST3 は PluginManager 必須
+                    auto& trChain = tr->getPluginChain();
+                    auto keepTrackMissing = [&]
+                    {
+                        keepMissingPlugin(trChain, *pEl, slotAttr(pEl, fallbackSlot(trChain)),
+                                          s.missingPlugins, tr->getName());
+                    };
+                    if (!havePM) { keepTrackMissing(); continue; }   // VST3 は PluginManager 必須
 
                     auto& fmgr      = s.pluginManager->getFormatManager();
                     const auto idStr = pEl->getStringAttribute("id");
@@ -744,6 +789,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         if (!found)
                         {
                             DBG("Plugin not found: " << idStr);
+                            keepTrackMissing();
                             continue;
                         }
 
@@ -753,7 +799,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                                                        s.pluginSampleRate,
                                                        s.pluginBlockSize,
                                                        err));
-                        if (!instance) { DBG("Failed to load plugin: " << err); continue; }
+                        if (!instance) { DBG("Failed to load plugin: " << err); keepTrackMissing(); continue; }
 
                         // 状態の復元
                         const auto b64 = pEl->getStringAttribute("state");
@@ -765,7 +811,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         }
 
                         // 保存時のスロット位置に復元（古いファイルで未保存なら末尾）
-                        const int slotIdx = slotAttr(pEl, tr->getPluginChain().getNumPlugins());
+                        const int slotIdx = slotAttr(pEl, fallbackSlot(trChain));
                         tr->getPluginChain().insertPluginAt(slotIdx, std::move(instance));
                         if (pEl->getIntAttribute("bypassed", 0) != 0)
                             tr->getPluginChain().setBypassed(slotIdx, true);
@@ -872,7 +918,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                     if (!pEl->hasTagName("Plugin")) continue;
 
                     // 内蔵エフェクトは PluginManager に依らず復元する
-                    if (restoreBuiltInPlugin(pEl, *s.masterChain))
+                    if (restoreBuiltInPlugin(pEl, *s.masterChain, s.missingPlugins, juce::String()))
                     {
                         simulatedSlots = juce::jmax(simulatedSlots,
                                                     s.masterChain->getNumPlugins());
@@ -888,12 +934,18 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         d.stateB64  = pEl->getStringAttribute("state");
                         d.slotIndex = slotAttr(pEl, simulatedSlots);
                         d.bypassed  = pEl->getIntAttribute("bypassed", 0) != 0;
+                        d.xml       = std::make_shared<const juce::XmlElement>(*pEl);
                         simulatedSlots = juce::jmax(simulatedSlots, d.slotIndex + 1);
                         s.deferredPlugins->push_back(std::move(d));
                         continue;
                     }
 
-                    if (!havePM) continue;   // VST3 は PluginManager 必須
+                    auto keepMasterMissing = [&]
+                    {
+                        keepMissingPlugin(*s.masterChain, *pEl, slotAttr(pEl, fallbackSlot(*s.masterChain)),
+                                          s.missingPlugins, juce::String());
+                    };
+                    if (!havePM) { keepMasterMissing(); continue; }   // VST3 は PluginManager 必須
 
                     auto& fmgr      = s.pluginManager->getFormatManager();
                     const auto idStr = pEl->getStringAttribute("id");
@@ -911,6 +963,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                     if (!found)
                     {
                         DBG("Master plugin not found: " << idStr);
+                        keepMasterMissing();
                         continue;
                     }
 
@@ -918,7 +971,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                     std::unique_ptr<juce::AudioPluginInstance> instance(
                         fmgr.createPluginInstance(matchDesc, s.pluginSampleRate,
                                                    s.pluginBlockSize, err));
-                    if (!instance) { DBG("Failed to load master plugin: " << err); continue; }
+                    if (!instance) { DBG("Failed to load master plugin: " << err); keepMasterMissing(); continue; }
 
                     const auto b64 = pEl->getStringAttribute("state");
                     if (b64.isNotEmpty())
@@ -928,7 +981,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                             instance->setStateInformation(mb.getData(), (int)mb.getSize());
                     }
 
-                    const int slotIdx = slotAttr(pEl, s.masterChain->getNumPlugins());
+                    const int slotIdx = slotAttr(pEl, fallbackSlot(*s.masterChain));
                     s.masterChain->insertPluginAt(slotIdx, std::move(instance));
                     if (pEl->getIntAttribute("bypassed", 0) != 0)
                         s.masterChain->setBypassed(slotIdx, true);

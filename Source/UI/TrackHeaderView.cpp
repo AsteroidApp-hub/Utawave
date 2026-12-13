@@ -585,6 +585,24 @@ void TrackHeaderView::rebuildInsertChips()
                 addAndMakeVisible(sw);
             }
         }
+        else if (auto* mx = chain.getMissingPlugin(i))
+        {
+            // 読み込めなかったプラグイン: 設定は預かっている (保存で書き戻す)。音は通らない
+            const auto name = mx->getStringAttribute("name", mx->getStringAttribute("id"));
+            btn->setButtonText(juce::String::fromUTF8(u8"\u26A0 ") + shortenPluginName(name));
+            btn->setColour(juce::TextButton::buttonColourId,   juce::Colour(0xff3a2a2a));
+            btn->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff4a3434));
+            btn->setColour(juce::TextButton::textColourOffId,  juce::Colour(0xffd08a8a));
+            btn->setTooltip(tr(u8"「{NAME}」を読み込めませんでした。音には掛かりませんが、設定はプロジェクトに残しています。"
+                               u8"クリックで別のプラグインに置き換え / 右クリックで取り除く").replace("{NAME}", name));
+            const int slotIdx = i;
+            btn->onClick = [this, slotIdx]
+            {
+                if (onPluginAddRequest) onPluginAddRequest(slotIdx);
+            };
+            btn->addMouseListener(this, false);
+            fxBypassBtns.add(nullptr);
+        }
         else
         {
             // 空きスロット: 中央に "+" を表示（クリックで slot i に追加）

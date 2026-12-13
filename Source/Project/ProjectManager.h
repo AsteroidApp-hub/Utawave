@@ -24,6 +24,8 @@ public:
         juce::String stateB64;            // setStateInformation 用 (Base64)
         int          slotIndex { 0 };
         bool         bypassed  { false };
+        // 元の <Plugin> 要素 (生成できなかった時に PluginChain::setMissingPlugin で預けて保存時に書き戻す)
+        std::shared_ptr<const juce::XmlElement> xml;
     };
 
     struct State
@@ -52,6 +54,9 @@ public:
         // 内蔵エフェクト (format="Utawave") は即時生成でも一瞬なので従来どおり load 内で復元する。
         // null なら従来どおり load 内で同期生成する (テスト/ヘッドレス経路は不変)。
         std::vector<DeferredPlugin>* deferredPlugins { nullptr };
+        // load 時に読み込めなかったプラグイン ({トラック名 (空 = マスター), プラグイン名})。保存データは
+        // 各チェーンが預かって保存時に書き戻す。呼び出し側で案内を出すために使う (nullptr なら収集しない)
+        std::vector<std::pair<juce::String, juce::String>>* missingPlugins { nullptr };
     };
 
     static juce::String fileExtension() { return ".uta"; }

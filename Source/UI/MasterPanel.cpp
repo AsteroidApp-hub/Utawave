@@ -196,6 +196,24 @@ void MasterPanel::refreshChips()
             addAndMakeVisible(sw);
             sw->setVisible(showNow);
         }
+        else if (auto* mx = pluginChain->getMissingPlugin(i))
+        {
+            // 読み込めなかったプラグイン: 設定は預かっている (保存で書き戻す)。音は通らない
+            const auto name = mx->getStringAttribute("name", mx->getStringAttribute("id"));
+            btn->setButtonText(juce::String::fromUTF8(u8"\u26A0 ") + shortenPluginName(name));
+            btn->setColour(juce::TextButton::buttonColourId,   juce::Colour(0xff3a2a2a));
+            btn->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff4a3434));
+            btn->setColour(juce::TextButton::textColourOffId,  juce::Colour(0xffd08a8a));
+            btn->setTooltip(tr(u8"「{NAME}」を読み込めませんでした。音には掛かりませんが、設定はプロジェクトに残しています。"
+                               u8"クリックで別のプラグインに置き換え / 右クリックで取り除く").replace("{NAME}", name));
+            const int slotIdx = i;
+            btn->onClick = [this, slotIdx]
+            {
+                if (onPluginAddRequest) onPluginAddRequest(slotIdx);
+            };
+            btn->addMouseListener(this, false);
+            fxBypassBtns.add(nullptr);
+        }
         else
         {
             btn->setButtonText("+");
@@ -553,6 +571,25 @@ void MasterPanel::mouseDown(const juce::MouseEvent& e)
     {
         for (int i = 0; i < fxChips.size(); ++i)
         {
+            // 読み込めなかったプラグインのチップ → 取り除くメニュー
+            if (e.eventComponent == fxChips[i] && pluginChain->getPlugin(i) == nullptr
+                && pluginChain->getMissingPlugin(i) != nullptr)
+            {
+                juce::PopupMenu m;
+                m.addItem(1, tr(u8"別のプラグインに置き換える..."));
+                m.addItem(2, tr(u8"取り除く (設定も消えます)"));
+                const int slotIdx = i;
+                juce::Component::SafePointer<MasterPanel> safe(this);
+                m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(fxChips[i]),
+                    [safe, slotIdx](int result)
+                    {
+                        auto* self = safe.getComponent();
+                        if (self == nullptr || self->pluginChain == nullptr) return;
+                        if (result == 1 && self->onPluginAddRequest) self->onPluginAddRequest(slotIdx);
+                        if (result == 2) self->pluginChain->removeMissingPlugin(slotIdx);
+                    });
+                return;
+            }
             if (e.eventComponent == fxChips[i] && pluginChain->getPlugin(i) != nullptr)
             {
                 juce::PopupMenu m;

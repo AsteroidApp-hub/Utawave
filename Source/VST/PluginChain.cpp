@@ -73,6 +73,7 @@ void PluginChain::addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin)
 void PluginChain::insertPluginAt(int slotIdx, std::unique_ptr<juce::AudioPluginInstance> plugin)
 {
     if (plugin == nullptr || slotIdx < 0 || slotIdx >= kMaxSlots) return;
+    missingPlugins.erase(slotIdx);   // 読み込めなかったプラグインの位置へ挿したら、それと置き換える
 
     plugin->releaseResources();
     plugin->disableNonMainBuses();
@@ -186,6 +187,14 @@ void PluginChain::swapSlots(int a, int b)
             std::swap(sa->plugin,   sb->plugin);
             std::swap(sa->bypassed, sb->bypassed);
         }
+        // 読み込めなかったプラグインも一緒に入れ替える (チップの D&D で位置を変えられるように)
+        auto ma = missingPlugins.find(a), mb = missingPlugins.find(b);
+        std::unique_ptr<juce::XmlElement> xa = ma != missingPlugins.end() ? std::move(ma->second) : nullptr;
+        std::unique_ptr<juce::XmlElement> xb = mb != missingPlugins.end() ? std::move(mb->second) : nullptr;
+        missingPlugins.erase(a);
+        missingPlugins.erase(b);
+        if (xa) missingPlugins[b] = std::move(xa);
+        if (xb) missingPlugins[a] = std::move(xb);
         while (slots.size() > 0
                && (slots.getLast()->plugin == nullptr))
             slots.removeLast();
@@ -203,6 +212,40 @@ void PluginChain::movePlugin(int from, int to)
         slots.move(from, to);
         activePluginCount.store(slots.size(), std::memory_order_release);
     }
+    if (onChainChanged) onChainChanged();
+}
+
+void PluginChain::setMissingPlugin(int slotIdx, const juce::XmlElement& pluginXml)
+{
+    if (slotIdx < 0 || slotIdx >= kMaxSlots) return;
+    if (getPlugin(slotIdx) != nullptr) return;   // 既にプラグインがあるスロットには置かない
+    missingPlugins[slotIdx] = std::make_unique<juce::XmlElement>(pluginXml);
+    if (onChainChanged) onChainChanged();
+}
+
+const juce::XmlElement* PluginChain::getMissingPlugin(int slotIdx) const
+{
+    auto it = missingPlugins.find(slotIdx);
+    return it != missingPlugins.end() ? it->second.get() : nullptr;
+}
+
+std::vector<int> PluginChain::getMissingPluginSlots() const
+{
+    std::vector<int> out;
+    for (auto& [slot, xml] : missingPlugins)
+        if (xml != nullptr) out.push_back(slot);
+    return out;
+}
+
+void PluginChain::removeMissingPlugin(int slotIdx)
+{
+    if (missingPlugins.erase(slotIdx) > 0 && onChainChanged) onChainChanged();
+}
+
+void PluginChain::clearMissingPlugins()
+{
+    if (missingPlugins.empty()) return;
+    missingPlugins.clear();
     if (onChainChanged) onChainChanged();
 }
 

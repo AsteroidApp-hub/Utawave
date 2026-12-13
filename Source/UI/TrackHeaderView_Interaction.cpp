@@ -51,6 +51,25 @@ void TrackHeaderView::mouseDown(const juce::MouseEvent& e)
     {
         for (int i = 0; i < fxChips.size(); ++i)
         {
+            // 読み込めなかったプラグインのチップ → 取り除くメニュー
+            if (e.eventComponent == fxChips[i] && track.getPluginChain().getPlugin(i) == nullptr
+                && track.getPluginChain().getMissingPlugin(i) != nullptr)
+            {
+                juce::PopupMenu m;
+                m.addItem(1, tr(u8"別のプラグインに置き換える..."));
+                m.addItem(2, tr(u8"取り除く (設定も消えます)"));
+                const int slotIdx = i;
+                juce::Component::SafePointer<TrackHeaderView> safe(this);
+                m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(fxChips[i]),
+                    [safe, slotIdx](int result)
+                    {
+                        auto* self = safe.getComponent();
+                        if (self == nullptr) return;
+                        if (result == 1 && self->onPluginAddRequest) self->onPluginAddRequest(slotIdx);
+                        if (result == 2) self->track.getPluginChain().removeMissingPlugin(slotIdx);
+                    });
+                return;
+            }
             // 既存プラグインのチップ上で右クリック → 操作メニュー
             if (e.eventComponent == fxChips[i] && track.getPluginChain().getPlugin(i) != nullptr)
             {
