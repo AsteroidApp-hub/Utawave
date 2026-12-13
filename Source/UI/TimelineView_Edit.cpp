@@ -1400,7 +1400,12 @@ void TimelineView::selectAllClips()
     for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
     {
         auto* track = trackManager.getTrack(ti);
-        for (int li = 0; li < track->getLaneCount(); ++li)
+        // 見えているクリップだけを選ぶ (範囲選択と同じく見たまま)。閉じたフォルダの中の
+        // トラックと、折りたたんで隠しているテイクレーンは除く (Cmd+A → Delete で見えない
+        // テイクまで消えていた)
+        if (track == nullptr || track->getTotalHeight() <= 0) continue;
+        const int visibleLanes = (track->isLanesCollapsed() ? 1 : track->getLaneCount());
+        for (int li = 0; li < juce::jmin(visibleLanes, track->getLaneCount()); ++li)
         {
             auto* lane = track->getLane(li);
             if (!lane) continue;
