@@ -5,6 +5,7 @@
 // MainComponent_Dialogs.cpp から分割。
 
 #include "MainComponent.h"
+#include <set>
 #include "Localisation.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "Export/ExportEngine.h"
@@ -706,6 +707,25 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
         auto folder = options.file;     // 新仕様: file は常にフォルダ
         folder.createDirectory();
 
+        // プロジェクトのクリップが使っている音声ファイルは、「同名なら連番」が OFF でも上書きしない
+        // (出力フォルダに Audio フォルダを選び、取り込んだファイルと同じ名前のトラックを書き出すと、
+        // 元の録音/オケが書き出し結果に置き換わるため)。大文字小文字だけの違いも同じとみなす
+        // (macOS / Windows の既定のファイルシステムは区別しない)
+        std::set<juce::String> clipFiles;
+        trackManager.forEachAudioClip([&clipFiles](AudioClip& c)
+        {
+            clipFiles.insert(c.getFile().getFullPathName().toLowerCase());
+            if (c.getStretch().isActive()) clipFiles.insert(c.getStretch().source.getFullPathName().toLowerCase());
+            return true;
+        });
+        auto avoidClash = [&clipFiles, &options](juce::File f)
+        {
+            if (options.autoRename ? f.existsAsFile()
+                                   : clipFiles.count(f.getFullPathName().toLowerCase()) > 0)
+                f = f.getNonexistentSibling(true);
+            return f;
+        };
+
         const juce::String projectStem = currentProjectFile.existsAsFile()
                                              ? currentProjectFile.getFileNameWithoutExtension()
                                              : juce::String("Export");
@@ -741,9 +761,7 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                 for (int n = 2; usedNames.contains(safeName, /*ignoreCase*/ true); ++n)
                     safeName = juce::File::createLegalFileName(track->getName()) + " (" + juce::String(n) + ")";
                 usedNames.add(safeName);
-                auto outF = folder.getChildFile(safeName + extStr);
-                if (options.autoRename && outF.existsAsFile())
-                    outF = outF.getNonexistentSibling(true);
+                auto outF = avoidClash(folder.getChildFile(safeName + extStr));
                 job.opts.file  = outF;
                 job.label      = track->getName();
                 jobs.push_back(std::move(job));
@@ -811,9 +829,7 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                     break;
                 }
             if (base.isEmpty()) base = projectStem;
-            auto outF = folder.getChildFile(base + extStr);
-            if (options.autoRename && outF.existsAsFile())
-                outF = outF.getNonexistentSibling(true);
+            auto outF = avoidClash(folder.getChildFile(base + extStr));
             job.opts.file = outF;
             job.label     = base;
             jobs.push_back(std::move(job));
