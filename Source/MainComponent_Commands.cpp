@@ -213,6 +213,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
     // 生ポインタとドラッグ前の状態を持っており、途中で消されたり動かされたりすると食い違う
     // (消えたクリップを触る)。再生/停止だけは通す
     if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
+        && ! isRecording   // 録音中の停止はクリップの上書き (トリム) で掴んだクリップを消しうる
         && ! (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown()
               || key.getModifiers().isShiftDown())
         && (key.getKeyCode() == juce::KeyPress::spaceKey

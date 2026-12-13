@@ -1228,6 +1228,10 @@ MainComponent::MainComponent()
             // 書き出し破損の防止)。イベントは消費せずモーダルの進捗ウィンドウへ流す
             if (isModalTaskBusy()) return false;
             // テキスト入力中は GlobalKeyMonitor 側で既に除外されている
+            // 録音中にドラッグしながら停止すると、録音の上書き (トリム) で掴んだクリップが消えうる
+            if (isRecording && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
+                && (unicode == ' ' || ((unicode == 's' || unicode == 'S') && mods == 0)))
+                return true;
             switch (unicode)
             {
                 case ' ':           // Space
