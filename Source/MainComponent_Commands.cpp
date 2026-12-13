@@ -421,14 +421,10 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
             timelineView.deleteSelectionRange();
             return true;
         }
-        if (timelineView.hasSelectedClip())
+        // 音声と MIDI の選択をまとめて消す (Cmd+A で両方を選んだ時に MIDI が残っていた)
+        if (timelineView.hasSelectedClip() || timelineView.hasSelectedMidiClip())
         {
-            timelineView.deleteSelectedClips();
-            return true;
-        }
-        if (timelineView.hasSelectedMidiClip())
-        {
-            timelineView.deleteSelectedMidiClip();
+            timelineView.deleteSelectedAudioAndMidi();
             return true;
         }
     }

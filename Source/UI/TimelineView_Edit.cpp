@@ -193,6 +193,31 @@ void TimelineView::deleteSelectionRange()
     repaint();
 }
 
+// 選択中の音声クリップと MIDI クリップをまとめて削除する (Cmd+A で両方を選んだ時など)。
+// 1 つのトランザクション = Cmd+Z 1 回で両方戻る
+void TimelineView::deleteSelectedAudioAndMidi()
+{
+    const auto midi = liveMidiSelection();   // 音声の削除で選択が外れる前に控える
+    pruneStaleClipSelections();               // deleteSelectedClips と同じ判定にそろえる
+    const bool anyAudio = selectedClip.valid() || ! extraSelections.empty();
+    if (anyAudio) deleteSelectedClips();      // ここでトランザクションを始める
+    if (midi.empty()) return;
+    std::vector<std::pair<Track*, std::vector<MidiClip*>>> byTrack;
+    for (auto& [c, t] : midi)
+    {
+        auto it = std::find_if(byTrack.begin(), byTrack.end(), [t = t](auto& q) { return q.first == t; });
+        if (it == byTrack.end()) { byTrack.push_back({ t, {} }); it = byTrack.end() - 1; }
+        it->second.push_back(c);
+    }
+    clearAllSelections();
+    bool first = ! anyAudio;
+    for (auto& [t, clips] : byTrack)
+    {
+        pushMidiReplaceAction(t, std::move(clips), {}, first);
+        first = false;
+    }
+}
+
 void TimelineView::deleteSelectedMidiClip()
 {
     if (!selectedMidiClip || !selectedMidiTrack) return;
@@ -493,8 +518,7 @@ void TimelineView::cutSelectedClips()
     const bool anyMidi = ! liveMidiSelection().empty();
     if (!selectedClip.valid() && extraSelections.empty() && ! anyMidi) return;
     copySelectedClips();
-    if (selectedClip.valid() || ! extraSelections.empty()) deleteSelectedClips();
-    if (anyMidi) deleteSelectedMidiClip();
+    deleteSelectedAudioAndMidi();
 }
 
 void TimelineView::pasteAtPlayhead(Track* preferredTrack)

@@ -359,6 +359,7 @@ public:
     void clearClipboard() { clipboard.clear(); clipboardSelectionStart = -1.0; midiClipboard.clear(); midiClipboardRangeStart = -1.0; }
     void deleteSelectedClips();
     void deleteSelectedMidiClip();   // 選択中の MIDI クリップを削除
+    void deleteSelectedAudioAndMidi();   // 音声と MIDI の選択をまとめて削除 (1 Undo)
     void deleteSelectedCrossfade();
     // 範囲選択内の波形を削除 (Delete/Backspace)。対象はハイライト表示と一致:
     // 単一トラック選択はフォーカスレーンのみ、複数トラックまたぎはスパン内の全トラック・
