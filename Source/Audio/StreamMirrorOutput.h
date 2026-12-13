@@ -55,6 +55,10 @@ private:
     void audioDeviceAboutToStart(juce::AudioIODevice* d) override;
     void audioDeviceStopped() override;
 
+    // デバイスの種類はデバイスより長く保つ (宣言順 = 破棄は逆順でデバイスが先)。macOS の
+    // CoreAudio のデバイスは作った元の種類を生ポインタで持ち、機器の設定変更時に通知するため、
+    // start() のローカルで破棄すると破棄済みの種類を呼んで落ちうる
+    std::unique_ptr<juce::AudioIODeviceType> deviceType;
     std::unique_ptr<juce::AudioIODevice> device;
     std::shared_ptr<StreamMirrorRing>    ring;
     StreamMirrorReader                   reader;             // ミラーデバイススレッド専用

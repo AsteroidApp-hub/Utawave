@@ -41,7 +41,8 @@ juce::String StreamMirrorOutput::start(const juce::String& deviceName, AudioEngi
 {
     stop(engine);   // デバイス変更にも使うため、動いていれば一旦止める
 
-    auto type = createDeviceType();
+    deviceType = createDeviceType();
+    auto* type = deviceType.get();
     if (type == nullptr)
         return tr(u8"この OS では配信ミラー出力を使えません");
 
@@ -101,6 +102,7 @@ void StreamMirrorOutput::stop(AudioEngine& engine)
         device->close();
         device.reset();
     }
+    deviceType.reset();    // デバイスを先に破棄してから
     if (ring != nullptr)
     {
         // 解除後もエンジンの退役リストが回収まで保持するので、ここで手放しても UAF にならない。
