@@ -233,10 +233,30 @@ void TimelineView::showStripSilenceDialog(const ClipRef& ref)
     };
 
     auto* dlg = new StripDlg();
-    dlg->onApply = [this, ref](float thrDb, double minMs,
-                                double padBeforeMs, double padAfterMs, double fadeMs)
+    dlg->onApply = [this, origRef = ref](float thrDb, double minMs,
+                                          double padBeforeMs, double padAfterMs, double fadeMs)
     {
+        ClipRef ref = origRef;
         if (!ref.valid()) return;
+        // ダイアログを開いている間もグローバルキー (R の録音 = パンチインのトリム等) や
+        // 自動処理でクリップが消える/別のレーンへ移ることがある。今の所在を引き直し、
+        // 無ければ何もしない (消えたクリップを触らない)
+        {
+            ClipRef now;
+            for (int ti = 0; ti < trackManager.getTrackCount() && ! now.valid(); ++ti)
+                if (auto* t = trackManager.getTrack(ti))
+                    for (int li = 0; li < t->getLaneCount() && ! now.valid(); ++li)
+                        if (auto* l = t->getLane(li))
+                            for (auto& cp : l->clips)
+                                if (cp.get() == ref.clip)
+                                {
+                                    now.track = t; now.lane = l; now.clip = ref.clip;
+                                    now.trackIdx = ti; now.laneIdx = li;
+                                    break;
+                                }
+            if (! now.valid()) return;
+            ref = now;
+        }
         const double padBefore = padBeforeMs / 1000.0;
         const double padAfter  = padAfterMs  / 1000.0;
         const double fadeSecs  = fadeMs      / 1000.0;
