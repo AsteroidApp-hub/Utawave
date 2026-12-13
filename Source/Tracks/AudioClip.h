@@ -69,6 +69,13 @@ struct ContentHashedFileSource : juce::FileInputSource
     explicit ContentHashedFileSource(const juce::File& f)
         : juce::FileInputSource(f), theFile(f) {}
     juce::int64 hashCode() const override { return contentHashForFile(theFile); }
+    // 通常のファイル以外 (フォルダ等) は開かない。フォルダをストリームとして開くと、拡張子を
+    // 見ずに全形式で読もうとして FLAC の読み込みが終わらず固まる (壊れた .uta で file 属性が空 →
+    // プロジェクトフォルダを指すクリップで発生)
+    juce::InputStream* createInputStream() override
+    {
+        return theFile.existsAsFile() ? juce::FileInputSource::createInputStream() : nullptr;
+    }
     juce::File theFile;
 };
 

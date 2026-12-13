@@ -69,6 +69,7 @@ public:
         testReferencedAudioFiles();
         testDeferredPluginRestore();
         testOutOfRangeSlotIndex();
+        testEmptyClipPathAndDirectory();
         testMissingPluginsKept();
 
         dir.deleteRecursively();
@@ -844,6 +845,47 @@ public:
     }
     // 壊れた .uta の巨大/負の slotIndex で空スロットを何十億も作って固まらないこと
     // (ファジングの timeout-uta で見つかった回帰)。範囲外は欠落と同じく末尾へ置く
+    // ── 壊れた .uta で file 属性が空 → プロジェクトフォルダを指すクリップで読み込みが固まった回帰 ──
+    void testEmptyClipPathAndDirectory()
+    {
+        beginTest("load: clip with empty file attribute is skipped; a folder as clip file does not hang");
+        auto projDir = dir.getChildFile("ProjEmptyPath");
+        projDir.createDirectory();
+        auto wav = writeWav(projDir.getChildFile("Audio").getChildFile("c.wav"), 48000.0, 1.0);
+        auto projFile = projDir.getChildFile("ProjEmptyPath.uta");
+
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        {
+            TrackManager tm(fmt);
+            auto* t = tm.addTrack("T", false);
+            t->getLane(0)->addClip(wav, 0.0, 1.0, t->getFormatManager(), t->getThumbnailCache());
+            AppSettings set;
+            ProjectManager::State s;
+            s.trackManager = &tm; s.appSettings = &set;
+            s.pluginManager = nullptr; s.masterChain = nullptr;
+            expect(ProjectManager::save(projFile, s), "save");
+        }
+        auto text = projFile.loadFileAsString().replace("file=\"Audio/c.wav\"", "file=\"\"");
+        expect(text.contains("file=\"\""), "project rewritten with an empty file attribute");
+        projFile.replaceWithText(text);
+
+        TrackManager tm2(fmt);
+        AppSettings set2;
+        std::vector<juce::String> missing;
+        ProjectManager::State s2;
+        s2.trackManager = &tm2; s2.appSettings = &set2;
+        s2.pluginManager = nullptr; s2.masterChain = nullptr; s2.missingFiles = &missing;
+        expect(ProjectManager::load(projFile, s2), "load");
+        auto* tr = tm2.getTrack(0);
+        expect(tr != nullptr && tr->getLane(0)->clips.empty(), "clip without a file is not created");
+        expect(missing.empty(), "nothing reported missing for an empty path");
+
+        // フォルダを指すクリップ (波形の読み込みでフォルダを音声として開かない = 固まらない)
+        auto* t2 = tm2.addTrack("Dir", false);
+        auto* c = t2->getLane(0)->addClip(projDir, 0.0, 1.0, t2->getFormatManager(), t2->getThumbnailCache());
+        expect(c != nullptr, "clip pointing at a folder is created without hanging");
+    }
+
     void testOutOfRangeSlotIndex()
     {
         beginTest("load: out-of-range plugin slotIndex falls back to append (no huge slot array)");

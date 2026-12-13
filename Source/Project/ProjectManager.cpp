@@ -832,6 +832,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                     {
                         if (!clipEl->hasTagName("Clip")) continue;
                         const auto relPath = clipEl->getStringAttribute("file");
+                        if (relPath.trim().isEmpty()) continue;   // 指す音声が無い (壊れたファイル) クリップは作らない
                         auto file = resolveFile(projectDir, relPath);
                         // 欠損ファイル: クリップは UI 表示用に作成するが、警告対象として記録する
                         // (相対パスは保ったままなので、後でファイルが復活すれば自動的に再生される)
