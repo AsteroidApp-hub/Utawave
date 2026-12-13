@@ -514,6 +514,29 @@ void TimelineRuler::mouseUp(const juce::MouseEvent&)
     if (seekArmed && onSeek) onSeek(dragStartTime);
     seekArmed         = false;
 
+    // 既存の変更点の上へドラッグで重ねた時は、動かした側を残して同じ位置の他方を消す
+    // (同じ小節に拍子が 2 つあると、どちらが効くかが並べ替え次第で決まらない)
+    if (draggingBpmIdx >= 0 && draggingBpmIdx < (int) bpmChanges.size())
+    {
+        const auto kept = bpmChanges[(size_t) draggingBpmIdx];
+        const auto oldSize = bpmChanges.size();
+        int i = 0;
+        bpmChanges.erase(std::remove_if(bpmChanges.begin(), bpmChanges.end(),
+            [&](const BpmChange& b) { return (i++ != draggingBpmIdx) && std::abs(b.timeSec - kept.timeSec) < 0.001; }),
+            bpmChanges.end());
+        if (bpmChanges.size() != oldSize && onBpmChangesUpdated) onBpmChangesUpdated(bpmChanges);
+    }
+    if (draggingMeterIdx >= 0 && draggingMeterIdx < (int) meterChanges.size())
+    {
+        const auto kept = meterChanges[(size_t) draggingMeterIdx];
+        const auto oldSize = meterChanges.size();
+        int i = 0;
+        meterChanges.erase(std::remove_if(meterChanges.begin(), meterChanges.end(),
+            [&](const MeterChange& m) { return (i++ != draggingMeterIdx) && m.barIndex == kept.barIndex; }),
+            meterChanges.end());
+        if (meterChanges.size() != oldSize && onMeterChangesUpdated) onMeterChangesUpdated(meterChanges);
+    }
+
     draggingMarkerIdx = -1;
     draggingBpmIdx    = -1;
     draggingMeterIdx  = -1;
