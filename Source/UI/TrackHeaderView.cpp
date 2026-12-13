@@ -33,7 +33,13 @@ TrackHeaderView::TrackHeaderView(Track& t) : track(t)
     // ダブルクリックのみ編集可能（シングルクリックは選択モードに使う）
     nameLabel.setEditable(false, true, false);
     nameLabel.onTextChange = [this] {
-        const juce::String newName = nameLabel.getText();
+        const juce::String newName = nameLabel.getText().trim();
+        // 空欄で確定したら元の名前に戻す (名前が空だとヘッダーで見分けられない)
+        if (newName.isEmpty() || newName == track.getName())
+        {
+            nameLabel.setText(track.getName(), juce::dontSendNotification);
+            return;
+        }
         editTrackUndoable([this, newName] { track.setName(newName); });
         if (onChanged) onChanged();
     };
