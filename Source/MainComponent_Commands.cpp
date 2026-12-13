@@ -208,6 +208,22 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
         return true;
     }
 
+    // ドラッグ中 (マウスボタンを押している間) は編集キー (Delete / カット / 貼り付け / 複製 /
+    // ナッジ / テイク採用 / 録音の開始・停止 等) を受け付けない。タイムラインは掴んだクリップの
+    // 生ポインタとドラッグ前の状態を持っており、途中で消されたり動かされたりすると食い違う
+    // (消えたクリップを触る)。再生/停止だけは通す
+    if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
+        && ! (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown()
+              || key.getModifiers().isShiftDown())
+        && (key.getKeyCode() == juce::KeyPress::spaceKey
+            || key.getKeyCode() == 's' || key.getKeyCode() == 'S'
+            || key.getKeyCode() == juce::KeyPress::escapeKey))
+    {
+        // 下の通常処理へ
+    }
+    else if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        return true;
+
     // Cmd+, = 環境設定（Mac標準）
     if (key.getModifiers().isCommandDown()
         && (key.getKeyCode() == ',' || key.getTextCharacter() == ','))

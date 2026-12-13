@@ -1255,10 +1255,13 @@ MainComponent::MainComponent()
                     }
                     return false;
                 case 'r': case 'R':
+                    // ドラッグ中の録音停止はクリップの上書き (トリム) でドラッグ中のクリップを消しうる
+                    if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return mods == 0;
                     if (mods == 0) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->toggleRecord(); }); return true; }
                     return false;
                 case 'q': case 'Q':
                     // リテイクは録音中のみ (録音中でなければキーを消費しない)
+                    if (mods == 0 && isRecording && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
                     if (mods == 0 && isRecording)
                     { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->retakeRecording(); }); return true; }
                     return false;
