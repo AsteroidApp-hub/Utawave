@@ -3,6 +3,7 @@
 
 #include "TimelineView.h"
 #include "../Localisation.h"
+#include "../Audio/ImportFormats.h"
 #include "../AppColours.h"
 #include "GridSnapMath.h"
 #include "../Tracks/MidiClip.h"
@@ -1444,13 +1445,8 @@ void TimelineView::scrollBarMoved(juce::ScrollBar* bar, double newRange)
 
 bool TimelineView::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    static const juce::StringArray exts {
-        ".wav", ".aif", ".aiff", ".mp3", ".m4a", ".flac", ".ogg", ".opus",
-        ".mid", ".midi"
-    };
     for (auto& f : files)
-        for (auto& e : exts)
-            if (f.endsWithIgnoreCase(e)) return true;
+        if (ImportFormats::isAudioFile(f) || ImportFormats::isMidiFile(f)) return true;
     return false;
 }
 
@@ -1493,12 +1489,14 @@ void TimelineView::filesDropped(const juce::StringArray& files, int x, int y)
         juce::File file(f);
         if (!file.existsAsFile()) continue;
 
-        if (f.endsWithIgnoreCase(".mid") || f.endsWithIgnoreCase(".midi"))
+        if (ImportFormats::isMidiFile(f))
         {
             if (onImportMidi) onImportMidi(file, dropTime);
             continue;
         }
-        audioFiles.add(file);
+        // 一緒にドロップされた取り込めないファイル (テキスト等) は無視する (エラーを出さない)
+        if (ImportFormats::isAudioFile(f))
+            audioFiles.add(file);
     }
 
     if (!audioFiles.isEmpty() && onImportAudioFiles)

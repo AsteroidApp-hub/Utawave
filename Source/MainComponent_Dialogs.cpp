@@ -6,6 +6,7 @@
 // MainComponent.cpp が肥大化したため分割。
 
 #include "MainComponent.h"
+#include "Audio/ImportFormats.h"
 #include "Localisation.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "Export/ExportEngine.h"
@@ -395,13 +396,7 @@ void MainComponent::showImportMidiDialog()
 // 出さない (「選べるのに失敗」を防ぐ)。showImportDialog / showImportAnyDialog で共用しドリフトを防ぐ。
 static juce::String audioImportWildcard()
 {
-    juce::String w = "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg;*.opus";
-   #if JUCE_MAC
-    w += ";*.m4a;*.aac;*.caf";
-   #elif JUCE_WINDOWS
-    w += ";*.wma";
-   #endif
-    return w;
+    return ImportFormats::audioWildcard();
 }
 
 void MainComponent::showImportDialog()
