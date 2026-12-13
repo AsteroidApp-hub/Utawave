@@ -961,6 +961,7 @@ bool TimelineView::moveSelectionFocusLane(int delta)
 
 bool TimelineView::copySelectionRangeToRecLane()
 {
+    pruneStaleClipSelections();   // 選択クリップの track/lane を今の位置で引き直す
     Track* track = nullptr;
     Lane*  srcLane = nullptr;
     double t1 = 0.0, t2 = 0.0;
@@ -1408,6 +1409,7 @@ bool TimelineView::promoteTakeLane(int trackIdx, int laneIdx)
 
 bool TimelineView::toggleFocusLaneSolo()
 {
+    pruneStaleClipSelections();   // 消えたクリップ/トラックを指す古い選択を使わない
     Track* track = nullptr;
     Lane*  lane  = nullptr;
 
