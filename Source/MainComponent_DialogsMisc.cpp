@@ -758,8 +758,9 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                 job.opts.preFader = (faIt != options.trackPreFaderMap.end())
                                          ? faIt->second
                                          : false;
+                const auto baseName = safeName;   // 空の名前は上で "TrackN" に置き換え済み
                 for (int n = 2; usedNames.contains(safeName, /*ignoreCase*/ true); ++n)
-                    safeName = juce::File::createLegalFileName(track->getName()) + " (" + juce::String(n) + ")";
+                    safeName = baseName + " (" + juce::String(n) + ")";
                 usedNames.add(safeName);
                 auto outF = avoidClash(folder.getChildFile(safeName + extStr));
                 job.opts.file  = outF;
