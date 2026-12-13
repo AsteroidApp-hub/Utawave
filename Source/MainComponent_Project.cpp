@@ -292,8 +292,20 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
 {
     // 遅延復元が残っていたら先に確定する (欠けたチェーンを保存するとプラグインが消えるため)
     flushPendingPluginRestores();
-    // 保存先が現在のプロジェクトと異なる場合は、Audio/Cache を新フォルダへ移行
-    const bool migrated = (currentProjectFile != f);
+    // 保存先が現在のプロジェクトと異なる場合は、Audio/Cache を新フォルダへ移行。
+    // 同じ保存先でも、プロジェクトのフォルダの外を指すクリップがあれば同じく取り込む
+    // (別名で保存して別フォルダへ移った後に Undo すると、クリップが前のフォルダのファイルに戻る。
+    //  そのまま保存すると前のフォルダを消した時に音声が無くなるため)
+    auto pointsOutside = [dir = f.getParentDirectory()](const juce::File& af)
+    { return af != juce::File() && af.existsAsFile() && ! af.isAChildOf(dir); };
+    bool outside = false;
+    trackManager.forEachAudioClip([&](AudioClip& c)
+    {
+        outside = pointsOutside(c.getFile())
+                  || (c.getStretch().isActive() && pointsOutside(c.getStretch().source));
+        return ! outside;
+    });
+    const bool migrated = (currentProjectFile != f) || outside;
     if (migrated)
         migrateAudioToProjectFolder(f);
 
