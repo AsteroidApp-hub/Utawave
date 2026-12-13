@@ -188,6 +188,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z'))
     {
         if (isRecording) return true;   // 録音中のレーンを作り直すと、録音を止めた時に壊れる
+        // ドラッグ中 (クリップ移動/リサイズ等) はタイムラインが掴んだクリップの生ポインタを持つ。
+        // その最中に巻き戻すと掴んだクリップが破棄され、続くドラッグ/離した時の記録が解放済みを触る
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
         const bool did = key.getModifiers().isShiftDown() ? undoManager.redo()
                                                           : undoManager.undo();
         // 構造編集の Undo/Redo はクリップを破棄/再生成するため、タイムラインの選択中
@@ -200,6 +203,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
         && (key.getKeyCode() == 'y' || key.getKeyCode() == 'Y'))
     {
         if (isRecording) return true;
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
         if (undoManager.redo()) timelineView.clearSelectionsAfterExternalEdit();
         return true;
     }
