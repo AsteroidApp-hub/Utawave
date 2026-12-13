@@ -523,6 +523,20 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
         for (auto& e : midiClipboard) earliest = juce::jmin(earliest, e.clip.startPos);
     }
 
+    // 複数のトラックからコピーした時は、選択中のトラック 1 本へまとめず、それぞれコピー元の
+    // トラックへ貼る (まとめると別トラックのクリップ同士が重なり、MIDI は音が二重に鳴る)
+    {
+        std::vector<Track*> srcTracks;
+        auto addSrc = [&](Track* t) {
+            if (t != nullptr && trackManager.indexOf(t) >= 0
+                && std::find(srcTracks.begin(), srcTracks.end(), t) == srcTracks.end())
+                srcTracks.push_back(t);
+        };
+        for (auto& e : clipboard)     addSrc(e.sourceTrack);
+        for (auto& e : midiClipboard) addSrc(e.sourceTrack);
+        if (srcTracks.size() > 1) preferredTrack = nullptr;
+    }
+
     if (undoManager) undoManager->beginNewTransaction();
     if (undoManager && ! midiClipboard.empty()) pasteMidiClipboard(preferredTrack, earliest);
 
