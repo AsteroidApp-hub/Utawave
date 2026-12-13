@@ -212,6 +212,7 @@ struct TrackAra
     AHM::EditorRendererInterface   editor;
     std::unique_ptr<AHM::RegionSequence> sequence;
     std::string seqName;
+    int seqOrder { -1 };
     std::map<AudioClip*, std::unique_ptr<RegionEntry>> regions;
     // エディタに何を表示するかは「選択」として伝える (ARA の EditorView)。
     // JUCE の PlugInExtensionInstance は EditorView を公開しないので生ポインタから作る
@@ -704,6 +705,7 @@ struct AraHost::Impl
         if (auto* raw = rawExtension(ext); raw != nullptr && raw->editorViewInterface != nullptr)
             ta->editorView = std::make_unique<ARA::Host::EditorView>(raw);
         ta->seqName  = track->getName().toStdString();
+        ta->seqOrder = tm.indexOf(track);
         {
             const ARAEditGuard g(doc.controller());
             auto props = AHM::RegionSequence::getEmptyProperties();
@@ -1031,6 +1033,24 @@ struct AraHost::Impl
                 {
                     track->setClipRenderer(ta->renderer);
                     rendererChanged = true;
+                }
+                // トラック名の変更・並べ替えをプラグイン (Melodyne の画面のトラック名と並び) へ伝える
+                // (作った時にしか渡していなかったため、改名や並べ替えが反映されなかった)
+                {
+                    const auto name = track->getName().toStdString();
+                    const int order = tm.indexOf(track);
+                    if (name != ta->seqName || order != ta->seqOrder)
+                    {
+                        ta->seqName  = name;
+                        ta->seqOrder = order;
+                        auto props = AHM::RegionSequence::getEmptyProperties();
+                        props.name = ta->seqName.c_str();
+                        props.orderIndex = order;
+                        props.musicalContextRef = doc->context->getPluginRef();
+                        props.color = nullptr;
+                        const ARAEditGuard g(doc->controller());
+                        ta->sequence->update(props);
+                    }
                 }
                 prepareClones(*doc, *ta, clips);
                 syncTrackRegions(*doc, *ta, clips);
