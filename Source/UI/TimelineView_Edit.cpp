@@ -700,20 +700,41 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
 
 void TimelineView::duplicateSelectedClips()
 {
+    pruneStaleClipSelections();
     std::vector<ClipRef> all;
     if (selectedClip.valid()) all.push_back(selectedClip);
     for (auto& r : extraSelections) all.push_back(r);
     const bool anyMidi = ! liveMidiSelection().empty();
     if (all.empty() && ! anyMidi) return;
 
+    // レーンごとに選択群の幅だけ後ろへ並べる (MIDI と同じ)。1 つずつ自分の末尾へ置くと、
+    // 並んだクリップを複数選んだ時に複製が隣の元クリップに重なって隠していた
+    std::vector<std::pair<Lane*, double>> laneOffsets;
+    for (auto& r : all)
+    {
+        double minS = std::numeric_limits<double>::max(), maxE = 0.0;
+        bool seen = false;
+        for (auto& lo : laneOffsets) if (lo.first == r.lane) { seen = true; break; }
+        if (seen) continue;
+        for (auto& o : all)
+            if (o.lane == r.lane)
+            {
+                minS = juce::jmin(minS, o.clip->getStartPosition());
+                maxE = juce::jmax(maxE, o.clip->getEndPosition());
+            }
+        laneOffsets.push_back({ r.lane, maxE - minS });
+    }
+
     if (undoManager) undoManager->beginNewTransaction();
     if (undoManager && anyMidi) duplicateSelectedMidiClips();
     for (auto& r : all)
     {
         auto* c = r.clip;
+        double offset = c->getDuration();
+        for (auto& lo : laneOffsets) if (lo.first == r.lane) { offset = lo.second; break; }
         EditActions::ClipParams p;
         p.file       = c->getFile();
-        p.startPos   = c->getEndPosition();
+        p.startPos   = c->getStartPosition() + offset;
         p.duration   = c->getDuration();
         p.fileOffset = c->getFileOffset();
         // クロスフェード由来の端フェードは複製先に相手がいないのでリセット (コピペと同じ)
