@@ -719,6 +719,31 @@ void ExportDialog::chooseFolder()
 void ExportDialog::doExport()
 {
     double start = 0.0, end = 0.0;
+    auto showRangeError = [](const juce::String& msg)
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"範囲エラー"))
+            .withMessage(msg)
+            .withButton("OK", 0), nullptr);
+    };
+    if (rangeBarsBtn.getToggleState())
+    {
+        // 終了 < 開始 を黙って 1 小節に直さない
+        const int sb = juce::jmax(1, barStartEditor.getText().getIntValue());
+        if (barEndEditor.getText().getIntValue() < sb)
+        {
+            showRangeError(tr(u8"終了小節は開始小節と同じか、それより後にしてください"));
+            return;
+        }
+    }
+    if (resolveRange(start, end) && end > context.projectEndSec + 600.0
+        && ! rangeRulerBtn.getToggleState())
+    {
+        // 小節番号の打ち間違い (桁の多い値) で何日分もの音声を書き出してディスクを埋めないように
+        showRangeError(tr(u8"書き出し範囲がプロジェクトの終わりより 10 分以上長くなっています。小節番号を確かめてください"));
+        return;
+    }
     if (!resolveRange(start, end))
     {
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()
