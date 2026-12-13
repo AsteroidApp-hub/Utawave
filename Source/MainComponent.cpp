@@ -2312,6 +2312,11 @@ void MainComponent::checkAudioHealth()
 
 void MainComponent::stopRecording(bool takesOnly)
 {
+    // 録音の上書き (Lane 0 のトリム) は既存クリップを消しうる。ドラッグ中 (書き込み失敗で
+    // 自動停止した等) ならタイムラインのドラッグを打ち切り、消えたクリップを触らせない
+    if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        timelineView.abortMouseDragForExternalEdit();
+
     if (!isRecording) return;
 
     double stopPos = audioEngine.getCurrentPositionSeconds();

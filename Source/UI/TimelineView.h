@@ -355,6 +355,22 @@ public:
     // 外部の編集 (Undo / 別プロジェクトの読み込み等) の後: 選択を外し、開いているクリップ名の
     // 入力欄も取り消して閉じる (対象のクリップが消えていることがある)
     void clearSelectionsAfterExternalEdit() { finishNameEditing(false); clearAllSelections(); repaint(); }
+    // ドラッグ中にクリップを消しうる処理 (録音停止の上書き等) の直前に呼ぶ。掴んでいる
+    // クリップの生ポインタとドラッグ前の状態を捨て、以後のドラッグ/離した時に触らせない
+    void abortMouseDragForExternalEdit()
+    {
+        dragMode = DragMode::None;
+        rubberBandActive = false;
+        swipeActive = false;
+        stretchActive = false;
+        draggingMidiClip = nullptr;
+        resizingMidiClip = nullptr;
+        creatingMidiClip = nullptr;
+        crossfadeNeighbor = nullptr;
+        draggedGainPointIdx = -1;
+        preDragStates.clear();
+        clearSelectionsAfterExternalEdit();
+    }
     bool hasSelectedClip()       const { return selectedClip.valid(); }
     bool hasSelectedCrossfade()  const { return selectedCrossfade.valid(); }
     // 現在の選択 (オーディオ/MIDI クリップ + 範囲選択のフォーカス) が属するトラック index 群。
