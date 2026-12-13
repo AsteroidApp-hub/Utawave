@@ -48,7 +48,7 @@ void TimelineView::consolidateSelectedClips()
             return fail(tr(u8"ARA を使っているクリップは結合できません。先に右クリックの「レンダー」で音声ファイルにしてください。"));
         readers.emplace_back(fmt.createReaderFor(r.clip->getFile()));
         auto* rd = readers.back().get();
-        if (rd == nullptr || rd->sampleRate <= 0.0)
+        if (rd == nullptr || rd->sampleRate <= 0.0 || rd->numChannels <= 0)
             return fail(tr(u8"元の音声ファイルが見つかりませんでした。"));
         if (std::abs(rd->sampleRate - readers.front()->sampleRate) > 0.5)
             return fail(tr(u8"サンプリングレートの違う音声は結合できません。"));
@@ -61,8 +61,17 @@ void TimelineView::consolidateSelectedClips()
     if (durationSecs < 0.05) return;
     if (durationSecs * sr > 1.0e9) return;
 
-    // 全クリップを読み込んでミックスする
-    juce::AudioBuffer<float> mixBuf(numCh, (int) std::ceil(durationSecs * sr) + 1);
+    // 全クリップを読み込んでミックスする。範囲が長いと数 GB になり、確保に失敗すると
+    // 例外でアプリごと落ちるため、確保できなければ案内して止める
+    juce::AudioBuffer<float> mixBuf;
+    try
+    {
+        mixBuf.setSize(numCh, (int) std::ceil(durationSecs * sr) + 1);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return fail(tr(u8"結合する範囲が長すぎて、メモリが足りませんでした。結合するクリップを減らしてください。"));
+    }
     mixBuf.clear();
     for (size_t ci = 0; ci < all.size(); ++ci)
     {
@@ -73,25 +82,33 @@ void TimelineView::consolidateSelectedClips()
         const int numSamps   = juce::jmin(juce::roundToInt(clipDur * sr), mixBuf.getNumSamples() - destStart);
         if (numSamps <= 0) continue;
 
-        juce::AudioBuffer<float> tmp(juce::jmin(2, (int) rd->numChannels), numSamps);
-        rd->read(&tmp, 0, numSamps, (juce::int64) std::llround(clip->getFileOffset() * sr), true, true);
+        // 少しずつ読む (長いクリップを丸ごと読むと、もう 1 本ぶん巨大なバッファが要る)
+        constexpr int kChunk = 65536;
+        juce::AudioBuffer<float> tmp(juce::jmin(2, (int) rd->numChannels), juce::jmin(kChunk, numSamps));
+        const juce::int64 srcStart = (juce::int64) std::llround(clip->getFileOffset() * sr);
 
         const double fIn  = clip->getFadeInSecs();
         const double fOut = clip->getFadeOutSecs();
         const bool hasEnv = clip->hasGainEnvelope();
         float g0 = clip->getGain();
-        for (int i = 0; i < numSamps; ++i)
+        for (int base = 0; base < numSamps; base += kChunk)
         {
-            const double pos = (double) i / sr;
-            if (hasEnv && (i % 16) == 0)
-                g0 = clip->getGain() * juce::Decibels::decibelsToGain(clip->getEnvelopeDBAt(pos), -60.0f);
-            float g = g0;
-            if (fIn > 0.0 && pos < fIn)
-                g *= AudioClip::applyFadeCurve((float) (pos / fIn), clip->getFadeInCurve());
-            if (fOut > 0.0 && pos > clipDur - fOut)
-                g *= AudioClip::applyFadeCurve((float) ((clipDur - pos) / fOut), clip->getFadeOutCurve());
-            for (int ch = 0; ch < numCh; ++ch)
-                mixBuf.addSample(ch, destStart + i, tmp.getSample(juce::jmin(ch, tmp.getNumChannels() - 1), i) * g);
+            const int len = juce::jmin(kChunk, numSamps - base);
+            rd->read(&tmp, 0, len, srcStart + base, true, true);
+            for (int j = 0; j < len; ++j)
+            {
+                const int i = base + j;
+                const double pos = (double) i / sr;
+                if (hasEnv && (i % 16) == 0)
+                    g0 = clip->getGain() * juce::Decibels::decibelsToGain(clip->getEnvelopeDBAt(pos), -60.0f);
+                float g = g0;
+                if (fIn > 0.0 && pos < fIn)
+                    g *= AudioClip::applyFadeCurve((float) (pos / fIn), clip->getFadeInCurve());
+                if (fOut > 0.0 && pos > clipDur - fOut)
+                    g *= AudioClip::applyFadeCurve((float) ((clipDur - pos) / fOut), clip->getFadeOutCurve());
+                for (int ch = 0; ch < numCh; ++ch)
+                    mixBuf.addSample(ch, destStart + i, tmp.getSample(juce::jmin(ch, tmp.getNumChannels() - 1), j) * g);
+            }
         }
     }
     readers.clear();
