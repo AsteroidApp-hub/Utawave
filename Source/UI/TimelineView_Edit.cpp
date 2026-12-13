@@ -367,29 +367,15 @@ void TimelineView::copySelectedClips()
         const double t2 = loopEndTV;
         clipboardSelectionStart = t1;
 
-        // 範囲コピーは「選択範囲を作ったトラック (フォーカストラック)」のみを対象にする。
-        // 以前は全トラックを走査していたため、空白部から範囲選択してコピペすると、範囲内の
-        // 全トラックの波形が混ざって貼り付けられカオスになっていた。どのトラック上でもない
-        // 場所での選択 (フォーカス無効) はコピーしない。
-        const int focusTi = selectionFocusTrackIdx;
-        auto* track = (focusTi >= 0 && focusTi < trackManager.getTrackCount())
-                      ? trackManager.getTrack(focusTi) : nullptr;
-        if (track)
+        // 範囲コピーは選択中の行 (トラック × レーン) が対象。1 行だけなら範囲を作ったトラックの
+        // フォーカスレーン。複数行にまたがる選択は、ハイライトと範囲削除 (deleteSelectionRange) と
+        // 同じ行を全部コピーする (旧実装はアンカーの 1 行だけをコピーしていたため、複数行の範囲を
+        // カットすると他の行の中身はクリップボードに残らず消えていた)。
+        auto copyLane = [&](Track* track, int playLaneIdx)
         {
-            // 範囲を選んだレーン (フォーカスレーン) からコピーする。ハイライトと範囲削除
-            // (deleteSelectionRange) が同じレーンを対象にするので、カットでコピーと削除が一致する
-            // (旧実装は再生するレーン = 通常 Lane 0 からコピーしていて、テイクレーンで範囲を選んで
-            //  カットすると、コピーされた中身と消えた中身が別物になっていた)。
-            // フォーカスレーンが無効/隠れている時は従来どおり再生するレーン
-            int playLaneIdx = track->getPlayLaneIndex();
-            {
-                const int fl = selectionFocusLaneIdx;
-                const bool visible = fl == 0 || (fl > 0 && ! track->isLanesCollapsed());
-                if (fl >= 0 && fl < track->getLaneCount() && visible) playLaneIdx = fl;
-            }
-            auto* lane = track->getLaneCount() > 0 ? track->getLane(playLaneIdx) : nullptr;
-            // フォーカストラックのみが対象。レーンが無ければコピーするものは無い。
-            if (!lane) { clipboardSelectionStart = -1.0; return; }
+            auto* lane = (playLaneIdx >= 0 && playLaneIdx < track->getLaneCount())
+                         ? track->getLane(playLaneIdx) : nullptr;
+            if (!lane) return;
 
             // クリップを順に走査し、後の clip による重なりミュートを反映してコピー
             for (size_t i = 0; i < lane->clips.size(); ++i)
@@ -453,6 +439,27 @@ void TimelineView::copySelectedClips()
                     e.sourceLaneIdx     = playLaneIdx;
                     clipboard.push_back(e);
                 }
+            }
+        };
+
+        if (isSelectionMultiRow())
+        {
+            for (auto [ti, li] : getSelectionLaneRows())
+                if (auto* tr = trackManager.getTrack(ti)) copyLane(tr, li);
+        }
+        else
+        {
+            // どのトラック上でもない場所での選択 (フォーカス無効) はコピーしない
+            const int focusTi = selectionFocusTrackIdx;
+            if (auto* track = (focusTi >= 0 && focusTi < trackManager.getTrackCount())
+                              ? trackManager.getTrack(focusTi) : nullptr)
+            {
+                // フォーカスレーンが無効/隠れている時は再生するレーン
+                int playLaneIdx = track->getPlayLaneIndex();
+                const int fl = selectionFocusLaneIdx;
+                const bool visible = fl == 0 || (fl > 0 && ! track->isLanesCollapsed());
+                if (fl >= 0 && fl < track->getLaneCount() && visible) playLaneIdx = fl;
+                copyLane(track, playLaneIdx);
             }
         }
         return;
@@ -523,18 +530,19 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
         for (auto& e : midiClipboard) earliest = juce::jmin(earliest, e.clip.startPos);
     }
 
-    // 複数のトラックからコピーした時は、選択中のトラック 1 本へまとめず、それぞれコピー元の
-    // トラックへ貼る (まとめると別トラックのクリップ同士が重なり、MIDI は音が二重に鳴る)
+    // 複数の行 (トラック × レーン) からコピーした時は、選択中のトラック 1 本へまとめず、それぞれ
+    // コピー元の行へ貼る (まとめると別の行のクリップ同士が重なり、MIDI は音が二重に鳴る)
     {
-        std::vector<Track*> srcTracks;
-        auto addSrc = [&](Track* t) {
+        std::vector<std::pair<Track*, int>> srcRows;
+        auto addSrc = [&](Track* t, int lane) {
+            const std::pair<Track*, int> key { t, lane };
             if (t != nullptr && trackManager.indexOf(t) >= 0
-                && std::find(srcTracks.begin(), srcTracks.end(), t) == srcTracks.end())
-                srcTracks.push_back(t);
+                && std::find(srcRows.begin(), srcRows.end(), key) == srcRows.end())
+                srcRows.push_back(key);
         };
-        for (auto& e : clipboard)     addSrc(e.sourceTrack);
-        for (auto& e : midiClipboard) addSrc(e.sourceTrack);
-        if (srcTracks.size() > 1) preferredTrack = nullptr;
+        for (auto& e : clipboard)     addSrc(e.sourceTrack, e.sourceLaneIdx);
+        for (auto& e : midiClipboard) addSrc(e.sourceTrack, 0);
+        if (srcRows.size() > 1) preferredTrack = nullptr;
     }
 
     if (undoManager) undoManager->beginNewTransaction();
