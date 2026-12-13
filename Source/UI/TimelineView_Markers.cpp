@@ -89,6 +89,7 @@ void TimelineView::beginMarkerNameEdit(int markerIdx)
     if (markerIdx < 0 || markerIdx >= (int)list.size()) return;
     editingMarkerIdx = markerIdx;
     auto& m = list[markerIdx];
+    editingMarkerOrig = m;
 
     const double bps = bpm / 60.0;
     int x = (int)(m.time * bps * pixelsPerBeat - scrollX);
@@ -116,12 +117,22 @@ void TimelineView::finishMarkerNameEdit(bool commit)
     if (commit && editingMarkerIdx >= 0)
     {
         auto markersCopy = ruler.getMarkers();
-        if (editingMarkerIdx < (int)markersCopy.size()
-            && markersCopy[editingMarkerIdx].name != markerNameEditor->getText())
+        // 編集中に並びが変わっていても (別のマーカーの追加/移動)、編集を始めたマーカーを探し直す。
+        // 見つからなければ (削除/移動された) 何もしない
+        int idx = -1;
+        if (editingMarkerIdx < (int) markersCopy.size()
+            && markersCopy[(size_t) editingMarkerIdx].time == editingMarkerOrig.time
+            && markersCopy[(size_t) editingMarkerIdx].name == editingMarkerOrig.name)
+            idx = editingMarkerIdx;
+        for (int i = 0; idx < 0 && i < (int) markersCopy.size(); ++i)
+            if (markersCopy[(size_t) i].time == editingMarkerOrig.time
+                && markersCopy[(size_t) i].name == editingMarkerOrig.name)
+                idx = i;
+        if (idx >= 0 && markersCopy[(size_t) idx].name != markerNameEditor->getText())
         {
             // 名前変更を 1 つの Undo として記録 (ルーラーの 3 リストを before/after で捕捉)
             ruler.beginMusicEdit();
-            markersCopy[editingMarkerIdx].name = markerNameEditor->getText();
+            markersCopy[(size_t) idx].name = markerNameEditor->getText();
             ruler.setMarkers(markersCopy);
             ruler.commitMusicEdit();
         }

@@ -817,6 +817,9 @@ private:
     // マーカー名編集（インライン TextEditor）
     std::unique_ptr<juce::TextEditor> markerNameEditor;
     int                               editingMarkerIdx { -1 };
+    // 編集開始時のマーカー (時刻 + 名前)。編集中にマーカーが追加/移動されて並びが変わっても、
+    // 確定時に index でなくこれで探し直して別のマーカーの名前を書き換えないようにする
+    Marker                            editingMarkerOrig;
     void finishMarkerNameEdit(bool commit);
 
     // Undo/Redo
