@@ -1063,10 +1063,15 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
                 AudioClip* cb = selectedCrossfade.valid() ? selectedCrossfade.clipB
                                 : (selectedClip.valid() ? selectedClip.clip : nullptr);
                 if (!cb) break;
-                double newEnd = juce::jlimit(
-                    crossfadeNeighbor->getStartPosition() + 0.05,
-                    cb->getEndPosition() - 0.01,
-                    clipOrigEnd + delta);
+                // 左クリップは音声ファイルの終わりより先へは伸ばさない (右端リサイズと同じ制限。
+                // 超えると音の無い区間がフェードアウトの対象になる)
+                const double fileLen = crossfadeNeighbor->getThumbnail().getTotalLength();
+                const double fileEnd = (fileLen > 0.0)
+                    ? crossfadeNeighbor->getStartPosition() + fileLen - crossfadeNeighbor->getFileOffset()
+                    : juce::jmax(clipOrigEnd, crossfadeNeighbor->getEndPosition());
+                const double lo = crossfadeNeighbor->getStartPosition() + 0.05;
+                const double hi = juce::jmax(lo, juce::jmin(cb->getEndPosition() - 0.01, fileEnd));
+                double newEnd = juce::jlimit(lo, hi, clipOrigEnd + delta);
                 crossfadeNeighbor->setDuration(newEnd - crossfadeNeighbor->getStartPosition());
                 const double newOverlap = newEnd - cb->getStartPosition();
                 if (newOverlap > 0.001)
