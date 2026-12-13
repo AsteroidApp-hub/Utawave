@@ -315,6 +315,69 @@ public:
         }
 
         testNoteCommands();
+        testEditsDuringDrag();
+    }
+
+    // ドラッグ中のキー/ステップ入力で選択やノートが変わっても、ドラッグが範囲外を読まない
+    void testEditsDuringDrag()
+    {
+        beginTest("note drag: edit keys are ignored and selection changes stop the drag");
+        const auto plain = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier);
+        const auto cmdA  = juce::KeyPress('A', juce::ModifierKeys(juce::ModifierKeys::commandModifier), 0);
+
+        // (1) ドラッグ中の Cmd+A は無視され、掴んだノートだけが動く
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 60, 0.5, 1.0);
+            putNote(clip, 72, 5.0, 1.0);
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            bool grabbed = false;
+            for (int y = 60; y < 400 && ! grabbed; y += 4)
+            {
+                ed.mouseDown(makeMouse(ed, { 200.0f, (float) y }, plain));
+                if (ed.getSelectedCountForTests() == 1) grabbed = true;
+                else ed.mouseUp(makeMouse(ed, { 200.0f, (float) y }, plain));
+                if (grabbed)
+                {
+                    ed.keyPressed(cmdA);
+                    expectEquals(ed.getSelectedCountForTests(), 1, "Cmd+A is ignored while dragging");
+                    ed.mouseDrag(makeMouse(ed, { 260.0f, (float) y }, plain));
+                    ed.mouseUp(makeMouse(ed, { 260.0f, (float) y }, plain));
+                }
+            }
+            expect(grabbed, "a note can be grabbed");
+            ed.keyPressed(cmdA);
+            expectEquals(ed.getSelectedCountForTests(), 2, "Cmd+A works again after the drag");
+            bool otherKept = false;
+            for (const auto& n : readNotes(clip))
+                if (n.pitch == 72 && std::abs(n.start - 5.0) < 1e-6) otherKept = true;
+            expect(otherKept, "the note that was not grabbed stays put");
+        }
+
+        // (2) 2 つ選んでドラッグ中にステップ入力でノートが増え選択が変わっても落ちない (打ち切る)
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 60, 0.5, 1.0);
+            putNote(clip, 64, 0.5, 1.0);
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.setStepModeForTests(true);
+            bool grabbed = false;
+            for (int y = 60; y < 400 && ! grabbed; y += 4)
+            {
+                ed.keyPressed(cmdA);
+                ed.mouseDown(makeMouse(ed, { 200.0f, (float) y }, plain));
+                if (ed.getSelectedCountForTests() == 2) grabbed = true;
+                else { ed.mouseUp(makeMouse(ed, { 200.0f, (float) y }, plain)); continue; }
+                ed.handleStepInputMidi(67, 0.8f, true);   // 選択が新しいノート 1 つに変わる
+                ed.mouseDrag(makeMouse(ed, { 300.0f, (float) y - 40.0f }, plain));
+                ed.mouseUp(makeMouse(ed, { 300.0f, (float) y - 40.0f }, plain));
+                ed.handleStepInputMidi(67, 0.0f, false);
+            }
+            expect(grabbed, "two selected notes can be grabbed");
+            expect(readNotes(clip).size() >= 3, "the step-input note was added and nothing crashed");
+        }
     }
 
     // ── ノート編集コマンド (複製 / 終端クォンタイズ / 長さ揃え / 重なり解消 / オクターブ移動) ──

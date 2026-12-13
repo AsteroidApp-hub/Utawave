@@ -815,6 +815,21 @@ void PianoRollEditor::mouseDown(const juce::MouseEvent& e)
 void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
 {
     if (dragMode == DragMode::None) return;
+    // ドラッグ中に選択やノートが変わった (ステップ入力のノート追加等) ら、控えた元の値と
+    // 対応が取れないので打ち切る (そのまま進むと dragOrigNotes / notes の範囲外を読む)
+    if ((dragMode == DragMode::MoveNotes || dragMode == DragMode::ResizeLeft
+         || dragMode == DragMode::ResizeRight)
+        && (selected.size() != dragOrigNotes.size()
+            || (! selected.empty() && *selected.rbegin() >= (int) notes.size())))
+    {
+        dragMode = DragMode::None;
+        return;
+    }
+    if (dragMode == DragMode::AdjustVelocity && velocityIdx >= (int) notes.size())
+    {
+        dragMode = DragMode::None;
+        return;
+    }
     const int dx = e.x - dragStart.x;
     const int dy = e.y - dragStart.y;
     const double dtSec  = (double) dx / juce::jmax(1e-9, pixelsPerSec);
@@ -1347,6 +1362,10 @@ void PianoRollEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
 bool PianoRollEditor::keyPressed(const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
+    // ドラッグ中は再生/停止以外の編集キーを受け付けない (Cmd+A / 削除 / 貼り付け等で選択や
+    // ノートが変わると、ドラッグが控えた元の値と食い違う)
+    if (dragMode != DragMode::None && k != juce::KeyPress::spaceKey)
+        return true;
     if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
     {
         // コントロールレーンの範囲選択があればそちらを優先して一括削除
