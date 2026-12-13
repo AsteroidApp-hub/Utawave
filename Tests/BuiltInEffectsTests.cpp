@@ -566,6 +566,35 @@ private:
             }
             expect(tailEnergy > 0.001, "reverb tail should ring out into silent blocks");
         }
+
+        // 壊れた保存データの "NaN..." が jlimit を素通りし、出力が NaN になった回帰 (ファジングで発見)
+        beginTest("Restoring a state with a non-numeric value keeps the current value (no NaN output)");
+        {
+            BuiltInReverb r;
+            r.setP(BuiltInReverb::MixPct, 30.0f);
+            juce::XmlElement xml("UtawaveBuiltIn");
+            xml.setAttribute("id", "utawave.reverb");
+            xml.setAttribute("mixPct", "NaN18.0");
+            xml.setAttribute("size", "nan");
+            juce::MemoryBlock mb;
+            juce::AudioProcessor::copyXmlToBinary(xml, mb);
+            r.setStateInformation(mb.getData(), (int) mb.getSize());
+            expectWithinAbsoluteError(r.getP(BuiltInReverb::MixPct), 30.0f, 1.0e-6f, "NaN value ignored");
+            expect(std::isfinite(r.getP(BuiltInReverb::Size)), "size stays finite");
+
+            r.prepareToPlay(kSr, 512);
+            juce::AudioBuffer<float> blk(2, 512);
+            juce::Random rng(3);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    blk.setSample(ch, i, rng.nextFloat() * 2.0f - 1.0f);
+            r.processBlock(blk, emptyMidi);
+            bool finite = true;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    if (! std::isfinite(blk.getSample(ch, i))) finite = false;
+            expect(finite, "output stays finite");
+        }
     }
 
     void testKeroVoice()

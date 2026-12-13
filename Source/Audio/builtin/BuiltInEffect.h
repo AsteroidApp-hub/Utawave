@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <vector>
 
 /**
@@ -134,8 +135,10 @@ public:
                 if (xml->hasAttribute(params[(size_t) i].id))
                 {
                     const auto& pi = params[(size_t) i];   // 復元は編集に数えない (setP を通さない)
-                    values[(size_t) i].store(juce::jlimit(pi.minV, pi.maxV,
-                                             (float) xml->getDoubleAttribute(pi.id, getP(i))),
+                    // 壊れた値 ("NaN..." 等) は jlimit を素通りして出力が NaN になるので無視する
+                    const double v = xml->getDoubleAttribute(pi.id, getP(i));
+                    if (! std::isfinite(v)) continue;
+                    values[(size_t) i].store(juce::jlimit(pi.minV, pi.maxV, (float) v),
                                              std::memory_order_relaxed);
                 }
     }
