@@ -62,7 +62,14 @@ public:
         const int x2 = juce::jmax(oldXi, newXi) + 3;
         repaint(juce::Rectangle<int>(x1, 0, x2 - x1, getHeight()));
     }
-    void setMarkers(const std::vector<Marker>& m) { markers = m; repaint(); }
+    // 次/前のマーカーへのジャンプやドラッグは時刻順が前提。MIDI 取り込み・読み込みの一覧も並べ直す
+    void setMarkers(const std::vector<Marker>& m)
+    {
+        markers = m;
+        std::stable_sort(markers.begin(), markers.end(),
+                         [](const Marker& a, const Marker& b) { return a.time < b.time; });
+        repaint();
+    }
     const std::vector<Marker>& getMarkers() const { return markers; }
     void setLoopRange(double startSecs, double endSecs, bool active)
     {
