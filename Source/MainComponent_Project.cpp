@@ -67,6 +67,14 @@ void MainComponent::performAutoSave()
     if (!projectDirty) return;
     if (isRecording)  return;   // 録音中の I/O は避ける
     if (appSettings.autoSaveIntervalMinutes <= 0) return;
+    // 書き出し等の進捗ウィンドウ中は保存しない (書き出しスレッドが処理中のプラグイン / ARA の
+    // 状態を同時に読み出すことになる)。終わるまで少し待って取り直す
+    if (isModalTaskBusy())
+    {
+        juce::Component::SafePointer<MainComponent> sp(this);
+        juce::Timer::callAfterDelay(5000, [sp] { if (sp != nullptr) sp->performAutoSave(); });
+        return;
+    }
 
     // 遅延復元が残っていたら先に確定する (欠けたチェーンの保存 = プラグイン消失を防ぐ)
     flushPendingPluginRestores();
