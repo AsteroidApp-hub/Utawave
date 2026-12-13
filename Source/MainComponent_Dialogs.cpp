@@ -345,9 +345,10 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
             audioEngine.setMetronomeBpm(bpm);
             audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
         }
+        // 取り込んだマーカーは位置をそのまま保つ (GRID へスナップしない)。名前の入力欄も開かない
+        // (手動追加用の addMarkerAtTime はスナップして 1 つごとに入力欄を開くため使わない)
         if (r.importMarkers)
-            for (const auto& mk : sharedResult->markers)
-                timelineView.addMarkerAtTime(mk.first, mk.second);
+            timelineView.addMarkersNoEdit(sharedResult->markers);
 
         // テンポ/拍子/マーカーの変化を同じトランザクションへ積む。SnapshotAction の
         // perform() が applyMusicState(after) を呼び、bpmChanges / meterChanges を

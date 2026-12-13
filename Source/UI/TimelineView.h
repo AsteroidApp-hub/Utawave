@@ -494,6 +494,8 @@ public:
 
     // マーカー操作（MainComponent から呼ぶ）
     void addMarkerAtTime(double time, const juce::String& name = {});
+    // 取り込み用 (MIDI ファイルのマーカー等): 位置をスナップせず、名前の入力欄も開かずにまとめて足す
+    void addMarkersNoEdit(const std::vector<std::pair<double, juce::String>>& list);
     bool jumpToNextMarker(double currentTime, double& outTime);
     bool jumpToPrevMarker(double currentTime, double& outTime);
     void beginMarkerNameEdit(int markerIdx);

@@ -39,6 +39,26 @@ void TimelineView::addMarkerAtTime(double t, const juce::String& name)
     if (idx >= 0) beginMarkerNameEdit(idx);
 }
 
+void TimelineView::addMarkersNoEdit(const std::vector<std::pair<double, juce::String>>& list)
+{
+    static const std::array<juce::Colour, 8> palette = {{
+        juce::Colour(0xffffaa44), juce::Colour(0xffff5555),
+        juce::Colour(0xff55cc55), juce::Colour(0xff5599ff),
+        juce::Colour(0xffffdd44), juce::Colour(0xffaa66cc),
+        juce::Colour(0xffff66aa), juce::Colour(0xff44cccc)
+    }};
+    auto markersCopy = ruler.getMarkers();
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        Marker m;
+        m.time   = juce::jmax(0.0, list[i].first);
+        m.name   = list[i].second;
+        m.colour = palette[(markersCopy.size() + i) % palette.size()];
+        markersCopy.push_back(m);
+    }
+    ruler.setMarkers(markersCopy);   // 時刻順に並べ直される
+}
+
 bool TimelineView::jumpToNextMarker(double currentTime, double& outTime)
 {
     auto& list = ruler.getMarkers();
