@@ -619,7 +619,7 @@ void TimelineView::mouseDoubleClick(const juce::MouseEvent& e)
 void TimelineView::beginNameEditing(const ClipRef& ref)
 {
     if (!ref.valid()) return;
-    finishNameEditing(false);
+    finishNameEditing(true);   // 入力中の別のクリップ名は捨てずに確定する
 
     editingNameClip = ref.clip;
 

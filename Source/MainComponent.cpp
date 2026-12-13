@@ -417,6 +417,7 @@ MainComponent::MainComponent()
     };
     ruler.onAddMarker = [this](double t)
     {
+        timelineView.commitMarkerNameEdit();   // 入力中の名前を先に確定 (追加の Undo に混ぜない)
         auto before = captureMusicState();
         timelineView.addMarkerAtTime(t);   // マーカー追加 (同期) + 名前編集開始
         pushMusicUndo(before);             // 追加を Undo 登録 (名前は finishMarkerNameEdit で別途)

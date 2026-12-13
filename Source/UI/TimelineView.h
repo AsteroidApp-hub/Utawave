@@ -502,6 +502,8 @@ public:
     bool jumpToNextMarker(double currentTime, double& outTime);
     bool jumpToPrevMarker(double currentTime, double& outTime);
     void beginMarkerNameEdit(int markerIdx);
+    // 入力中のマーカー名があれば確定する (別の操作で入力を捨てないため)
+    void commitMarkerNameEdit() { finishMarkerNameEdit(true); }
 
     std::function<void(int)>            onVerticalScroll;
     std::function<void(double)>         onSeek;

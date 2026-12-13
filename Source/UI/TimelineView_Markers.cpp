@@ -28,14 +28,13 @@ void TimelineView::addMarkerAtTime(double t, const juce::String& name)
     m.name   = name;
     m.colour = palette[rng.nextInt((int)palette.size())];
     markersCopy.push_back(m);
-    std::sort(markersCopy.begin(), markersCopy.end(),
-              [](const Marker& a, const Marker& b){ return a.time < b.time; });
-    ruler.setMarkers(markersCopy);
+    ruler.setMarkers(markersCopy);   // 安定ソートなので、同じ位置では追加したマーカーが最後に来る
 
+    // 同じ位置に既存のマーカーがあっても、追加した方の名前を編集する (後ろから探す)
     int idx = -1;
     auto& list = ruler.getMarkers();
-    for (size_t i = 0; i < list.size(); ++i)
-        if (std::abs(list[i].time - m.time) < 1e-6) { idx = (int)i; break; }
+    for (int i = (int) list.size() - 1; i >= 0; --i)
+        if (std::abs(list[(size_t) i].time - m.time) < 1e-6) { idx = i; break; }
     if (idx >= 0) beginMarkerNameEdit(idx);
 }
 
@@ -84,7 +83,7 @@ bool TimelineView::jumpToPrevMarker(double currentTime, double& outTime)
 
 void TimelineView::beginMarkerNameEdit(int markerIdx)
 {
-    finishMarkerNameEdit(false);
+    finishMarkerNameEdit(true);   // 入力中の別のマーカー名は捨てずに確定する
     auto& list = ruler.getMarkers();
     if (markerIdx < 0 || markerIdx >= (int)list.size()) return;
     editingMarkerIdx = markerIdx;
