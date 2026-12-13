@@ -361,8 +361,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
             }
             if (kc == 'i' || kc == 'I')
             {
-                if (t->isFolderTrack() || t->isAppCaptureTrack())
-                    return true;   // フォルダ/アプリトラックは入力を持たない
+                if (t->isFolderTrack() || t->isAppCaptureTrack() || t->isMidiTrack() || t->isClickTrack())
+                    return true;   // 音声入力を持たないトラック (I ボタンも出ない)
                 t->setInputMonitor(!t->isInputMonitor());
                 syncInputMonitorStateToEngine();
                 trackHeaderPanel.refresh();

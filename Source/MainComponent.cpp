@@ -1583,7 +1583,11 @@ void MainComponent::syncInputMonitorStateToEngine()
     {
         auto* t = trackManager.getTrack(i);
         if (!t) continue;
-        if (t->isInputMonitor())
+        // 音声入力を持たないトラック (MIDI / クリック / フォルダ / アプリ) は、フラグが残っていても
+        // モニター対象にしない (マイク入力が VSTi 等の INS に流れ込むのを防ぐ)
+        const bool hasAudioInput = ! (t->isMidiTrack() || t->isClickTrack()
+                                      || t->isFolderTrack() || t->isAppCaptureTrack());
+        if (hasAudioInput && t->isInputMonitor())
         {
             anyMonitoring = true;
             monRev = juce::jmax(monRev, t->getReverbSend());
