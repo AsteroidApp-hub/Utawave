@@ -145,10 +145,44 @@ private:
     void loadFromFile(const juce::File& file)
     {
         if (! file.existsAsFile()) return;
+        // 歌詞としてありえない大きさ (誤って選んだ別のファイル) は読まない (読み込みで固まらないように)
+        if (file.getSize() > kMaxLyricsFileBytes)
+        {
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                .withIconType(juce::MessageBoxIconType::WarningIcon)
+                .withTitle(tr(u8"歌詞テキストを読み込む"))
+                .withMessage(tr(u8"ファイルが大きすぎるため読み込めません (歌詞は 1MB までのテキストファイルを選んでください)。"))
+                .withButton("OK", 0), nullptr);
+            return;
+        }
+        // 置き換えると入力欄の取り消し履歴も消えるので、入力済みの歌詞があれば確認する
+        if (editor.getText().trim().isEmpty())
+        {
+            replaceWithFile(file);
+            return;
+        }
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::QuestionIcon)
+            .withTitle(tr(u8"歌詞テキストを読み込む"))
+            .withMessage(tr(u8"今の歌詞を「{FILE}」の内容に置き換えますか？\n今の歌詞は元に戻せません。")
+                             .replace("{FILE}", file.getFileName()))
+            .withButton(tr(u8"置き換える"), 1)
+            .withButton(tr(u8"キャンセル"), 0),
+            [safe = juce::Component::SafePointer<LyricsView>(this), file](int r)
+            {
+                if (r == 1 && safe != nullptr) safe->replaceWithFile(file);
+            });
+    }
+
+    void replaceWithFile(const juce::File& file)
+    {
+        if (! file.existsAsFile()) return;
         // loadFileAsString は BOM / UTF-8 / UTF-16 を判別して読む
         editor.setText(file.loadFileAsString(), true);   // sendNotification=true で onTextChanged を発火 (保存される)
         editor.moveCaretToTop(false);
     }
+
+    static constexpr juce::int64 kMaxLyricsFileBytes = 1024 * 1024;
 
     void changeFont(int delta)
     {
