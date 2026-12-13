@@ -464,8 +464,17 @@ void StartupComponent::createNewProject()
         return;
     }
 
-    projectDir.createDirectory();
-    projectDir.getChildFile("Audio").createDirectory();
+    // 作れなければここで止める (書き込み権限の無い場所や、Windows で使えない名前 "CON" 等)。
+    // 素通しすると、作ったはずのプロジェクトが保存も録音もできない状態で開いてしまう
+    if (! projectDir.createDirectory() || ! projectDir.getChildFile("Audio").createDirectory())
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"保存先エラー"))
+            .withMessage(tr(u8"プロジェクトのフォルダを作成できませんでした。別の名前か保存先を指定してください"))
+            .withButton("OK", 0), nullptr);
+        return;
+    }
     projectDir.getChildFile("Cache").createDirectory();
 
     double sr = (double)juce::jmax(1, sampleRateBox.getSelectedId());
