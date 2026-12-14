@@ -30,12 +30,15 @@ namespace
         std::function<bool(const std::function<bool(double)>&)> work;
     };
 
+    bool stretchJobCancelled = false;   // 直前の runStretchJob がキャンセルで終わったか
+
     bool runStretchJob(const juce::String& title,
                        std::function<bool(const std::function<bool(double)>&)> work)
     {
         StretchJob job(title, std::move(work));
         const ModalTaskGuard busy;
         const bool finished = job.runThread();
+        stretchJobCancelled = ! finished;
         return finished && job.ok;
     }
 
@@ -242,7 +245,10 @@ bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio,
             if (! ok)
             {
                 newFile.deleteFile();
-                return false;   // キャンセル or 失敗 (キャンセル時はダイアログを出さない)
+                // 失敗は案内する (メモリ不足等で何も起きないように見えないように)。キャンセルは黙って戻る
+                if (! stretchJobCancelled)
+                    showStretchError(tr(u8"タイムストレッチの処理に失敗しました。"));
+                return false;
             }
         }
 

@@ -34,12 +34,12 @@ namespace PitchEngine
         return true;
     }
 
-    bool processFile(const juce::File& inputFile,
-                     const juce::File& outputFile,
-                     juce::AudioFormatManager& fmt,
-                     double semitones,
-                     int outputBits,
-                     std::function<void(double)> onProgress)
+    static bool processFileImpl(const juce::File& inputFile,
+                                const juce::File& outputFile,
+                                juce::AudioFormatManager& fmt,
+                                double semitones,
+                                int outputBits,
+                                std::function<void(double)> onProgress)
     {
         std::unique_ptr<juce::AudioFormatReader> reader(fmt.createReaderFor(inputFile));
         if (! reader || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
@@ -115,11 +115,11 @@ namespace PitchEngine
         return true;
     }
 
-    bool renderRegion(const juce::File& inputFile, const juce::File& outputFile,
-                      juce::AudioFormatManager& fmt,
-                      juce::int64 startSample, juce::int64 numSamples,
-                      double semitones, double timeRatio,
-                      const std::function<bool(double)>& onProgress)
+    static bool renderRegionImpl(const juce::File& inputFile, const juce::File& outputFile,
+                                 juce::AudioFormatManager& fmt,
+                                 juce::int64 startSample, juce::int64 numSamples,
+                                 double semitones, double timeRatio,
+                                 const std::function<bool(double)>& onProgress)
     {
         std::unique_ptr<juce::AudioFormatReader> reader(fmt.createReaderFor(inputFile));
         if (! reader || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
@@ -140,8 +140,11 @@ namespace PitchEngine
         if (! shiftBufferAndTime(inBuf, sampleRate, semitones, timeRatio, outBuf, onProgress))
             return false;
 
-        outputFile.deleteFile();
-        std::unique_ptr<juce::OutputStream> outStream = outputFile.createOutputStream();
+        // 同じ名前のファイルは次回そのまま再利用されるため、書き終えてから正式な名前にする
+        // (途中で落ちた書きかけのファイルが完成品として使われ続けないように・processFile と同じ)
+        const auto tmpFile = outputFile.getSiblingFile(outputFile.getFileName() + ".tmp");
+        tmpFile.deleteFile();
+        std::unique_ptr<juce::OutputStream> outStream = tmpFile.createOutputStream();
         if (outStream == nullptr) return false;
         juce::WavAudioFormat wav;
         auto writer = wav.createWriterFor(outStream, juce::AudioFormatWriterOptions{}
@@ -149,10 +152,53 @@ namespace PitchEngine
                           .withNumChannels((juce::uint32) numCh)
                           .withBitsPerSample(32)
                           .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
-        if (writer == nullptr) { outputFile.deleteFile(); return false; }
+        if (writer == nullptr) { outStream.reset(); tmpFile.deleteFile(); return false; }
         const bool ok = writer->writeFromAudioSampleBuffer(outBuf, 0, outBuf.getNumSamples());
         writer.reset();
-        if (! ok) outputFile.deleteFile();
-        return ok;
+        outStream.reset();
+        if (! ok || ! tmpFile.moveFileTo(outputFile))
+        {
+            tmpFile.deleteFile();
+            return false;
+        }
+        return true;
+    }
+
+    // ファイル全体 (または区間) をメモリに読んで処理するため、長い録音ではメモリの確保に
+    // 失敗しうる。処理は別スレッドで走るので、例外のままだとアプリごと落ちる。失敗として返す
+    bool processFile(const juce::File& inputFile,
+                     const juce::File& outputFile,
+                     juce::AudioFormatManager& fmt,
+                     double semitones,
+                     int outputBits,
+                     std::function<void(double)> onProgress)
+    {
+        try
+        {
+            return processFileImpl(inputFile, outputFile, fmt, semitones, outputBits, std::move(onProgress));
+        }
+        catch (const std::bad_alloc&)
+        {
+            outputFile.getSiblingFile(outputFile.getFileName() + ".tmp").deleteFile();
+            return false;
+        }
+    }
+
+    bool renderRegion(const juce::File& inputFile, const juce::File& outputFile,
+                      juce::AudioFormatManager& fmt,
+                      juce::int64 startSample, juce::int64 numSamples,
+                      double semitones, double timeRatio,
+                      const std::function<bool(double)>& onProgress)
+    {
+        try
+        {
+            return renderRegionImpl(inputFile, outputFile, fmt, startSample, numSamples,
+                                    semitones, timeRatio, onProgress);
+        }
+        catch (const std::bad_alloc&)
+        {
+            outputFile.getSiblingFile(outputFile.getFileName() + ".tmp").deleteFile();
+            return false;
+        }
     }
 }
