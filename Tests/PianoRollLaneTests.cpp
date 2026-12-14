@@ -515,6 +515,24 @@ public:
                    "clip auto-extends to the timeline's bar boundary (3/4: 1.5 -> 3.0)");
         }
 
+        // 後ろに別の MIDI クリップがあれば、その頭までしか延ばさない (重なると両方鳴るため)。
+        // はみ出したノートは短くし、頭より後ろから始まるノートは置かない
+        {
+            MidiClip clip(0.0, 2.0);
+            putNote(clip, 65, 1.0, 0.75);     // 複製 [1.75, 2.5]
+            putNote(clip, 67, 1.6, 0.2);      // 複製 [2.35, 2.55] (span は 1.0..1.8 → GRID 無しで 0.8)
+            PianoRollEditor ed(clip, 120.0);
+            ed.nextClipStartAbs = [] { return 2.25; };
+            ed.setSize(900, 520);
+            ed.keyPressed(cmdA);
+            ed.duplicateSelected();
+            expect(std::abs(clip.getDuration() - 2.25) < 1e-9, "extension stops at the next clip's start");
+            auto ns = readNotes(clip);
+            bool allInside = true;
+            for (auto& n : ns) if (n.start + n.dur > 2.25 + 1e-6) allInside = false;
+            expect(allInside, "no note sticks out past the capped clip end");
+        }
+
         // 複製 (実アプリ経路 = 外部 UndoManager + callAsync コミット + reload):
         // コミットが発火しても複製の長さが保たれ、選択も消えないこと
         {

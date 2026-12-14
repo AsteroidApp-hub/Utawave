@@ -1601,6 +1601,7 @@ void PianoRollEditor::pasteAtPlayhead()
     // クリップ末尾を越えたらクリップを延ばす (越えたノートは表示も再生もされず、貼り付けても
     // 何も起きないように見えていた。複製と同じく次の小節境界まで)
     extendClipToFit(maxEnd);
+    if (! selected.empty()) fitNewNotesToClip(*selected.begin());   // 後ろのクリップの手前で止まった分は収める
     writeNotesToClip();
     repaint();
 }
@@ -1690,7 +1691,29 @@ void PianoRollEditor::extendClipToFit(double noteEndSec)
         const double barSecs = 4.0 * 60.0 / juce::jmax(1.0, bpm);
         newDur = std::ceil(absEnd / barSecs - 1e-9) * barSecs - clip.getStartPosition();
     }
+    if (nextClipStartAbs)
+        newDur = juce::jmin(newDur, nextClipStartAbs() - clip.getStartPosition());
     clip.setDuration(juce::jmax(newDur, clipLen));
+}
+
+void PianoRollEditor::fitNewNotesToClip(int firstIdx)
+{
+    const double clipLen = clip.getDuration();
+    for (int i = (int) notes.size() - 1; i >= juce::jmax(0, firstIdx); --i)
+    {
+        auto& n = notes[(size_t) i];
+        if (n.startSec >= clipLen - 0.01)
+        {
+            notes.erase(notes.begin() + i);
+            // 消したノートより後ろの index を詰める (選択は今足したノートだけを指している)
+            std::set<int> sel;
+            for (int idx : selected)
+                if (idx != i) sel.insert(idx > i ? idx - 1 : idx);
+            selected = std::move(sel);
+        }
+        else
+            n.durationSec = juce::jmin(n.durationSec, clipLen - n.startSec);
+    }
 }
 
 void PianoRollEditor::duplicateSelected()
@@ -1730,6 +1753,7 @@ void PianoRollEditor::duplicateSelected()
     // 同じ前提) へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
     extendClipToFit(maxCopyEnd);
     selected = std::move(newSel);
+    fitNewNotesToClip(*selected.begin());   // 後ろのクリップの手前で止まった分は収める
     writeNotesToClip();
     repaint();
 }
@@ -2929,6 +2953,8 @@ void PianoRollEditor::handleStepInputMidi(int note, float velocity, bool isOn)
     juce::ignoreUnused(clipLen);
     extendClipToFit(stepChordPos + len);
     const double newClipLen = clip.getDuration();
+    if (stepChordPos >= newClipLen - 0.01)
+        return;   // 後ろのクリップの頭まで来た (そこから先へは延ばさない)
     Note n;
     n.pitch       = juce::jlimit(0, 127, note);
     n.velocity    = juce::jlimit(0.05f, 1.0f, velocity);

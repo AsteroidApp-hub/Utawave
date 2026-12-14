@@ -58,6 +58,9 @@ public:
     // 絶対時刻 absSec を含む小節の次の小節頭 (absSec が小節頭ちょうどならそれ自身) を返す。
     // 未設定なら 4/4・一定テンポで数える (途中の拍子/テンポ変更はタイムラインのルーラーで解決する)
     std::function<double(double /*absSec*/)> barBoundaryAtOrAfter;
+    // 同じトラックでこのクリップの後ろにある MIDI クリップの開始 (絶対時刻)。自動延長はここで
+    // 止める (重なると両方のノートが鳴るため・ユーザー決定 2026-12)。無ければ +inf
+    std::function<double()> nextClipStartAbs;
 
     // ツールチップの表示 ON/OFF (アプリ設定 showTooltips から MainComponent が設定)。
     // ピアノロールは独立ウィンドウ (別ピア) のため、メイン画面の TooltipWindow では
@@ -196,6 +199,8 @@ private:
     void cutSelected();
     void pasteAtPlayhead();
     void extendClipToFit(double noteEndSec);
+    // notes[firstIdx..] (今足したノート) をクリップ範囲へ収める (はみ出しは短く・外は捨てる)
+    void fitNewNotesToClip(int firstIdx);
     void nudgeSelected(double secs, int semis);
     void legatoSelected();  // L: 選択ノートを次のノートの開始位置まで伸ばす (レガート)
     void quantizeSelected(); // Q: 選択ノート (未選択なら全ノート) の開始を GRID にスナップ

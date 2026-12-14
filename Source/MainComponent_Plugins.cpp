@@ -538,6 +538,25 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
         ed->setPagingEnabled(appPrefs.midiPagingEnabled);
         // ピアノロール内の FOLLOW ボタンでの切替をアプリ設定へ書き戻して永続化し、
         // 開いている他のピアノロール (と環境設定の次回表示) にも反映する
+        ed->nextClipStartAbs = [this, clip]
+        {
+            // 同じトラックで、このクリップの終わり以降に始まる MIDI クリップのうち最も早いもの
+            double limit = std::numeric_limits<double>::infinity();
+            for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
+                if (auto* t = trackManager.getTrack(ti))
+                {
+                    bool owns = false;
+                    for (int ci = 0; ci < t->getMidiClipCount() && ! owns; ++ci)
+                        owns = (t->getMidiClip(ci) == clip);
+                    if (! owns) continue;
+                    for (int ci = 0; ci < t->getMidiClipCount(); ++ci)
+                        if (auto* o = t->getMidiClip(ci); o != nullptr && o != clip
+                            && o->getStartPosition() >= clip->getEndPosition() - 1e-6)
+                            limit = juce::jmin(limit, o->getStartPosition());
+                    break;
+                }
+            return limit;
+        };
         ed->barBoundaryAtOrAfter = [this](double absSec)
         {
             const auto& ruler = timelineView.getRuler();
