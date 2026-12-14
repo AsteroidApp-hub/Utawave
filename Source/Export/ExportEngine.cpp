@@ -144,11 +144,12 @@ bool resampleBuffer(juce::AudioBuffer<float>& inOut, double srcSr, double dstSr,
 
 } // namespace
 
-bool ExportEngine::render(AudioEngine& engine, const Options& opts,
-                          std::function<void(double)> progress,
-                          std::function<bool()> shouldCancel,
-                          juce::String* errorOut)
+static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
+                       std::function<void(double)> progress,
+                       std::function<bool()> shouldCancel,
+                       juce::String* errorOut, bool& writingStarted)
 {
+    using Format = ExportEngine::Format;
     auto setErr = [errorOut](const juce::String& s) { if (errorOut) *errorOut = s; };
 
     if (opts.endSec <= opts.startSec)
@@ -256,6 +257,7 @@ bool ExportEngine::render(AudioEngine& engine, const Options& opts,
     // Phase 4: ファイル書き出し
     // ※ 同名衝突時の連番処理は呼び出し側 (MainComponent) で行う想定
     juce::File outFile = opts.file;
+    writingStarted = true;
     if (outFile.exists()) outFile.deleteFile();
 
     if (opts.format == Format::MP3)
@@ -314,4 +316,26 @@ bool ExportEngine::render(AudioEngine& engine, const Options& opts,
 
     if (progress) progress(1.0);
     return true;
+}
+
+bool ExportEngine::render(AudioEngine& engine, const Options& opts,
+                          std::function<void(double)> progress,
+                          std::function<bool()> shouldCancel,
+                          juce::String* errorOut)
+{
+    // 書き出しは範囲全体をメモリに描く (1 時間のステレオで約 1.4GB・SR 変換でさらに増える)。
+    // 確保に失敗すると書き出しスレッドの例外でアプリごと落ちるため、エラーとして返す
+    bool writingStarted = false;
+    try
+    {
+        return renderBody(engine, opts, std::move(progress), std::move(shouldCancel),
+                          errorOut, writingStarted);
+    }
+    catch (const std::bad_alloc&)
+    {
+        if (writingStarted) opts.file.deleteFile();   // 書きかけのファイルを残さない
+        if (errorOut != nullptr)
+            *errorOut = tr(u8"メモリが足りず書き出せませんでした。書き出す範囲を短くするか、トラックを分けて書き出してください。");
+        return false;
+    }
 }
