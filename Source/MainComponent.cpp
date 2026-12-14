@@ -925,7 +925,8 @@ MainComponent::MainComponent()
                 addAndMakeVisible(bpmSlider);
                 bpmSlider.setSliderStyle(juce::Slider::LinearHorizontal);
                 bpmSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 22);
-                bpmSlider.setRange(20.0, 300.0, 0.01);
+                // 範囲外のテンポ (MIDI 取り込み等) を黙って 20〜300 に丸めて書き込まないよう範囲を広げる
+                bpmSlider.setRange(juce::jmin(20.0, bpm0), juce::jmax(300.0, bpm0), 0.01);
                 bpmSlider.setValue(bpm0);
                 bpmSlider.setNumDecimalPlacesToDisplay(2);
 
@@ -971,6 +972,8 @@ MainComponent::MainComponent()
         };
 
         dlg->onInsert = [this, clickedTime, applyAndRefresh](double newBpm) {
+            if (isRecording) { showTempoLockedMessage(); return; }
+            if (! (newBpm > 0.0)) return;
             auto before = captureMusicState();
             if (clickedTime < 0.001)
             {
@@ -1040,12 +1043,17 @@ MainComponent::MainComponent()
                 barSlider.setValue(curBar);
 
                 addAndMakeVisible(numCombo);
-                for (int i = 1; i <= 12; ++i) numCombo.addItem(juce::String(i), i);
-                numCombo.setSelectedId(n0, juce::dontSendNotification);
+                // 今の拍子が一覧に無い (MIDI 取り込みの 13/8 や 7/32 等) と何も選ばれず、
+                // そのまま挿入すると 0 拍子が書き込まれていたため、今の値も一覧に入れる
+                for (int i = 1; i <= juce::jmax(12, n0); ++i) numCombo.addItem(juce::String(i), i);
+                numCombo.setSelectedId(n0 >= 1 ? n0 : 4, juce::dontSendNotification);
 
                 addAndMakeVisible(denCombo);
-                for (int v : { 2, 4, 8, 16 }) denCombo.addItem(juce::String(v), v);
-                denCombo.setSelectedId(d0, juce::dontSendNotification);
+                std::vector<int> dens { 1, 2, 4, 8, 16, 32, 64 };
+                if (d0 >= 1 && std::find(dens.begin(), dens.end(), d0) == dens.end()) dens.push_back(d0);
+                std::sort(dens.begin(), dens.end());
+                for (int v : dens) denCombo.addItem(juce::String(v), v);
+                denCombo.setSelectedId(d0 >= 1 ? d0 : 4, juce::dontSendNotification);
 
                 insertBtn.setButtonText(tr(u8"挿入"));
                 cancelBtn.setButtonText(tr(u8"キャンセル"));
@@ -1094,6 +1102,8 @@ MainComponent::MainComponent()
             audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
         };
         dlg->onInsert = [this, applyAndRefresh](int bar, int n, int d) {
+            if (isRecording) { showTempoLockedMessage(); return; }
+            if (n < 1 || d < 1) return;
             auto before = captureMusicState();
             int barIdx = juce::jmax(0, bar - 1);
             if (barIdx == 0)
