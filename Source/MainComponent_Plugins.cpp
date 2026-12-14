@@ -538,6 +538,13 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
         ed->setPagingEnabled(appPrefs.midiPagingEnabled);
         // ピアノロール内の FOLLOW ボタンでの切替をアプリ設定へ書き戻して永続化し、
         // 開いている他のピアノロール (と環境設定の次回表示) にも反映する
+        ed->barBoundaryAtOrAfter = [this](double absSec)
+        {
+            const auto& ruler = timelineView.getRuler();
+            const int bar = ruler.barAtTime(absSec);
+            const double start = ruler.barStartSecs(bar);
+            return (absSec - start < 1e-6) ? start : ruler.barStartSecs(bar + 1);
+        };
         ed->onFollowToggled = [this](bool v)
         {
             appPrefs.midiPagingEnabled = v;

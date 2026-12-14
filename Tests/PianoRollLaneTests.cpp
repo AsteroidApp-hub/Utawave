@@ -501,6 +501,20 @@ public:
                    "clip auto-extends to next bar boundary (2.0 -> 4.0)");
         }
 
+        // 複製の自動延長はタイムラインの小節境界に合わせる (3/4 @120bpm = 1.5s/小節。
+        // 旧実装は 4/4 固定で数え、3/4 の曲では小節の途中で止まっていた)
+        {
+            MidiClip clip(0.0, 1.5);
+            putNote(clip, 65, 1.0, 0.75);     // 複製 [1.75, 2.5] は末尾 1.5 を越える
+            PianoRollEditor ed(clip, 120.0);
+            ed.barBoundaryAtOrAfter = [](double abs) { return std::ceil(abs / 1.5 - 1e-9) * 1.5; };
+            ed.setSize(900, 520);
+            ed.keyPressed(cmdA);
+            ed.duplicateSelected();
+            expect(std::abs(clip.getDuration() - 3.0) < 1e-9,
+                   "clip auto-extends to the timeline's bar boundary (3/4: 1.5 -> 3.0)");
+        }
+
         // 複製 (実アプリ経路 = 外部 UndoManager + callAsync コミット + reload):
         // コミットが発火しても複製の長さが保たれ、選択も消えないこと
         {

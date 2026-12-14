@@ -1681,9 +1681,15 @@ void PianoRollEditor::extendClipToFit(double noteEndSec)
 {
     const double clipLen = clip.getDuration();
     if (clipLen <= 0.0 || noteEndSec <= clipLen + 1e-9) return;
-    const double barSecs = 4.0 * 60.0 / juce::jmax(1.0, bpm);
     const double absEnd  = clip.getStartPosition() + noteEndSec;
-    const double newDur  = std::ceil(absEnd / barSecs - 1e-9) * barSecs - clip.getStartPosition();
+    double newDur;
+    if (barBoundaryAtOrAfter)
+        newDur = barBoundaryAtOrAfter(absEnd) - clip.getStartPosition();
+    else
+    {
+        const double barSecs = 4.0 * 60.0 / juce::jmax(1.0, bpm);
+        newDur = std::ceil(absEnd / barSecs - 1e-9) * barSecs - clip.getStartPosition();
+    }
     clip.setDuration(juce::jmax(newDur, clipLen));
 }
 

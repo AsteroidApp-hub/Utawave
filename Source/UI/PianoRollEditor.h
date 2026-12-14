@@ -55,6 +55,9 @@ public:
     // FOLLOW ボタンでユーザーが追従を切替えたときの通知。
     // MainComponent がアプリ設定 (midiPagingEnabled) へ書き戻して永続化する。
     std::function<void(bool)> onFollowToggled;
+    // 絶対時刻 absSec を含む小節の次の小節頭 (absSec が小節頭ちょうどならそれ自身) を返す。
+    // 未設定なら 4/4・一定テンポで数える (途中の拍子/テンポ変更はタイムラインのルーラーで解決する)
+    std::function<double(double /*absSec*/)> barBoundaryAtOrAfter;
 
     // ツールチップの表示 ON/OFF (アプリ設定 showTooltips から MainComponent が設定)。
     // ピアノロールは独立ウィンドウ (別ピア) のため、メイン画面の TooltipWindow では
