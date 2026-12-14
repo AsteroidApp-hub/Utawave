@@ -92,7 +92,8 @@ TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX,
         const int bottomY = lTop + (ref.laneIdx == 0
                                     ? juce::jmin(ref.track->getMainHeight(), ref.track->getTotalHeight())
                                     : ref.track->getLaneHeight()) - 2;
-        if (timeStretchEnabled && cw >= 24 && bottomY - clipTopY >= 24
+        // ARA 適用中はファイルを差し替える伸縮を出さない (キー変更と同じ。差し替えると ARA の修正が外れる)
+        if (timeStretchEnabled && ! ref.clip->getAra().isActive() && cw >= 24 && bottomY - clipTopY >= 24
             && mouseY >= bottomY - kStretchHitPx && mouseY <= bottomY + 1)
         {
             if (mouseX <= cx + 10)      return DragMode::StretchLeft;
