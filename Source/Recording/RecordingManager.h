@@ -26,6 +26,14 @@ public:
     // 残したテイクは Shift+↑ で採用できる)。ループ録音も最後のテイクの Lane 0 配置だけを省く
     void stopRecording(double endPositionSeconds, bool takesOnly = false);
     bool isRecording() const { return recording; }
+    // 録音中にループのラップで置いたテイク (停止前・Undo の「録音前」状態から除くため)
+    std::vector<class AudioClip*> getRealtimeClips() const
+    {
+        std::vector<class AudioClip*> out;
+        for (const auto& ar : activeRecordings)
+            out.insert(out.end(), ar.realtimeClips.begin(), ar.realtimeClips.end());
+        return out;
+    }
 
     // リテイク用: 進行中の録音を破棄する。writer を閉じ、リアルタイム配置済みの
     // テイククリップをレーンから外し (遅延破棄)、録音ファイルも削除する。

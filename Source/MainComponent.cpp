@@ -2347,6 +2347,30 @@ void MainComponent::stopRecording(bool takesOnly)
 
     double stopPos = audioEngine.getCurrentPositionSeconds();
     const bool hadAudioRecording = recordingMgr.isRecording();
+    // Undo の「録音前」を停止直前の状態で取り直す (ループのラップで置いたテイクは除く)。
+    // 録音中にクリップを消す/動かす等の編集をすると、それ自体が履歴に積まれているため、
+    // 開始時の状態を「録音前」にすると Undo でその編集前のクリップが作り直され、続けて
+    // 編集の Undo が同じクリップを戻して二重になる
+    {
+        const auto realtime = recordingMgr.getRealtimeClips();
+        auto captureLane = [&realtime](Lane* l)
+        {
+            std::vector<EditActions::LaneSnapshotAction::ClipSnap> snap;
+            if (l != nullptr)
+                for (auto& c : l->clips)
+                    if (std::find(realtime.begin(), realtime.end(), c.get()) == realtime.end())
+                        snap.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(c.get()));
+            return snap;
+        };
+        for (auto& ps : preRecSnaps)
+        {
+            if (ps.track == nullptr || trackManager.indexOf(ps.track) < 0) continue;
+            ps.lane0Snap = captureLane(ps.track->getLane(0));
+            ps.takeLaneSnaps.clear();
+            for (int li = 1; li < ps.track->getLaneCount(); ++li)
+                ps.takeLaneSnaps.push_back(captureLane(ps.track->getLane(li)));
+        }
+    }
     recordingMgr.stopRecording(stopPos, takesOnly);
     showRecordingProblemIfAny();
     // 入力がずっと無音だった (マイクの使用許可が無い / 入力の選択違い) 録音を知らせる
