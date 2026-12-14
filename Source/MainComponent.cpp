@@ -1543,6 +1543,14 @@ void MainComponent::updatePlayheadScrub (double timestampSec)
     if (! juce::Process::isForegroundProcess()) { stop(); return; }
     if (auto* f = juce::Component::getCurrentlyFocusedComponent())
         if (dynamic_cast<juce::TextEditor*> (f) != nullptr) { stop(); return; }
+    // メイン画面のウィンドウが前面のときだけ。プラグインの画面 (数値欄に「-6」と打つ等)・
+    // 歌詞パッド・ピアノロールで押した - / + で再生バーが動かないように
+    if (auto* peer = getPeer(); peer == nullptr || ! peer->isFocused()) { stop(); return; }
+    // Cmd / Option との組み合わせ (他のショートカット) では動かさない
+    {
+        const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+        if (mods.isCommandDown() || mods.isAltDown() || mods.isCtrlDown()) { stop(); return; }
+    }
 
     const bool fwd  = juce::KeyPress::isKeyCurrentlyDown (';')
                    || juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::numberPadAdd);
