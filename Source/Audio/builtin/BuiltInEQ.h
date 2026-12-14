@@ -53,7 +53,7 @@ private:
     Biquad hpf, low, loMid, mid, hiMid, air;
 
     // アナライザー用リングバッファ (audio thread が write、message thread が read)。
-    std::array<float, kAnalyzerSize> analyzerRing {};
+    std::array<std::atomic<float>, kAnalyzerSize> analyzerRing {};  // 表示用 (audio が書き画面が読む)
     std::atomic<int>  analyzerWritePos { 0 };
     std::atomic<bool> analyzerActive   { false };
 };

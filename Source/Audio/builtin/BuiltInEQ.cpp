@@ -76,7 +76,7 @@ void BuiltInEQ::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&
         const float* r = numCh > 1 ? buffer.getReadPointer(1) : l;
         for (int i = 0; i < n; ++i)
         {
-            analyzerRing[(size_t) pos] = 0.5f * (l[i] + r[i]);
+            analyzerRing[(size_t) pos].store(0.5f * (l[i] + r[i]), std::memory_order_relaxed);
             pos = (pos + 1) & (kAnalyzerSize - 1);
         }
         analyzerWritePos.store(pos, std::memory_order_relaxed);
@@ -108,7 +108,7 @@ int BuiltInEQ::readAnalyzerSamples(float* dest, int maxN) const
     {
         int idx = (start + i) % kAnalyzerSize;
         if (idx < 0) idx += kAnalyzerSize;
-        dest[i] = analyzerRing[(size_t) idx];
+        dest[i] = analyzerRing[(size_t) idx].load(std::memory_order_relaxed);
     }
     return count;
 }

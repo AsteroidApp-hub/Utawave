@@ -40,7 +40,7 @@ public:
 private:
     double sr { 48000.0 };
 
-    std::array<float, kAnalyzerSize> analyzerRing {};
+    std::array<std::atomic<float>, kAnalyzerSize> analyzerRing {};  // 表示用 (audio が書き画面が読む)
     std::atomic<int>  analyzerWritePos { 0 };
     std::atomic<bool> analyzerActive   { false };
     // 1 次の相補分割: hp = x - lp (lp は一極ローパス)。LP+HP=x を厳密に満たすので
