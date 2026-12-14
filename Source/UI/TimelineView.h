@@ -645,6 +645,8 @@ private:
     // newTransaction=false で直前のトランザクションへ合流 (複数トラックの一括削除を 1 Undo に)
     EditActions::MidiClipReplaceAction::NewMidiClip makeMidiPiece(const MidiClip* c, double pieceStart,
                                                                   double pieceEnd) const;
+    // c と重なる同じトラックの他の MIDI クリップの重なった部分を取り除く (直前のトランザクションへ合流)
+    void   replaceMidiUnderClip(MidiClip* c);
     void   carveMidiRange(Track* track, double a, double b, std::vector<MidiClip*>& removes,
                           std::vector<EditActions::MidiClipReplaceAction::NewMidiClip>& adds) const;
     void   pushMidiReplaceAction(Track* track,

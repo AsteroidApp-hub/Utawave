@@ -7,6 +7,7 @@
 // TimelineView.cpp が肥大化したため分割。
 
 #include "TimelineView.h"
+#include "../MIDI/MidiClipCarve.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
 #include "../Tracks/MidiClip.h"
@@ -1335,6 +1336,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
                         if (editChangeCb) editChangeCb();
                         repaint();
                     }));
+            replaceMidiUnderClip(clip);   // 重なった他のクリップの部分は置き換える
         }
         else if (editChangeCb) editChangeCb();
         return;
@@ -1357,7 +1359,12 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
             np.sequence = live->getSequence();
             selectedMidiClip = nullptr;        // live を指す選択を先に外す
             track->extractMidiClip(live);      // ライブ作成分を取り除き
-            pushMidiReplaceAction(track, {}, { std::move(np) });  // Undo 対応で作り直す
+            // 重なった既存クリップの部分は置き換え、Undo 対応で作り直す
+            std::vector<MidiClip*> removes;
+            std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
+            MidiClipCarve::carveRange(*track, np.startPos, np.startPos + np.duration, removes, adds);
+            adds.push_back(std::move(np));
+            pushMidiReplaceAction(track, std::move(removes), std::move(adds));
         }
         else if (editChangeCb) editChangeCb();
         return;
@@ -1377,6 +1384,7 @@ void TimelineView::mouseUp(const juce::MouseEvent&)
             undoManager->perform(new EditActions::MidiClipPropertyAction(
                 clip, oldStart, dur, newStart, dur,
                 [this] { if (editChangeCb) editChangeCb(); repaint(); }));
+            replaceMidiUnderClip(clip);   // 重なった他のクリップの部分は置き換える
         }
         else if (editChangeCb) editChangeCb();
         return;

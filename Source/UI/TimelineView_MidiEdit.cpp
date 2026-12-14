@@ -453,6 +453,23 @@ void TimelineView::duplicateSelectedMidiClips()
     }
 }
 
+void TimelineView::replaceMidiUnderClip(MidiClip* c)
+{
+    if (c == nullptr) return;
+    Track* track = nullptr;
+    for (int ti = 0; ti < trackManager.getTrackCount() && track == nullptr; ++ti)
+        if (auto* t = trackManager.getTrack(ti))
+            for (int ci = 0; ci < t->getMidiClipCount(); ++ci)
+                if (t->getMidiClip(ci) == c) { track = t; break; }
+    if (track == nullptr) return;
+    std::vector<MidiClip*> removes { c };   // c 自身は切り抜かない
+    std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
+    MidiClipCarve::carveRange(*track, c->getStartPosition(), c->getEndPosition(), removes, adds);
+    removes.erase(removes.begin());
+    if (! removes.empty())
+        pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
+}
+
 void TimelineView::carveMidiRange(Track* track, double a, double b,
                                   std::vector<MidiClip*>& removes,
                                   std::vector<EditActions::MidiClipReplaceAction::NewMidiClip>& adds) const
