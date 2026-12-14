@@ -285,7 +285,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
             loopStartSecs = s;
             loopEndSecs   = e;
             timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-            audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+            applyLoopRange();
         }
         return true;
     }

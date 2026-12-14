@@ -445,7 +445,7 @@ MainComponent::MainComponent()
         if (loopEndSecs <= loopStartSecs) loopEndSecs = loopStartSecs + 1.0;
         loopActive = true;
         timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+        applyLoopRange();
     };
     ruler.onSetLoopEnd = [this](double t)
     {
@@ -454,7 +454,7 @@ MainComponent::MainComponent()
         if (loopEndSecs < loopStartSecs) std::swap(loopStartSecs, loopEndSecs);
         loopActive = true;
         timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+        applyLoopRange();
     };
     ruler.onSetLoopRange = [this](double s, double e)
     {
@@ -464,7 +464,7 @@ MainComponent::MainComponent()
         loopStartSecs = s;
         loopEndSecs   = e;
         timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+        applyLoopRange();
     };
 
     // ドラッグ&ドロップ: 複数ファイルも 1 つの「インポート中…」ウィンドウでまとめて変換 → 配置する。
@@ -536,14 +536,14 @@ MainComponent::MainComponent()
             loopStartSecs = st;
             loopEndSecs   = en;
             timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-            audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+            applyLoopRange();
         };
         r.enableLoop = [this](bool on)
         {
             if (! isPluginEditorWindowActive() || isRecording) return;
             loopActive = on && (loopEndSecs > loopStartSecs + 0.001);
             timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-            audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+            applyLoopRange();
             toolbar.setLoopActive(loopActive);
         };
         araHost.setTransportRequests(std::move(r));
@@ -638,7 +638,7 @@ MainComponent::MainComponent()
         if (isRecording) { toolbar.setLoopActive(loopActive); return; }
         loopActive = v && (loopEndSecs > loopStartSecs + 0.001);
         timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+        applyLoopRange();
         toolbar.setLoopActive(loopActive);
     };
     toolbar.onToolModeChanged = [this](int mode)
@@ -864,7 +864,7 @@ MainComponent::MainComponent()
         loopStartSecs = 0.0;
         loopEndSecs   = 0.0;
         timelineView.setRulerRange(0.0, 0.0, false);
-        audioEngine.setLoopRange(0.0, 0.0, false);
+        applyLoopRange();
         toolbar.setLoopActive(false);   // LOOP ボタンが点いたまま残らないように
     };
     ruler.onClearMarkers = [this]

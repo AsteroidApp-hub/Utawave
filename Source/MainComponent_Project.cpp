@@ -452,6 +452,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     audioEngine.setMetronomeBpm(bpm);
     audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
     audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+    loopRefStart = loopStartSecs; loopRefEnd = loopEndSecs; loopRefActive = loopActive;
     audioEngine.setAppSettings(appSettings);
     toolbar.setLoopActive(loopActive);
     toolbar.setCountInBars(appSettings.countInBars);

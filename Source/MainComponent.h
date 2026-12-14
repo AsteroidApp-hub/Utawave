@@ -679,6 +679,16 @@ private:
     double loopStartSecs { 0.0 };
     double loopEndSecs   { 0.0 };
     bool   loopActive    { false };
+    // 最後にエンジンへ渡したループ (ルーラー範囲) 。保存される設定なので、変わった時だけ未保存にする
+    double loopRefStart { 0.0 }, loopRefEnd { 0.0 };
+    bool   loopRefActive { false };
+    void   applyLoopRange()
+    {
+        audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
+        if (loopStartSecs != loopRefStart || loopEndSecs != loopRefEnd || loopActive != loopRefActive)
+            markProjectDirty();
+        loopRefStart = loopStartSecs; loopRefEnd = loopEndSecs; loopRefActive = loopActive;
+    }
     int    lastLoopWrapCount { 0 };
 
     // アイドル時にメーター計算をスキップするためのカウンタ (猶予 tick を数える)
