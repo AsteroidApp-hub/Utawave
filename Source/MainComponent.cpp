@@ -114,12 +114,14 @@ MainComponent::MainComponent()
 
     toolbar.onClipGainChanged = [this](bool v)
     {
+        if (appSettings.showClipGain != v) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.showClipGain = v;
         timelineView.setAppSettings(appSettings);
         timelineView.repaint();
     };
     toolbar.onSnapModeSelected = [this](int mode)
     {
+        if (appSettings.snapMode != (SnapMode) mode) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.snapMode = (SnapMode)mode;
         timelineView.setAppSettings(appSettings);
         syncSnapLabelToSettings();
@@ -640,6 +642,7 @@ MainComponent::MainComponent()
     };
     toolbar.onToolModeChanged = [this](int mode)
     {
+        if (appSettings.toolMode != (ToolMode) mode) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.toolMode = (ToolMode)mode;
         timelineView.setAppSettings(appSettings);
         toolbar.setToolMode(mode);
@@ -664,6 +667,7 @@ MainComponent::MainComponent()
     };
 
     toolbar.onCountInChanged = [this](int bars) {
+        if (appSettings.countInBars != bars) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.countInBars = bars;
         // 排他: カウントインを設定したらプリロールはオフ
         if (bars > 0)
@@ -675,6 +679,7 @@ MainComponent::MainComponent()
     };
 
     toolbar.onPreRollChanged = [this](double secs) {
+        if (appSettings.preRollSecs != secs) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.preRollSecs = secs;
         // 排他: プリロールを設定したらカウントインはオフ
         if (secs >= 0.5)
