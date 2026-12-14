@@ -596,6 +596,7 @@ MainComponent::MainComponent()
 
     timelineView.onApplyDetectedBpm = [this](double newBpm)
     {
+        if (isRecording) { showTempoLockedMessage(); return; }
         auto before = captureMusicState();
         bpm = newBpm;
         appSettings.initialBpm = newBpm;
@@ -650,6 +651,8 @@ MainComponent::MainComponent()
 
     toolbar.onBpmChanged = [this](double newBpm)
     {
+        // 録音中はテンポを変えない (ユーザー決定 2026-12)。編集欄/タップの表示を元へ戻す
+        if (isRecording) { toolbar.setBpm(bpm); showTempoLockedMessage(); return; }
         auto before = captureMusicState();
         bpm = newBpm;
         appSettings.initialBpm = newBpm;
@@ -872,6 +875,7 @@ MainComponent::MainComponent()
     };
 
     ruler.onSnapTimeForBpm = [this](double t) { return timelineView.snapTimePublic(t); };
+    ruler.isTempoLocked = [this] { return isRecording; };
 
     ruler.onBpmChangesUpdated = [this](const std::vector<BpmChange>& list) {
         appSettings.bpmChanges = list;
@@ -890,6 +894,7 @@ MainComponent::MainComponent()
 
     ruler.onEditBpm = [this](double clickedTime)
     {
+        if (isRecording) { showTempoLockedMessage(); return; }
         // 既存の BPM 変更点があれば編集、なければ新規挿入
         double curBpm = appSettings.bpmAtTime(clickedTime);
         // 厳密一致でなくても近傍の既存変更（±1ms）を編集対象に
@@ -1001,6 +1006,7 @@ MainComponent::MainComponent()
 
     ruler.onEditMeter = [this](int clickedBar)
     {
+        if (isRecording) { showTempoLockedMessage(); return; }
         // 拍子設定: クリックした小節 + 分子/分母 + 挿入
         int curN = appSettings.meterNumerator, curD = appSettings.meterDenominator;
         // 既にこの小節に変更が入っていれば、その拍子を初期値に

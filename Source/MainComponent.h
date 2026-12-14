@@ -557,6 +557,8 @@ private:
     bool saveProjectTo(const juce::File& f, bool announce = true);
     // 未保存変更の追跡
     void markProjectDirty()  { projectDirty = true; }
+    // 録音中にテンポ/拍子を変えようとした時の案内 (録音中は変えない・ユーザー決定 2026-12)
+    void showTempoLockedMessage() { statusBar.setMessage(tr(u8"録音中はテンポと拍子を変更できません"), 3000); }
     // ピアノロールで編集した (再生中は 20Hz の定期処理でまとめて再生用のデータを作り直す。
     // ノートのドラッグごとに作り直すと重いため)
     bool midiEditedSincePlay { false };

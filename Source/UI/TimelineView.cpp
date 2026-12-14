@@ -208,6 +208,7 @@ void TimelineRuler::mouseDown(const juce::MouseEvent& e)
     if (e.y >= 16 && e.y < 30)
     {
         int hit = hitTestBpmMarker(e.x, e.y);
+        if ((hit >= 0 || e.mods.isCommandDown()) && tempoLocked()) return;   // 録音中は変えない
         if (hit >= 0 && !e.mods.isCommandDown() && !e.mods.isRightButtonDown())
         {
             draggingBpmIdx = hit;
@@ -229,6 +230,7 @@ void TimelineRuler::mouseDown(const juce::MouseEvent& e)
     if (e.y >= 30 && e.y < 44)
     {
         int hit = hitTestMeterMarker(e.x, e.y);
+        if ((hit >= 0 || e.mods.isCommandDown()) && tempoLocked()) return;   // 録音中は変えない
         if (hit >= 0 && !e.mods.isCommandDown() && !e.mods.isRightButtonDown())
         {
             draggingMeterIdx = hit;
@@ -294,10 +296,10 @@ void TimelineRuler::showRulerContextMenuAt(int mx, int my)
     if (hitBpmR >= 0)
     {
         juce::PopupMenu m;
-        m.addItem(1, tr(u8"このテンポ変更を削除"));
+        m.addItem(1, tr(u8"このテンポ変更を削除"), ! tempoLocked());
         m.showMenuAsync(juce::PopupMenu::Options(),
             [this, hitBpmR](int result) {
-                if (result == 1 && hitBpmR < (int)bpmChanges.size())
+                if (result == 1 && hitBpmR < (int)bpmChanges.size() && ! tempoLocked())
                 {
                     beginMusicEdit();
                     bpmChanges.erase(bpmChanges.begin() + hitBpmR);
@@ -313,10 +315,10 @@ void TimelineRuler::showRulerContextMenuAt(int mx, int my)
     if (hitMeterR >= 0)
     {
         juce::PopupMenu m;
-        m.addItem(1, tr(u8"この拍子変更を削除"));
+        m.addItem(1, tr(u8"この拍子変更を削除"), ! tempoLocked());
         m.showMenuAsync(juce::PopupMenu::Options(),
             [this, hitMeterR](int result) {
-                if (result == 1 && hitMeterR < (int)meterChanges.size())
+                if (result == 1 && hitMeterR < (int)meterChanges.size() && ! tempoLocked())
                 {
                     beginMusicEdit();
                     meterChanges.erase(meterChanges.begin() + hitMeterR);

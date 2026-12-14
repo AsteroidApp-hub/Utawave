@@ -141,6 +141,9 @@ public:
     // ドラッグでマーカー位置を更新（リストを更新して通知）
     std::function<void(const std::vector<BpmChange>&)>   onBpmChangesUpdated;
     std::function<void(const std::vector<MeterChange>&)> onMeterChangesUpdated;
+    // true を返す間 (録音中) はテンポ/拍子の追加・編集・ドラッグ・削除を受け付けない
+    std::function<bool()> isTempoLocked;
+    bool tempoLocked() const { return isTempoLocked && isTempoLocked(); }
 
     double getPixelsPerBeat() const   { return pixelsPerBeat; }
 
