@@ -58,6 +58,9 @@ double TimelineRuler::bpmAt(double t) const
 double TimelineRuler::barStartSecs(int bar1) const
 {
     if (bar1 <= 1) return 0.0;
+    // 小節ごとに数えるため、桁違いの小節番号 (書き出しの小節範囲の打ち間違い等) で固まらないよう
+    // barAtTime と同じ上限で止める
+    bar1 = juce::jmin(bar1, 100001);
     double t = 0.0;
     for (int b = 1; b < bar1; ++b)
     {

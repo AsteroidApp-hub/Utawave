@@ -676,8 +676,8 @@ bool ExportDialog::resolveRange(double& start, double& end) const
     }
     else if (rangeBarsBtn.getToggleState())
     {
-        const int sb = juce::jmax(1, barStartEditor.getText().getIntValue());
-        const int eb = juce::jmax(sb, barEndEditor.getText().getIntValue());
+        const int sb = juce::jlimit(1, 100000, barStartEditor.getText().getIntValue());
+        const int eb = juce::jlimit(sb, 100000, barEndEditor.getText().getIntValue());
         if (context.barToSec)
         {
             start = context.barToSec(sb);

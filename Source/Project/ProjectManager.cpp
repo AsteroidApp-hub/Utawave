@@ -548,7 +548,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
             for (auto* e : mch->getChildIterator())
             {
                 MeterChange mc;
-                mc.barIndex    = e->getIntAttribute("barIndex",    0);
+                mc.barIndex    = juce::jlimit(0, 100000, e->getIntAttribute("barIndex", 0));   // 小節の計算は 10 万小節で打ち切る
                 mc.numerator   = sanitiseMeter(e->getIntAttribute("numerator",   4));
                 mc.denominator = sanitiseMeter(e->getIntAttribute("denominator", 4));
                 s.appSettings->meterChanges.push_back(mc);
