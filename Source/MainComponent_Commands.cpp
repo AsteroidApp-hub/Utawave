@@ -169,7 +169,12 @@ bool MainComponent::perform(const InvocationInfo& info)
     {
         case cmdPlayPause: togglePlay();        return true;
         case cmdStop:      stopTransport();     return true;
-        case cmdRecord:    toggleRecord();      return true;
+        case cmdRecord:
+            // プラグインの画面で R を押しても録音しない (文字入力欄で打った R で録音が始まらないように)
+            if (info.invocationMethod == InvocationInfo::fromKeyPress && isPluginEditorWindowActive())
+                return false;
+            toggleRecord();
+            return true;
         case cmdExport:    showExportDialog();  return true;
         case cmdSave:      saveProject();       return true;
         case cmdOpen:      confirmCloseIfDirty([this] { openProject(); }); return true;

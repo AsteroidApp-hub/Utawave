@@ -1259,12 +1259,19 @@ MainComponent::MainComponent()
                     }
                     return false;
                 case 'r': case 'R':
+                    // プラグインの画面では効かせない (プリセット名などの文字入力欄で R を打つと録音が
+                    // 始まってしまうため・ユーザー決定 2026-12)。ダイアログ表示中も録音は始めない
+                    // (キーはそのまま画面側へ渡す)
+                    if (isPluginEditorWindowActive()
+                        || juce::Component::getNumCurrentlyModalComponents() > 0)
+                        return false;
                     // ドラッグ中の録音停止はクリップの上書き (トリム) でドラッグ中のクリップを消しうる
                     if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return mods == 0;
                     if (mods == 0) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->toggleRecord(); }); return true; }
                     return false;
                 case 'q': case 'Q':
-                    // リテイクは録音中のみ (録音中でなければキーを消費しない)
+                    // リテイクは録音中のみ (録音中でなければキーを消費しない)。ダイアログ表示中は効かせない
+                    if (juce::Component::getNumCurrentlyModalComponents() > 0) return false;
                     if (mods == 0 && isRecording && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
                     if (mods == 0 && isRecording)
                     { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->retakeRecording(); }); return true; }
