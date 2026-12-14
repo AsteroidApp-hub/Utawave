@@ -78,7 +78,10 @@ AppPreferences AppPreferences::load()
         p.showFolderPanRev   = xml->getBoolAttribute("showFolderPanRev", p.showFolderPanRev);
         p.showExportCompleteDialog = xml->getBoolAttribute("showExportCompleteDialog", p.showExportCompleteDialog);
         p.lastProjectSampleRate = finiteOr(xml->getDoubleAttribute("lastProjectSampleRate", p.lastProjectSampleRate), p.lastProjectSampleRate);
-        p.lastProjectBitDepth   = xml->getIntAttribute("lastProjectBitDepth", p.lastProjectBitDepth);
+        {
+            const int bd = xml->getIntAttribute("lastProjectBitDepth", p.lastProjectBitDepth);
+            if (bd == 16 || bd == 24 || bd == 32) p.lastProjectBitDepth = bd;
+        }
         p.lastProjectLocation   = xml->getStringAttribute("lastProjectLocation", p.lastProjectLocation);
         p.diskStreaming      = xml->getBoolAttribute("diskStreaming", p.diskStreaming);
         p.multicoreAudio     = xml->getBoolAttribute("multicoreAudio", p.multicoreAudio);

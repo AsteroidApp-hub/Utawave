@@ -384,6 +384,26 @@ public:
         expect(set.autoNormalizeOnImport == def.autoNormalizeOnImport, "autoNormalizeOnImport -> default (true)");
         expect(set.exportPeakGuard == def.exportPeakGuard, "exportPeakGuard -> default (true)");
         expect(set.returnToStartOnStop == def.returnToStartOnStop, "returnToStartOnStop -> default (true)");
+
+        // 16/24/32 以外のビット深度は既定へ (録音ファイルを作れなくなるため)
+        for (int bad : { 20, 0, -8, 64 })
+        {
+            juce::XmlElement root("UtawaveProject");
+            root.setAttribute("version", "1.0");
+            root.createNewChildElement("Settings")->setAttribute("projectBitDepth", bad);
+            root.writeTo(f);
+            set.projectBitDepth = 16;
+            expect(ProjectManager::load(f, s), "load bad bit depth");
+            expect(set.projectBitDepth == def.projectBitDepth, "bad projectBitDepth -> default");
+        }
+        {
+            juce::XmlElement root("UtawaveProject");
+            root.setAttribute("version", "1.0");
+            root.createNewChildElement("Settings")->setAttribute("projectBitDepth", 16);
+            root.writeTo(f);
+            expect(ProjectManager::load(f, s), "load 16 bit");
+            expect(set.projectBitDepth == 16, "valid projectBitDepth kept");
+        }
     }
 
     // ── 旧名 (Trakova) 時代のルートタグ互換 ──

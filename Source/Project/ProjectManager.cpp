@@ -603,7 +603,12 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
         s.appSettings->toolMode                 = enumAttr(settings, "toolMode", def.toolMode, (int) ToolMode::Both + 1);
         s.appSettings->resampleOutputBits       = settings->getIntAttribute("resampleOutputBits", def.resampleOutputBits);
         s.appSettings->projectSampleRate        = num(settings, "projectSampleRate", def.projectSampleRate, 8000.0, 768000.0);
-        s.appSettings->projectBitDepth          = settings->getIntAttribute("projectBitDepth", def.projectBitDepth);
+        {
+            // 16 / 24 / 32 以外 (壊れた/手で書き換えた .uta) だと録音ファイルを作れず、書き出しの
+            // ビット深度の選択も空になるため既定へ戻す
+            const int bd = settings->getIntAttribute("projectBitDepth", def.projectBitDepth);
+            s.appSettings->projectBitDepth = (bd == 16 || bd == 24 || bd == 32) ? bd : def.projectBitDepth;
+        }
         s.appSettings->masterInsertSlotsVisible = settings->getIntAttribute("masterInsertSlotsVisible", def.masterInsertSlotsVisible ? 1 : 0) != 0;
         s.appSettings->masterPanelCollapsed     = settings->getIntAttribute("masterPanelCollapsed", def.masterPanelCollapsed ? 1 : 0) != 0;
         s.appSettings->rulerTimeRowVisible      = settings->getIntAttribute("rulerTimeRowVisible", def.rulerTimeRowVisible ? 1 : 0) != 0;

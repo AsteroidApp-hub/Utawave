@@ -129,7 +129,10 @@ ExportDialog::ExportDialog(const Context& ctx) : context(ctx)
     bitDepthBox.addItem(tr(u8"16 bit"),       16);
     bitDepthBox.addItem(tr(u8"24 bit"),       24);
     bitDepthBox.addItem(tr(u8"32 bit float"), 32);
-    bitDepthBox.setSelectedId(juce::jmax(16, context.projectBits), juce::dontSendNotification);
+    {
+        const int pb = context.projectBits;
+        bitDepthBox.setSelectedId((pb == 16 || pb == 24 || pb == 32) ? pb : 24, juce::dontSendNotification);
+    }
     addAndMakeVisible(bitDepthBox);
 
     ditherBtn.setToggleState(true, juce::dontSendNotification);
