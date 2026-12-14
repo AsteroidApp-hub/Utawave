@@ -35,14 +35,14 @@ Track* TrackManager::addTrack(const juce::String& name, bool stereo, int insertA
         // 既存トラックを走査して "Track N" の最大 N + 1 を採番
         // (セッション横断のカウンタを持たないので、プロジェクトを開き直しても
         //  常に矛盾の無い番号が振られる)
-        int maxN = 0;
+        juce::int64 maxN = 0;   // 名前の番号が int を超えていても ("Track 9999999999") 次の番号で桁あふれしない
         for (auto& t : tracks)
         {
             const auto& tn = t->getName();
             if (tn.startsWith("Track "))
             {
-                const int v = tn.substring(6).getIntValue();
-                if (v > maxN) maxN = v;
+                const juce::int64 v = tn.substring(6).getLargeIntValue();
+                if (v > maxN && v < (juce::int64) 1 << 60) maxN = v;
             }
         }
         n = "Track " + juce::String(maxN + 1);
@@ -104,14 +104,14 @@ bool TrackManager::hasMidiTrack() const
 Track* TrackManager::addFolderTrack(int insertAfter)
 {
     // "Folder N" 採番 (addTrack の "Track N" と同じ方式)
-    int maxN = 0;
+    juce::int64 maxN = 0;   // 名前の番号が int を超えていても ("Track 9999999999") 次の番号で桁あふれしない
     for (auto& t : tracks)
     {
         const auto& tn = t->getName();
         if (tn.startsWith("Folder "))
         {
-            const int v = tn.substring(7).getIntValue();
-            if (v > maxN) maxN = v;
+            const juce::int64 v = tn.substring(7).getLargeIntValue();
+            if (v > maxN && v < (juce::int64) 1 << 60) maxN = v;
         }
     }
     auto track = std::make_unique<Track>("Folder " + juce::String(maxN + 1),
@@ -142,14 +142,14 @@ bool TrackManager::hasFolderTrack() const
 Track* TrackManager::addAppCaptureTrack(int insertAfter)
 {
     // "App N" 採番 (addFolderTrack の "Folder N" と同じ方式)
-    int maxN = 0;
+    juce::int64 maxN = 0;   // 名前の番号が int を超えていても ("Track 9999999999") 次の番号で桁あふれしない
     for (auto& t : tracks)
     {
         const auto& tn = t->getName();
         if (tn.startsWith("App "))
         {
-            const int v = tn.substring(4).getIntValue();
-            if (v > maxN) maxN = v;
+            const juce::int64 v = tn.substring(4).getLargeIntValue();
+            if (v > maxN && v < (juce::int64) 1 << 60) maxN = v;
         }
     }
     auto track = std::make_unique<Track>("App " + juce::String(maxN + 1),
