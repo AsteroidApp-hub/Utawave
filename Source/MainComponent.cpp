@@ -399,6 +399,7 @@ MainComponent::MainComponent()
     trackHeaderPanel.setRulerHeight(ruler.getDesiredHeight());
     ruler.onTimeRowVisibilityChanged = [this](bool v)
     {
+        if (appSettings.rulerTimeRowVisible != v) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.rulerTimeRowVisible = v;
         timelineView.resized();
         timelineView.repaint();
@@ -406,6 +407,7 @@ MainComponent::MainComponent()
     };
     ruler.onBarsRowVisibilityChanged = [this](bool v)
     {
+        if (appSettings.rulerBarsRowVisible != v) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.rulerBarsRowVisible = v;
         timelineView.resized();
         timelineView.repaint();
@@ -431,6 +433,7 @@ MainComponent::MainComponent()
     ruler.onSnapTime = [this](double t) { return timelineView.snapTimePublic(t); };
     ruler.onToggleMarkerColors = [this](bool v)
     {
+        if (appSettings.useMarkerColors != v) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.useMarkerColors = v;
         timelineView.setAppSettings(appSettings);
     };
