@@ -61,6 +61,8 @@ public:
     // 同じトラックでこのクリップの後ろにある MIDI クリップの開始 (絶対時刻)。自動延長はここで
     // 止める (重なると両方のノートが鳴るため・ユーザー決定 2026-12)。無ければ +inf
     std::function<double()> nextClipStartAbs;
+    // プロジェクトのテンポ変更を反映する (開いた時のテンポのままだとグリッド/スナップ/ステップ長がずれる)
+    void setBpm(double newBpm) { if (newBpm > 0.0 && newBpm != bpm) { bpm = newBpm; repaint(); } }
 
     // ツールチップの表示 ON/OFF (アプリ設定 showTooltips から MainComponent が設定)。
     // ピアノロールは独立ウィンドウ (別ピア) のため、メイン画面の TooltipWindow では
