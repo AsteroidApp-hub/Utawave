@@ -376,6 +376,7 @@ private:
     juce::CriticalSection midiCaptureLock;         // MIDI スレッド / message スレッド間
     std::vector<juce::MidiMessage> capturedMidi;   // タイムスタンプ = タイムライン秒
     double midiCaptureStartPos { 0.0 };            // R 押下位置 (リテイクの戻り先)
+    std::vector<Track*> midiCaptureTracks;          // 録音開始時に Rec アームされていた MIDI トラック (配置先)
     bool beginMidiCapture(double recStart);        // アーム済み MIDI トラックが無ければ false
     // discard=true はテイクを捨てる (Q リテイク)。配置は Rec アーム済みの全 MIDI トラックへ
     void finalizeMidiRecording(double stopPos, bool discard);

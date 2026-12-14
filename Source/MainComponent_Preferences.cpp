@@ -1383,6 +1383,10 @@ void MainComponent::updateLiveMidiTarget()
     }
     // Rec アーム済みの MIDI トラックがあればそこを優先する (録音先とモニタ音源を一致させる。
     // アーム = 「このトラックを弾く」意思表示なので、選択がどこにあっても鳴らす)
+    // MIDI 録音中は録音開始時に決めた配置先を鳴らす (録音中にアームを変えても録音先は変わらない)
+    if (target < 0 && midiCaptureActive.load())
+        for (auto* t : midiCaptureTracks)
+            if (const int ti = trackManager.indexOf(t); ti >= 0) { target = ti; break; }
     if (target < 0)
         for (int i = 0; i < trackManager.getTrackCount(); ++i)
             if (auto* t = trackManager.getTrack(i);

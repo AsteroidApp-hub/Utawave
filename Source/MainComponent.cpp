@@ -2492,16 +2492,15 @@ void MainComponent::stopRecording(bool takesOnly)
 // ここでは開始条件の判定とバッファの初期化だけを行う
 bool MainComponent::beginMidiCapture(double recStart)
 {
+    midiCaptureTracks.clear();
     if (midiKeyboardInput == nullptr) return false;
-    bool anyArmedMidi = false;
+    // 配置先は開始時のアームで決める (音声の録音と同じ。録音中にアームを外しても
+    // 演奏が消えず、録音中にアームしたトラックへ途中からの演奏が置かれない)
     for (int i = 0; i < trackManager.getTrackCount(); ++i)
         if (auto* t = trackManager.getTrack(i);
             t != nullptr && t->isMidiTrack() && !t->isClickTrack() && t->isRecArmed())
-        {
-            anyArmedMidi = true;
-            break;
-        }
-    if (!anyArmedMidi) return false;
+            midiCaptureTracks.push_back(t);
+    if (midiCaptureTracks.empty()) return false;
 
     {
         const juce::ScopedLock sl(midiCaptureLock);
@@ -2527,12 +2526,13 @@ void MainComponent::finalizeMidiRecording(double stopPos, bool discard)
         const juce::ScopedLock sl(midiCaptureLock);
         events.swap(capturedMidi);
     }
+    auto targets = std::move(midiCaptureTracks);
+    midiCaptureTracks.clear();
     if (discard || events.empty()) return;
 
-    for (int i = 0; i < trackManager.getTrackCount(); ++i)
+    for (auto* t : targets)
     {
-        auto* t = trackManager.getTrack(i);
-        if (t == nullptr || !t->isMidiTrack() || t->isClickTrack() || !t->isRecArmed()) continue;
+        if (t == nullptr || trackManager.indexOf(t) < 0 || !t->isMidiTrack()) continue;
         timelineView.placeRecordedMidiClip(t, events, stopPos);
     }
 }
