@@ -2682,7 +2682,7 @@ void PianoRollEditor::beginCtrlValueEdit(juce::Point<int> pos)
 void PianoRollEditor::applyCtrlValueEdit(const juce::String& text)
 {
     if (text.trim().isEmpty()) return;
-    const int raw = text.getIntValue();
+    const int raw = juce::jlimit(-100000, 100000, text.getIntValue());   // 桁違いの入力で + 8192 が桁あふれしない
     // ピッチベンドは ±8192 の符号付き入力 → 内部値 0..16383 へ (それ以外は 0..127)
     const int value = (ctrlLane == CtrlLane::PitchBend)
         ? juce::jlimit(0, 16383, raw + 8192)
