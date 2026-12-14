@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
+#include <atomic>
 #include <JuceHeader.h>
 #include <memory>
 
@@ -126,7 +127,7 @@ public:
     double               getStartPosition() const { return startPosition; }
     double               getDuration()      const { return duration; }
     double               getEndPosition()   const { return startPosition + duration; }
-    float                getGain()          const { return gain; }
+    float                getGain()          const { return gain.load(std::memory_order_relaxed); }
     const juce::String&  getName()          const { return name; }
     juce::Colour         getColour()        const { return colour; }
     juce::AudioThumbnail& getThumbnail()          { return *thumbnail; }
@@ -195,7 +196,7 @@ public:
         fadeInSecs  = juce::jmin(fadeInSecs,  duration * 0.5);
         fadeOutSecs = juce::jmin(fadeOutSecs, duration * 0.5);
     }
-    void setGain(float g)               { gain = g; }
+    void setGain(float g)               { gain.store(g, std::memory_order_relaxed); }
     void setName(const juce::String& n) { name = n; }
     void setColour(juce::Colour c)      { colour = c; customColour = true; }
     // ファイルパスを変更（プロジェクト Audio フォルダへの移行用）。サムネイル再読込も行う
@@ -225,10 +226,10 @@ public:
     void   setFileOffset(double offset) { fileOffset = juce::jmax(0.0, offset); }
 
     // フェードカーブ
-    FadeCurve getFadeInCurve()  const { return fadeInCurve; }
-    FadeCurve getFadeOutCurve() const { return fadeOutCurve; }
-    void setFadeInCurve(FadeCurve c)  { fadeInCurve  = c; }
-    void setFadeOutCurve(FadeCurve c) { fadeOutCurve = c; }
+    FadeCurve getFadeInCurve()  const { return fadeInCurve.load(std::memory_order_relaxed); }
+    FadeCurve getFadeOutCurve() const { return fadeOutCurve.load(std::memory_order_relaxed); }
+    void setFadeInCurve(FadeCurve c)  { fadeInCurve.store(c, std::memory_order_relaxed); }
+    void setFadeOutCurve(FadeCurve c) { fadeOutCurve.store(c, std::memory_order_relaxed); }
 
     // 0.0〜1.0 の進行度から実際のゲインを返す（フェードイン用：0で無音、1で最大）
     static float applyFadeCurve(float t, FadeCurve curve)
@@ -290,15 +291,16 @@ private:
     juce::File           file;
     double               startPosition { 0.0 };
     double               duration      { 0.0 };
-    float                gain          { 1.0f };
+    // gain とフェードカーブは再生中に音声処理側が直接読むため atomic (編集中のデータ競合防止)
+    std::atomic<float>   gain          { 1.0f };
     juce::String         name;
     juce::Colour         colour        { juce::Colour(0xff3a6ea5) };
     bool                 customColour  { false };
     double fadeInSecs  { 0.010 };  // プチノイズ防止用デフォルト 10ms
     double fadeOutSecs { 0.010 };
     double fileOffset  { 0.0 };  // ファイル内の開始オフセット（秒）
-    FadeCurve fadeInCurve  { FadeCurve::Linear };
-    FadeCurve fadeOutCurve { FadeCurve::Linear };
+    std::atomic<FadeCurve> fadeInCurve  { FadeCurve::Linear };
+    std::atomic<FadeCurve> fadeOutCurve { FadeCurve::Linear };
 
     std::vector<GainPoint> gainPoints;  // クリップゲインエンベロープ
     ClipStretch stretch;
