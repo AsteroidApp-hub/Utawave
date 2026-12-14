@@ -596,6 +596,7 @@ private:
     // 内部状態（オーディオスレッドのみ）
     static constexpr int kClickUnset = std::numeric_limits<int>::min();   // 次のブロックで位置から決め直す
     int    clickLastBeatInt { kClickUnset };
+    std::atomic<bool> clickResetPending { false };  // stop() (画面側) からの拍カウントのリセット依頼
     double clickLastRateMul { 1.0 };  // 直前ブロックで使った rateMul（変化検出用）
     double clickEnvelope    { 0.0 };
     double clickPhase       { 0.0 };
@@ -890,7 +891,7 @@ private:
     };
     bool   midiFlushOnPlay { true };     // 再生開始時に、前回の再生で鳴り残った音を止める
     bool   midiFlushLiveChain { false }; // 停止した時に、ライブ演奏先の音源の音を止める
-    double lastBlockPosEnd { -1.0 };  // 不連続検知用
+    std::atomic<double> lastBlockPosEnd { -1.0 };  // 不連続検知用 (再生中の作り直しで画面側も -1 を書く)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)
 };

@@ -624,7 +624,7 @@ void AudioEngine::play()
 void AudioEngine::stop()
 {
     playing.store(false);
-    clickLastBeatInt = kClickUnset;  // メトロノームの拍カウントリセット
+    clickResetPending.store(true, std::memory_order_relaxed);  // メトロノームの拍カウントリセット (audio 側で反映)
     // 全 synth に「全ノートオフ」をキュー経由で送信し、stuck note を防ぐ。
     // trackIdx < 0 = 現スナップショットの全 synth が対象 (audio thread が解釈)。
     {
@@ -1091,7 +1091,7 @@ void AudioEngine::preparePlayback(TrackManager& tm)
             }
             snap->synths[(size_t)mp.trackIdx] = std::move(syn);
         }
-        lastBlockPosEnd = -1.0;
+        lastBlockPosEnd.store(-1.0, std::memory_order_relaxed);
 
         const int nTracks = tm.getTrackCount();
         if (nTracks > 0)
@@ -3465,17 +3465,18 @@ void AudioEngine::processAudioSegment(
         bool needsStateRefresh = false;
         bool flushNotes = midiFlushOnPlay;
         midiFlushOnPlay = false;
-        if (lastBlockPosEnd < 0.0 || flushNotes)
+        const double prevBlockEnd = lastBlockPosEnd.load(std::memory_order_relaxed);
+        if (prevBlockEnd < 0.0 || flushNotes)
         {
             needsStateRefresh = true;   // 初回再生 or stop 後再生
         }
-        else if (std::abs(posStart - lastBlockPosEnd) > 0.001)
+        else if (std::abs(posStart - prevBlockEnd) > 0.001)
         {
             needsStateRefresh = true;
             flushNotes = true;          // seek / ループの折り返し: 鳴っている音は止める
             for (auto& s : snap->synths) if (s) s->allNotesOff();
         }
-        lastBlockPosEnd = posStart + blockDur;
+        lastBlockPosEnd.store(posStart + blockDur, std::memory_order_relaxed);
 
         const double posEnd = posStart + blockDur;
         for (auto& mp : snap->midi)
@@ -3833,6 +3834,9 @@ void AudioEngine::processAudioSegment(
         double beatsAtBlockStart = appCfg->bpmChanges.empty()
                                    ? posStart * bps
                                    : appCfg->beatsAtTime(posStart);
+
+        if (clickResetPending.exchange(false, std::memory_order_relaxed))
+            clickLastBeatInt = kClickUnset;
 
         // レート変化 or BPM変更で累積ビートが巻き戻ったら再同期
         int subBeatIntAtStart = (int)std::floor(beatsAtBlockStart * rateMul);
