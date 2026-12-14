@@ -470,6 +470,9 @@ void MainComponent::MidiKeyboardCallback::handleIncomingMidiMessage(
 // ステップ入力が有効な開いているピアノロールへ MIDI キーボードのノートを渡す (先頭 1 枚のみ)
 void MainComponent::dispatchStepInputNote(int note, float velocity, bool isOn)
 {
+    // 書き出し等の処理中は置かない (書き出しスレッドが読んでいる MIDI クリップを書き換えない)。
+    // 離した鍵は通す (押下中の集合から外さないとカーソルが進まなくなる)
+    if (isOn && isModalTaskBusy()) return;
     for (auto* w : pianoRollWindows)
         if (w != nullptr)
             if (auto* ed = w->getEditor())
