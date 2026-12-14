@@ -113,6 +113,7 @@ public:
         testImporterChannelSplit();
         testImporterMissingFile();
         testHasMidiTrackPredicate();
+        testApplyTempoMeterAt();
     }
 
     // ── 1. 基本ノートの往復 (ピッチ / 位置 / 尺 / ベロシティ) ──
@@ -801,6 +802,45 @@ public:
         auto imp = MidiImporter::load(outFile("does_not_exist.mid"));
         expect(!imp.ok, "import reports failure");
         expect(imp.error.isNotEmpty(), "error message present");
+    }
+
+    // 「再生位置に配置」でテンポ/拍子もノートと同じだけずらす (曲頭基準のままだとずれる)
+    void testApplyTempoMeterAt()
+    {
+        beginTest("applyTempoMeterToSettingsAt shifts the imported tempo/meter map to the placement");
+        MidiImporter::ImportResult r;
+        r.initialBpm = 90.0;
+        r.meterNumerator = 3; r.meterDenominator = 4;
+        r.tempoChanges = { { 4.0, 150.0 } };
+        r.meterChanges = { { 2, { 6, 8 } } };
+
+        AppSettings s;
+        s.initialBpm = 120.0;                  // 4/4 @120: 1 小節 = 2 秒
+        s.bpmChanges = { { 10.0, 80.0 } };     // 置く位置より後ろの変化は置き換わる
+        MidiImporter::applyTempoMeterToSettingsAt(r, s, 8.0);   // 8 秒 = 5 小節目の頭
+        expectWithinAbsoluteError(s.initialBpm, 120.0, 1e-9, "project tempo before the placement is kept");
+        expectEquals(s.meterNumerator, 4, "project meter before the placement is kept");
+        expectEquals((int) s.bpmChanges.size(), 2, "imported initial tempo + one change");
+        if (s.bpmChanges.size() == 2)
+        {
+            expectWithinAbsoluteError(s.bpmChanges[0].timeSec, 8.0, 1e-9, "imported tempo starts at the placement");
+            expectWithinAbsoluteError(s.bpmChanges[0].bpm, 90.0, 1e-9);
+            expectWithinAbsoluteError(s.bpmChanges[1].timeSec, 12.0, 1e-9, "tempo change shifted by the placement");
+            expectWithinAbsoluteError(s.bpmChanges[1].bpm, 150.0, 1e-9);
+        }
+        expectEquals((int) s.meterChanges.size(), 2, "imported initial meter + one change");
+        if (s.meterChanges.size() == 2)
+        {
+            expectEquals(s.meterChanges[0].barIndex, 4, "imported meter starts at the bar of the placement");
+            expectEquals(s.meterChanges[0].numerator, 3);
+            expectEquals(s.meterChanges[1].barIndex, 6, "meter change shifted by the same bars");
+            expectEquals(s.meterChanges[1].numerator, 6);
+        }
+
+        AppSettings z;
+        MidiImporter::applyTempoMeterToSettingsAt(r, z, 0.0);
+        expectWithinAbsoluteError(z.initialBpm, 90.0, 1e-9, "placement at 0 behaves like before");
+        expectEquals(z.meterNumerator, 3);
     }
 
     // ── 15. MIDI 書き出しメニューの活性判定: TrackManager::hasMidiTrack() ──

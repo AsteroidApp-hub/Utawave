@@ -336,10 +336,13 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
             pushTrackAddUndo(track, /*newTransaction=*/false);
         }
 
-        if (r.importTempoMeter)
+        if (r.importTempoMeter && isRecording)
+            showTempoLockedMessage();   // 録音中はテンポ/拍子を変えない (ノートだけ取り込む)
+        else if (r.importTempoMeter)
         {
-            // 途中変化も含めて取り込む (純関数・MidiIoTests が検証)
-            MidiImporter::applyTempoMeterToSettings(*sharedResult, appSettings);
+            // 途中変化も含めて取り込む (純関数・MidiIoTests が検証)。再生位置に置く時は
+            // ノートと同じだけテンポ/拍子の変化もずらす (曲頭基準のままだとノートと合わない)
+            MidiImporter::applyTempoMeterToSettingsAt(*sharedResult, appSettings, placeAt);
             bpm = appSettings.initialBpm;
             toolbar.setBpm(bpm);
             timelineView.setBpm(bpm);
@@ -349,7 +352,11 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
         // 取り込んだマーカーは位置をそのまま保つ (GRID へスナップしない)。名前の入力欄も開かない
         // (手動追加用の addMarkerAtTime はスナップして 1 つごとに入力欄を開くため使わない)
         if (r.importMarkers)
-            timelineView.addMarkersNoEdit(sharedResult->markers);
+        {
+            auto shifted = sharedResult->markers;   // マーカーもノートと同じだけずらす
+            for (auto& mk : shifted) mk.first += placeAt;
+            timelineView.addMarkersNoEdit(shifted);
+        }
 
         // テンポ/拍子/マーカーの変化を同じトランザクションへ積む。SnapshotAction の
         // perform() が applyMusicState(after) を呼び、bpmChanges / meterChanges を

@@ -59,4 +59,39 @@ public:
         for (const auto& mc : r.meterChanges)
             s.meterChanges.push_back({ mc.first, mc.second.first, mc.second.second });
     }
+
+    // 「現在の再生位置に配置」用: MIDI のテンポ/拍子マップを placeAtSecs から始まるように
+    // 差し込む (ノートと同じだけずらす)。それより前のプロジェクトのテンポ/拍子はそのまま残し、
+    // placeAtSecs 以降にあった変化は MIDI のもので置き換える。拍子は placeAtSecs を含む小節から。
+    // placeAtSecs <= 0 は applyTempoMeterToSettings と同じ
+    static void applyTempoMeterToSettingsAt(const ImportResult& r, AppSettings& s, double placeAtSecs)
+    {
+        if (! (placeAtSecs > 1.0e-6)) { applyTempoMeterToSettings(r, s); return; }
+
+        int bar1 = 1, beat1 = 1;
+        s.barAndBeatAtTime(placeAtSecs, bar1, beat1);   // 置く位置より前のマップはこのまま使う
+        const int barOffset = juce::jmax(0, bar1 - 1);
+
+        std::vector<BpmChange> bpms;
+        for (const auto& b : s.bpmChanges)
+            if (b.timeSec < placeAtSecs - 1.0e-6) bpms.push_back(b);
+        bpms.push_back({ placeAtSecs, r.initialBpm });
+        for (const auto& tc : r.tempoChanges)
+            if (tc.first > 1.0e-6) bpms.push_back({ placeAtSecs + tc.first, tc.second });
+        s.bpmChanges = std::move(bpms);
+
+        std::vector<MeterChange> meters;
+        for (const auto& m : s.meterChanges)
+            if (m.barIndex < barOffset) meters.push_back(m);
+        if (barOffset == 0)
+        {
+            s.meterNumerator   = r.meterNumerator;
+            s.meterDenominator = r.meterDenominator;
+        }
+        else
+            meters.push_back({ barOffset, r.meterNumerator, r.meterDenominator });
+        for (const auto& mc : r.meterChanges)
+            if (mc.first > 0) meters.push_back({ barOffset + mc.first, mc.second.first, mc.second.second });
+        s.meterChanges = std::move(meters);
+    }
 };
