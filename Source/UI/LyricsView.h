@@ -6,7 +6,8 @@
 #include "../Localisation.h"
 
 // 歌詞表示ビュー: テキストをコピペで貼り付け、歌唱中に最前面の窓で読む用途。
-// 常に編集可能 (読み取り専用の表示モードへの切替は廃止)。文字サイズを − / ＋ で調整する。
+// 「ロック」ボタンで編集不可にできる (歌唱中に誤って消さないため。選択・コピーと文字サイズ変更は可)。
+// 文字サイズを − / ＋ で調整する。ロック状態と文字サイズはアプリ全体設定 (AppPreferences) に保存する。
 // テキストはプロジェクト (.uta) に保存され、文字サイズはアプリ全体設定 (AppPreferences) に保存される。
 // 歌詞が空のときは .txt ファイルのドラッグ&ドロップで読み込める (子の TextEditor は
 // FileDragAndDropTarget ではないため、JUCE が親の LyricsView へドロップをルーティングする)。
@@ -23,6 +24,8 @@ public:
     std::function<void(const juce::String&)> onTextChanged;
     // 文字サイズが変わったときの通知 (アプリ全体設定へ永続化)
     std::function<void(int)> onFontSizeChanged;
+    // ロックの ON/OFF が変わったときの通知 (アプリ全体設定へ永続化)
+    std::function<void(bool)> onLockChanged;
 
     LyricsView(const juce::String& initialText, int fontSize)
         : fontSize_(juce::jlimit(kMinFont, kMaxFont, fontSize))
@@ -54,12 +57,29 @@ public:
         fontUpButton.onClick   = [this] { changeFont(+kFontStep); };
         fontDownButton.setTooltip(tr(u8"文字を小さく"));
         fontUpButton.setTooltip(tr(u8"文字を大きく"));
+        lockButton.setClickingTogglesState(true);
+        lockButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff7a5acc));
+        lockButton.onClick = [this]
+        {
+            applyLock(lockButton.getToggleState());
+            if (onLockChanged) onLockChanged(locked_);
+        };
         addAndMakeVisible(loadButton);
+        addAndMakeVisible(lockButton);
         addAndMakeVisible(fontDownButton);
         addAndMakeVisible(fontUpButton);
 
         applyFont();
+        applyLock(false);
     }
+
+    // ロック状態を設定する (onLockChanged は発火しない。窓を開く時の復元用)
+    void setLocked(bool shouldLock)
+    {
+        lockButton.setToggleState(shouldLock, juce::dontSendNotification);
+        applyLock(shouldLock);
+    }
+    bool isLocked() const { return locked_; }
 
     juce::String getText() const { return editor.getText(); }
     // 別プロジェクトを開いた時の差し替え用 (onTextChanged を発火しない = 未保存扱いにしない)
@@ -92,6 +112,9 @@ public:
         fontUpButton.setBounds(bar.removeFromRight(44));
         bar.removeFromRight(4);
         fontDownButton.setBounds(bar.removeFromRight(44));
+        bar.removeFromRight(8);
+        const int lockW = juce::GlyphArrangement::getStringWidthInt(font, tr(u8"ロック中")) + 24;
+        lockButton.setBounds(bar.removeFromRight(juce::jmin(juce::jmax(64, lockW), juce::jmax(0, bar.getWidth()))));
 
         auto body = getLocalBounds();
         body.removeFromTop(kBarHeight);
@@ -101,6 +124,7 @@ public:
     // ── FileDragAndDropTarget: 歌詞が空のときだけ .txt の D&D を受ける ──
     bool isInterestedInFileDrag(const juce::StringArray& files) override
     {
+        if (locked_) return false;                         // ロック中は受けない
         if (editor.getText().isNotEmpty()) return false;   // 既に歌詞があるときは受けない
         return hasTextFile(files);
     }
@@ -144,7 +168,7 @@ private:
 
     void loadFromFile(const juce::File& file)
     {
-        if (! file.existsAsFile()) return;
+        if (locked_ || ! file.existsAsFile()) return;
         // 歌詞としてありえない大きさ (誤って選んだ別のファイル) は読まない (読み込みで固まらないように)
         if (file.getSize() > kMaxLyricsFileBytes)
         {
@@ -176,7 +200,7 @@ private:
 
     void replaceWithFile(const juce::File& file)
     {
-        if (! file.existsAsFile()) return;
+        if (locked_ || ! file.existsAsFile()) return;   // 確認ダイアログ中にロックされた場合も含む
         // loadFileAsString は BOM / UTF-8 / UTF-16 を判別して読む
         editor.setText(file.loadFileAsString(), true);   // sendNotification=true で onTextChanged を発火 (保存される)
         editor.moveCaretToTop(false);
@@ -198,8 +222,24 @@ private:
         editor.applyFontToAllText(juce::FontOptions((float) fontSize_));
     }
 
+    void applyLock(bool shouldLock)
+    {
+        locked_ = shouldLock;
+        editor.setReadOnly(locked_);          // 選択とコピーはできる
+        editor.setCaretVisible(! locked_);
+        loadButton.setEnabled(! locked_);
+        lockButton.setButtonText(locked_ ? tr(u8"ロック中") : tr(u8"ロック"));
+        lockButton.setTooltip(locked_ ? tr(u8"クリックでロックを解除して編集できるようにします")
+                                      : tr(u8"歌詞を編集できないようにロックします (誤って消さないため)"));
+        editor.setTextToShowWhenEmpty(locked_ ? tr(u8"ロック中です。歌詞を入れるにはロックを解除してください")
+                                              : tr(u8"ここにテキストファイル (.txt) をドラッグ & ドロップ、または「.txt を読み込む」から開きます"),
+                                      juce::Colours::white.withAlpha(0.35f));
+        if (dragHighlight_) { dragHighlight_ = false; repaint(); }
+    }
+
     void openFileToLoad()
     {
+        if (locked_) return;
         chooser = std::make_unique<juce::FileChooser>(
             tr(u8"歌詞テキストを読み込む"),
             juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
@@ -219,10 +259,12 @@ private:
 
     juce::TextEditor editor;
     juce::TextButton loadButton;
+    juce::TextButton lockButton;
     juce::TextButton fontDownButton, fontUpButton;
     std::unique_ptr<juce::FileChooser> chooser;
     int  fontSize_ { 16 };
     bool dragHighlight_ { false };
+    bool locked_ { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricsView)
 };

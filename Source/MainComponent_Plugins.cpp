@@ -390,6 +390,15 @@ void MainComponent::openLyricsWindow()
             appPrefs.lyricsFontSize = fontSize;
             appPrefs.save();
         });
+    if (auto* v = lyricsWindow->getView())
+    {
+        v->setLocked(appPrefs.lyricsLocked);
+        v->onLockChanged = [this](bool locked)
+        {
+            appPrefs.lyricsLocked = locked;
+            appPrefs.save();
+        };
+    }
 }
 
 void MainComponent::toggleLyricsWindow()

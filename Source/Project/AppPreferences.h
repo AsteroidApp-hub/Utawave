@@ -128,6 +128,8 @@ public:
     // 歌詞表示窓の文字サイズ (px)。歌唱中の見やすさは人それぞれなのでアプリ全体で記憶する
     // (歌詞テキスト自体はプロジェクトごとに .uta へ保存)。load 時に妥当範囲へクランプ。
     int lyricsFontSize { 16 };
+    // 歌詞パッドのロック (編集不可) 状態。歌唱中に誤って消さないための設定で、次に開く時も引き継ぐ
+    bool lyricsLocked { false };
     // 歌詞パッドの最後の位置/大きさ/最大化状態 (ResizableWindow::getWindowStateAsString 形式)。
     // 縦画面のサブモニタ等に置いた歌詞パッドを次回も同じ場所に開くため。空 = 未保存 = 中央に開く
     juce::String lyricsWindowState;
