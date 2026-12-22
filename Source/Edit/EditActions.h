@@ -59,6 +59,49 @@ inline void placePiecesAt(Lane& lane, size_t numBefore, size_t index)
         std::rotate(c.begin() + (std::ptrdiff_t) index, c.begin() + (std::ptrdiff_t) numBefore, c.end());
 }
 
+// 最後に足したクリップを、uid のクリップのすぐ後ろへ動かす。並びは重なった所でどちらが聞こえるかを
+// 決めるので、分割で残した右側は元のクリップと同じ前後関係に置く
+inline void placeLastAfter(Lane& lane, juce::int64 uid)
+{
+    if (uid == 0 || lane.clips.empty()) return;
+    for (size_t i = 0; i + 1 < lane.clips.size(); ++i)
+        if (lane.clips[i]->getUid() == uid) { placePiecesAt(lane, lane.clips.size() - 1, i + 1); return; }
+}
+
+// レーンの並び (前後関係) だけを変える
+class LaneOrderAction : public juce::UndoableAction
+{
+public:
+    LaneOrderAction(Lane* l, std::vector<juce::int64> beforeUids, std::vector<juce::int64> afterUids,
+                    std::function<void()> onChangeCb)
+        : lane(l), before(std::move(beforeUids)), after(std::move(afterUids)), onChange(std::move(onChangeCb)) {}
+
+    static std::vector<juce::int64> orderOf(const Lane& l)
+    {
+        std::vector<juce::int64> uids;
+        for (auto& c : l.clips) uids.push_back(c->getUid());
+        return uids;
+    }
+    bool perform() override { return apply(after); }
+    bool undo()    override { return apply(before); }
+
+private:
+    bool apply(const std::vector<juce::int64>& order)
+    {
+        if (lane == nullptr) return false;
+        auto indexIn = [&order](const std::unique_ptr<AudioClip>& c)
+        { return std::find(order.begin(), order.end(), c->getUid()) - order.begin(); };
+        std::stable_sort(lane->clips.begin(), lane->clips.end(),
+                         [&](const auto& a, const auto& b) { return indexIn(a) < indexIn(b); });
+        if (onChange) onChange();
+        return true;
+    }
+
+    Lane* lane;
+    std::vector<juce::int64> before, after;
+    std::function<void()> onChange;
+};
+
 // ───────────────────────── 汎用スナップショット ─────────────────────────
 // 任意の値型 T を before/after で差し替える Undo Action。
 // 「状態をまるごと差し替える」系の編集 (マーカー / テンポ・拍子変更 / 曲全体の BPM /
@@ -253,10 +296,11 @@ class ClipAddAction : public juce::UndoableAction
 public:
     ClipAddAction(Lane* l, ClipParams p,
                   juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
-                  std::function<void()> onChangeCb)
+                  std::function<void()> onChangeCb,
+                  juce::int64 placeAfterUid = 0)   // 並びをこのクリップのすぐ後ろにする (0 = 最前面)
         : lane(l), params(std::move(p)),
           formatMgr(fmt), thumbCache(cache),
-          onChange(std::move(onChangeCb)) {}
+          onChange(std::move(onChangeCb)), afterUid(placeAfterUid) {}
 
     bool perform() override
     {
@@ -288,6 +332,7 @@ public:
                 addedPtr->setFadeInCurve(params.fadeInCurve);
                 addedPtr->setFadeOutCurve(params.fadeOutCurve);
                 addedPtr->getGainPointsRW() = params.gainPoints;
+                placeLastAfter(*lane, afterUid);
             }
         }
         if (onChange) onChange();
@@ -312,6 +357,7 @@ private:
     juce::AudioFormatManager&   formatMgr;
     juce::AudioThumbnailCache&  thumbCache;
     std::function<void()>       onChange;
+    juce::int64                 afterUid;
 
     AudioClip*                  addedPtr { nullptr };
     juce::int64                 addedUid { 0 };

@@ -498,7 +498,14 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
     }
     if (ops.empty()) return;
 
+    // 続いたクロスフェードでは真ん中のクリップを 2 回変えるので、変える前の状態は最初の 1 回だけ控える
     std::vector<EditActions::ClipState> oldStates, newStates;
+    auto remember = [&oldStates](AudioClip* c)
+    {
+        for (auto& o : oldStates) if (o.clip == c) return;
+        oldStates.emplace_back();
+        oldStates.back().capture(c);
+    };
 
     // クリップは移動しない。フェードのみ設定。
     // 選択範囲を超えてフェードが伸びないよう、クリップの実位置と選択範囲の
@@ -507,9 +514,8 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
     {
         if (op.kind == Op::Crossfade)
         {
-            EditActions::ClipState oA, oB;
-            oA.capture(op.clipA); oB.capture(op.clipB);
-            oldStates.push_back(oA); oldStates.push_back(oB);
+            remember(op.clipA);
+            remember(op.clipB);
 
             // クロスフェードが「選択範囲 [selS, selE] 全体」を覆うようにする。
             // clipA を右 (selE) へ、clipB を左 (selS) へ伸ばし、両者が [selS, selE] で重なる。
@@ -595,42 +601,41 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
                 op.clipA->setFadeOutSecs(fadeOutA);
                 op.clipB->setFadeInSecs(fadeInB);
             }
-
-            EditActions::ClipState nA, nB;
-            nA.capture(op.clipA); nB.capture(op.clipB);
-            newStates.push_back(nA); newStates.push_back(nB);
         }
         else if (op.kind == Op::FadeInOnly)
         {
-            EditActions::ClipState oB; oB.capture(op.clipB);
-            oldStates.push_back(oB);
+            remember(op.clipB);
 
             // fade-in: clipB.start から selE までの長さ
             const double fadeIn = juce::jmax(0.001, op.xfEnd - op.clipB->getStartPosition());
             op.clipB->setFadeInSecs(fadeIn);
-
-            EditActions::ClipState nB; nB.capture(op.clipB);
-            newStates.push_back(nB);
         }
         else if (op.kind == Op::FadeOutOnly)
         {
-            EditActions::ClipState oA; oA.capture(op.clipA);
-            oldStates.push_back(oA);
+            remember(op.clipA);
 
             // fade-out: selS から clipA.end までの長さ
             const double fadeOut = juce::jmax(0.001, op.clipA->getEndPosition() - op.xfStart);
             op.clipA->setFadeOutSecs(fadeOut);
-
-            EditActions::ClipState nA; nA.capture(op.clipA);
-            newStates.push_back(nA);
         }
     }
+
+    // 何も変わらなければ「元に戻す」に積まない
+    std::vector<EditActions::ClipState> changedFrom;
+    for (auto& o : oldStates)
+    {
+        EditActions::ClipState n; n.capture(o.clip);
+        if (! o.differsFrom(n)) continue;
+        changedFrom.push_back(o);
+        newStates.push_back(n);
+    }
+    if (newStates.empty()) return;
 
     if (undoManager)
     {
         undoManager->beginNewTransaction();
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            std::move(oldStates), std::move(newStates), editChangeCb, clipResolver()));
+            std::move(changedFrom), std::move(newStates), editChangeCb, clipResolver()));
     }
     else
     {

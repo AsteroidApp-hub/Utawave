@@ -78,6 +78,7 @@ struct Heard
     juce::File file;
     double     src;
     float      level;   // クリップゲイン + 音量の線 (フェードは含めない)
+    double     fade { 1.0 };   // 両端のフェード (直線として計算)
 };
 
 std::vector<Heard> heard(const LaneCopy& lane, double t)
@@ -90,7 +91,9 @@ std::vector<Heard> heard(const LaneCopy& lane, double t)
             if (t >= seg.start && t < seg.end)
                 out.push_back({ lane[i].file, lane[i].offset + (t - lane[i].start),
                                 lane[i].gain * juce::Decibels::decibelsToGain(
-                                    AudioClip::envelopeDBAt(lane[i].points, t - lane[i].start), -60.0f) });
+                                    AudioClip::envelopeDBAt(lane[i].points, t - lane[i].start), -60.0f),
+                                juce::jmin(1.0, lane[i].fadeIn  > 0.0 ? (t - lane[i].start) / lane[i].fadeIn  : 1.0,
+                                                lane[i].fadeOut > 0.0 ? (lane[i].end() - t) / lane[i].fadeOut : 1.0) });
     std::sort(out.begin(), out.end(), [] (const Heard& a, const Heard& b)
               { return a.file == b.file ? a.src < b.src : a.file < b.file; });
     return out;
@@ -236,15 +239,46 @@ public:
     // [from, to) の外で、聞こえるものが変わっていない (端の margin 秒は見ない)
     void expectOutsideUntouched(const LaneCopy& before, const LaneCopy& after, double from, double to,
                                 const juce::String& what, double margin = 0.031, bool skipCrossfades = false,
-                                bool allowNewCrossfades = false)
+                                bool allowNewCrossfades = false, bool isCut = true)
     {
+        // 切った残りがクロスフェードの 2 倍より短い所は、短いクロスフェードにつなぎ直される。
+        // そこは同じ音かどうかでなく、音量の合計が 1 のまま (途切れも段差も無い) かを見る
+        std::vector<std::pair<double, double>> joined;
+        for (size_t i = 0; isCut && i < before.size(); ++i)
+            for (size_t j = i + 1; j < before.size(); ++j)
+            {
+                const auto &p = before[i], &q = before[j];
+                if (! ClipCover::isCrossfade({ p.start, p.end(), p.fadeIn, p.fadeOut }, { q.start, q.end(), q.fadeIn, q.fadeOut })) continue;
+                const double s = juce::jmax(p.start, q.start), e = juce::jmin(p.end(), q.end()), reach = 2.0 * (e - s) + 0.07;
+                if ((from > s && from - s < reach) || (to < e && e - to < reach)) joined.push_back({ s, e });
+            }
+        auto total = [] (const std::vector<Heard>& h) { double sum = 0.0; for (auto& x : h) sum += x.fade; return sum; };
         int bad = 0; double first = 0.0;
         for (double t = 0.0005; t < 16.0; t += 0.0037)
         {
             if (t > from - margin && t < to + margin) continue;
+            if (std::any_of(joined.begin(), joined.end(), [t] (auto& j) { return t > j.first - 0.001 && t < j.second + 0.001; }))
+            {
+                const bool nearCut = t > from - 0.032 && t < to + 0.032;
+                if (! nearCut && std::abs(total(heard(before, t)) - 1.0) < 0.02 && std::abs(total(heard(after, t)) - 1.0) > 0.02 && bad++ == 0) first = t;
+                continue;
+            }
             if (skipCrossfades && heard(before, t).size() > 1) continue;
             if (allowNewCrossfades && heard(after, t).size() > 1) continue;   // もともとの重なり全体がクロスフェードになる
-            if (! sameSound(heard(before, t), heard(after, t))) { if (bad++ == 0) first = t; }
+            auto h0 = heard(before, t), h1 = heard(after, t);
+            // 片方にだけある、フェードの端のほとんど聞こえない音は比べない
+            auto dropFaint = [] (std::vector<Heard>& v, const std::vector<Heard>& other)
+            {
+                v.erase(std::remove_if(v.begin(), v.end(), [&other] (const Heard& x)
+                {
+                    return x.fade < 0.05 && std::none_of(other.begin(), other.end(), [&x] (const Heard& o)
+                                                         { return o.file == x.file && std::abs(o.src - x.src) < 1.0e-6; });
+                }), v.end());
+            };
+            const auto h1All = h1;
+            dropFaint(h1, h0);
+            dropFaint(h0, h1All);
+            if (! sameSound(h0, h1)) { if (bad++ == 0) first = t; }
         }
         expect(bad == 0, what + ": sound outside the edit changed, first at " + juce::String(first, 4)
                              + "\n  before " + describe(before) + "\n  after  " + describe(after));
@@ -269,36 +303,6 @@ public:
         expect(true);
     }
     void expectNear(double a, double b, const juce::String& what) { expectWithinAbsoluteError(a, b, 1.0e-6, what); }
-
-    // 見つかっていて、まだ直していない不具合。直したら true にすると、乱数のテストがその操作も試す
-    static constexpr bool kSplitKeepsOrder    = false;   // 並びの途中のクリップの分割で、前後の順が変わる
-    static constexpr bool kCrossfadeChainUndo = false;   // 続いた 3 つ以上のクロスフェードの取り消し
-
-    static constexpr bool kTailStaysBehind    = false;   // 下に隠れたクリップの途中を切ると、右側の残りが手前に出る
-
-    static constexpr bool kCutInsideCrossfade = false;   // クロスフェードより短く切ると、つながりが切れて音が急に変わる
-    static constexpr bool kNoEmptySteps       = false;   // 何も変わらない X / F でも、空の「元に戻す」が 1 回分積まれる
-
-    // 範囲 [a, b] にかかるクリップの中に、隣と重なっているものがあるか
-    static bool cutsCrossfadedClip(const LaneCopy& lane, double a, double b)
-    {
-        for (auto& c : lane)
-            for (auto& o : lane)
-                if (&c != &o && c.end() > a && c.start < b && o.start < c.end() && o.end() > c.start) return true;
-        return false;
-    }
-    // 手前のクリップに隠れている部分があるか (クロスフェードは含めない)
-    static bool hasHiddenPart(const LaneCopy& lane)
-    {
-        std::vector<ClipCover::Clip> bounds;
-        for (auto& c : lane) bounds.push_back({ c.start, c.end(), c.fadeIn, c.fadeOut });
-        for (size_t i = 0; i < lane.size(); ++i)
-        {
-            const auto segs = ClipCover::visibleSegments(bounds, i);
-            if (segs.size() != 1 || segs[0].cutLeft || segs[0].cutRight) return true;
-        }
-        return false;
-    }
 
     juce::File dir, fileA, fileB, shortFile;
 
@@ -340,6 +344,10 @@ public:
         testSplit();
         testConsolidate();
         testRenderedSound();
+        testStackingOrder();
+        testCutNearCrossfade();
+        testCrossfadeChain();
+        testDragCrossfade();
         testRandomEdits();
 
         dir.deleteRecursively();
@@ -906,6 +914,126 @@ public:
         }
     }
 
+    // ── 並びの前後と、クロスフェードの近くでの編集 ──
+    // 置いた順に手前になる。長いクリップの上に短いクリップが載り、下の部分は隠れている
+    void testStackingOrder()
+    {
+        beginTest("cutting a clip that lies behind another keeps it behind");
+        auto build = [this] (Scene& s)
+        {
+            s.add(0, 0, fileA, 0.5, 6.0, 1.0);        // 下
+            s.add(0, 0, fileB, 4.0, 1.0, 3.0);        // 4〜5 秒を隠している
+            s.add(0, 1, fileB, 1.0, 5.0, 8.0);        // テイク
+            s.add(1, 0, fileB, 0.0, 0.5, 9.0);
+        };
+        auto check = [&] (const juce::String& what, double from, double to, auto&& fn)
+        {
+            Scene s(2); build(s);
+            const auto before = s.lane(0);
+            edit(s, what, [&] { fn(s); });
+            expectOutsideUntouched(before, s.lane(0), from, to, what);
+        };
+        check("delete", 2.0, 3.0, [] (Scene& s) { s.range(0, 0, 2.0, 3.0); s.tv.deleteSelectionRange(); });
+        check("take",   2.0, 3.0, [] (Scene& s) { s.range(0, 1, 2.0, 3.0); s.tv.promoteTakeLane(0, 1); });
+        check("split",  2.0, 2.0, [] (Scene& s) { s.click({ s.x(2.0), s.y(0, 0, 0.7) }, juce::ModifierKeys::altModifier); });
+        check("paste",  2.0, 2.5, [] (Scene& s)
+        {
+            s.select(1, 0, 0.25); s.tv.copySelectedClips(); s.tv.setPlayheadPosition(2.0);
+            s.tv.pasteAtPlayhead(s.tm.getTrack(0));
+        });
+        check("drag from another track", 2.0, 2.5, [] (Scene& s)
+              { s.drag({ s.x(0.25), s.y(1, 0, 0.7) }, { s.x(2.25), s.y(0, 0, 0.7) }); });
+        {
+            Scene s(1);
+            s.add(0, 0, fileA, 0.5, 6.0, 1.0); s.add(0, 0, fileB, 4.0, 1.0, 3.0); s.add(0, 0, fileB, 7.0, 0.5, 9.0);
+            const auto before = s.lane(0);
+            edit(s, "drag along the row", [&] { s.drag({ s.x(7.25), s.y(0, 0, 0.7) }, { s.x(2.25), s.y(0, 0, 0.7) }); });
+            for (double t = 2.6; t < 6.9; t += 0.01) if (! sameSound(heard(before, t), heard(s.lane(0), t))) { expect(false, "drag along the row: changed at " + juce::String(t)); break; }
+        }
+
+        beginTest("moving a clip from behind another and undoing puts it back behind");
+        Scene s(1);
+        s.add(0, 0, fileA, 0.5, 3.0, 1.0);
+        s.add(0, 0, fileB, 3.0, 2.0, 3.0);
+        // 再生側は変更の通知を受けた時の並びで作り直すので、最後の通知は並びを戻した後に来ること
+        LaneCopy seen;
+        s.tv.setEditChangeCallback([&] { seen = s.lane(0); });
+        edit(s, "move away", [&] { s.drag({ s.x(1.5), s.y(0, 0, 0.7) }, { s.x(7.5), s.y(0, 0, 0.7) }); });
+        s.undoOnce();
+        expect(seen == s.lane(0), "the player is told after the order is back");
+    }
+    void testCutNearCrossfade()
+    {
+        beginTest("cutting close to a crossfade leaves a shorter crossfade, not a jump");
+        auto build = [this] (Scene& s)
+        {
+            s.add(0, 0, fileA, 0.5, 2.5, 1.0)->setFadeOutSecs(0.5);
+            s.add(0, 0, fileB, 2.5, 2.5, 3.0)->setFadeInSecs(0.5);
+            s.add(0, 1, fileB, 0.0, 6.0, 8.0);
+            s.add(1, 0, fileB, 0.0, 0.5, 9.0);
+        };
+        // 右のクリップが短く残る / 左が短く残る / 重なりの途中で切る
+        for (const auto& cut : { std::pair<double, double> { 3.2, 3.7 }, { 1.8, 2.3 }, { 2.8, 3.3 }, { 2.2, 2.7 }, { 2.7, 2.8 } })
+            for (int way = 0; way < 4; ++way)
+            {
+                Scene s(2); build(s);
+                const auto   before = s.lane(0);
+                const double a = cut.first, b = way == 3 ? a : way == 2 ? a + 0.5 : cut.second;
+                const auto   what = juce::String(way == 0 ? "delete" : way == 1 ? "take" : way == 2 ? "paste" : "split") + " at " + juce::String(a, 2);
+                edit(s, what, [&]
+                {
+                    if      (way == 0) { s.range(0, 0, a, b); s.tv.deleteSelectionRange(); }
+                    else if (way == 1) { s.range(0, 1, a, b); s.tv.promoteTakeLane(0, 1); }
+                    else if (way == 2) { s.select(1, 0, 0.25); s.tv.copySelectedClips(); s.tv.setPlayheadPosition(a); s.tv.pasteAtPlayhead(s.tm.getTrack(0)); }
+                    else               s.click({ s.x(a), s.y(0, 0, 0.7) }, juce::ModifierKeys::altModifier);
+                });
+                expectOutsideUntouched(before, s.lane(0), a, b, what);
+            }
+    }
+    void testDragCrossfade()
+    {
+        beginTest("dragging a crossfade far stops while both clips can still hold it");
+        for (const double to : { -3.0, 3.0 })
+        {
+            Scene s(1);
+            s.add(0, 0, fileA, 0.5, 2.5, 4.0)->setFadeOutSecs(0.5);
+            s.add(0, 0, fileB, 2.5, 2.5, 5.0)->setFadeInSecs(0.5);
+            edit(s, "drag", [&] { s.drag({ s.x(2.75), s.y(0, 0, 0.7) }, { s.x(2.75 + to), s.y(0, 0, 0.7) }); });
+            const auto l = s.lane(0);
+            expectNear(l[0].start, 0.5, "the left clip starts where it did");
+            expectNear(l[1].end(), 5.0, "the right clip ends where it did");
+            expectNear(l[0].end() - l[1].start, 0.5, "same overlap");
+            expectNear(l[0].fadeOut, 0.5, "fade-out over the whole overlap");
+            expectNear(l[1].fadeIn, 0.5, "fade-in over the whole overlap");
+            expect(to < 0.0 ? l[1].start < 2.0 : l[1].start > 3.0, "it did move");
+        }
+        beginTest("moving one clip leaves the overlaps of the other clips alone");
+        Scene s(1);
+        s.add(0, 0, fileA, 0.5, 2.0, 1.0); s.add(0, 0, fileB, 2.0, 1.0, 3.0);   // ただの重なり
+        s.add(0, 0, fileA, 6.0, 0.5, 9.0);
+        const auto before = s.lane(0);
+        edit(s, "move", [&] { s.drag({ s.x(6.25), s.y(0, 0, 0.7) }, { s.x(5.25), s.y(0, 0, 0.7) }); });
+        const auto after = s.lane(0);
+        expect(after[0] == before[0] && after[1] == before[1], "the overlapping pair is untouched");
+    }
+    void testCrossfadeChain()
+    {
+        beginTest("crossfading three clips in a row is undone completely, and doing it again adds no step");
+        Scene s(1);
+        s.add(0, 0, fileA, 0.5, 1.0, 1.0); s.add(0, 0, fileB, 1.5, 1.0, 3.0); s.add(0, 0, fileA, 2.5, 1.0, 5.0);
+        edit(s, "chain", [&] { s.range(0, 0, 1.0, 3.0); s.tv.applyCrossfadeToSelection(); });
+        const int steps = s.undo.getUndoDescriptions().size();
+        s.range(0, 0, 1.0, 3.0);
+        s.tv.applyCrossfadeToSelection();
+        expectEquals(s.undo.getUndoDescriptions().size(), steps, "the crossfade key again");
+        s.range(0, 0, 0.2, 0.7);
+        s.tv.applyCrossfadeToSelection(TimelineView::FadeOpMode::FadesOnly);
+        const int fades = s.undo.getUndoDescriptions().size();
+        expectEquals(fades, steps + 1, "a fade");
+        s.tv.applyCrossfadeToSelection(TimelineView::FadeOpMode::FadesOnly);
+        expectEquals(s.undo.getUndoDescriptions().size(), fades, "the same fade again");
+    }
+
     // ── 決まった乱数で編集を続ける ──
     void testRandomEdits()
     {
@@ -947,7 +1075,7 @@ public:
             const int  ti = r.nextInt(3);
             const int  li = ti == 0 ? r.nextInt(3) : 0;
             const double a = rnd(0.0, 9.0), b = a + rnd(0.15, 3.0);
-            const int op = r.nextInt(7);
+            const int op = r.nextInt(8);
             const juce::String what = "seed " + juce::String(seed) + " step " + juce::String(step) + " op " + juce::String(op)
                                       + " track " + juce::String(ti + 1) + " lane " + juce::String(li) + " range "
                                       + juce::String(a, 4) + "-" + juce::String(b, 4);
@@ -956,33 +1084,8 @@ public:
             s.tv.clearSelectionsAfterExternalEdit();
             s.noRange();
             const int pasteTrack = r.nextInt(3);
-            if (! kTailStaysBehind && op <= 3
-                && hasHiddenPart(op == 1 ? before[(size_t) pasteTrack][0] : op == 3 ? before[0][0] : before[(size_t) ti][(size_t) li]))
-                continue;
             const double pasteAt = r.nextInt(9000) / 1000.0;   // 0.1 ms 未満の移動は再生位置に反映されないため 1 ms 刻み
-            if (! kCutInsideCrossfade
-                && (((op == 0 || op == 2) && cutsCrossfadedClip(before[(size_t) ti][(size_t) li], a, b))
-                    || (op == 1 && cutsCrossfadedClip(before[(size_t) pasteTrack][0], pasteAt, pasteAt + b - a))
-                    || (op == 5 && cutsCrossfadedClip(before[(size_t) ti][(size_t) li], a, a))))
-                continue;
             const int stepsBefore = s.undo.getUndoDescriptions().size();
-            if (op == 5 && ! kSplitKeepsOrder)
-            {
-                auto* l = s.tm.getTrack(ti)->getLane(li);
-                bool last = false;
-                for (auto& c : l->clips) if (a >= c->getStartPosition() - 0.01 && a <= c->getEndPosition() + 0.01) last = (c == l->clips.back());
-                if (! last) continue;
-            }
-            if (op == 4 && ! kCrossfadeChainUndo && b - a > 0.0)
-            {
-                auto l = before[(size_t) ti][(size_t) li];
-                std::sort(l.begin(), l.end(), [] (auto& p, auto& q) { return p.start < q.start; });
-                int prev = -5; bool chain = false;
-                for (int i = 0; i + 1 < (int) l.size(); ++i)
-                    if (l[(size_t) i].end() > l[(size_t) i + 1].start - 0.01 && l[(size_t) i].end() > a - 0.01 && l[(size_t) i + 1].start < b + 0.01)
-                    { chain |= prev == i - 1; prev = i; }
-                if (chain) continue;
-            }
             switch (op)
             {
                 case 0:   // 範囲の削除
@@ -1033,7 +1136,36 @@ public:
                 {
                     const auto id = s.y(ti, li, 0.7);
                     s.click({ s.x(a), id }, juce::ModifierKeys::altModifier);
-                    from = to = a; margin = 0.006;
+                    from = to = a; margin = 0.016;   // 切り口の 10 ms フェードの分
+                    break;
+                }
+                case 7:   // つかんで横へ動かす
+                {
+                    const auto lane = before[(size_t) ti][(size_t) li];
+                    const ClipCopy* held = nullptr;
+                    bool nearAnEdge = false;
+                    for (auto& c : lane)
+                    {
+                        if (a > c.start && a < c.end()) held = &c;             // 手前 (後ろの順) のもの
+                        nearAnEdge |= std::abs(a - c.start) < 0.1 || std::abs(a - c.end()) < 0.1;
+                    }
+                    const double by = rnd(-2.0, 2.0);
+                    if (held == nullptr || nearAnEdge) continue;
+                    s.drag({ s.x(a), s.y(ti, li, 0.7) }, { s.x(a + by), s.y(ti, li, 0.7) });
+                    double now = held->start;
+                    for (auto& c : s.lane(ti, li)) if (c.uid == held->uid) now = c.start;
+                    from = juce::jmin(now, held->start); to = juce::jmax(now, held->start) + held->dur;
+                    margin = 0.031;
+                    if (heard(lane, a).size() > 1)   // クロスフェードの上をつかむと、つなぎ目だけが動く
+                    {
+                        from = 99.0; to = 0.0;
+                        for (const auto& l : { lane, s.lane(ti, li) })
+                            for (auto& p : l)
+                                for (auto& q : l)
+                                    if (p.start < q.start && p.end() < q.end() && p.start < a && q.end() > a && p.end() > q.start
+                                        && heard(l, (q.start + p.end()) * 0.5).size() > 1)
+                                    { from = juce::jmin(from, q.start); to = juce::jmax(to, p.end()); }
+                    }
                     break;
                 }
                 default:  // フェード
@@ -1047,13 +1179,13 @@ public:
                 for (int l = 0; l < (int) after[(size_t) t].size(); ++l)
                 {
                     const auto &x0 = before[(size_t) t][(size_t) l], &x1 = after[(size_t) t][(size_t) l];
-                    if (t == changedTrack && l == changedLane) expectOutsideUntouched(x0, x1, from, to, what, margin, op == 3 || op == 6, op == 4);
+                    if (t == changedTrack && l == changedLane) expectOutsideUntouched(x0, x1, from, to, what, margin, op == 3 || op == 6, op == 4, op != 4 && op != 6);
                     else expect(x0 == x1, what + ": another row changed");
                 }
             const int steps = s.undo.getUndoDescriptions().size() - stepsBefore;
             if (after == before)
             {
-                expect(steps == 0 || (! kNoEmptySteps && (op == 4 || op == 6)), what + ": nothing changed, but an empty undo step was added");
+                expect(steps == 0, what + ": nothing changed, but an empty undo step was added");
                 if (steps != 0) s.undoOnce();
                 continue;
             }

@@ -10,6 +10,7 @@
 #include "../Tracks/TrackManager.h"
 #include "../AppSettings.h"
 #include "../Edit/EditActions.h"
+#include "../Tracks/CrossfadeKeeper.h"
 
 struct Marker
 {
@@ -585,6 +586,9 @@ private:
     // 条件を変える時はここだけ直す (旧実装は 3 箇所に同じ式が複製されズレるバグの温床だった)。
     bool isCrossfadeInteractive(const AudioClip* a, const AudioClip* b) const
     {
+        // 片方がもう片方の中に収まる重なりはクロスフェードの境界ではない (掴むと長いクリップの
+        // 真ん中が「クロスフェードの中央」になり、両方がゆがんでいた)
+        if (b->getStartPosition() <= a->getStartPosition() || b->getEndPosition() <= a->getEndPosition()) return false;
         return appSettings.autoCrossfade
             || a->getFadeOutSecs() >= kCrossfadeFadeMinSecs
             || b->getFadeInSecs()  >= kCrossfadeFadeMinSecs;
@@ -709,12 +713,21 @@ private:
     // ペースト / 同一レーンドラッグで共用)。undoManager があれば ClipAddAction、無ければ
     // 直接 addClip。色 (トラック色追従の維持) / フェードカーブ / ゲインエンベロープの右シフトを
     // 一括適用する。srcGainPoints は元クリップの全ポイント、splitLocalSecs は右側の開始 (元
-    // クリップローカル秒)、dbAtSplit はそこのエンベロープ値。
+    // クリップローカル秒)、dbAtSplit はそこのエンベロープ値。source = 分割した元クリップ
+    // (並びの前後関係を引き継ぐ)。
     AudioClip* makeSplitTail(Lane* lane, const EditActions::ClipParams& params,
                              FadeCurve srcFadeOutCurve, bool srcHasCustomColour,
                              const std::vector<GainPoint>& srcGainPoints,
                              double splitLocalSecs, float dbAtSplit,
-                             juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache);
+                             juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
+                             const AudioClip* source);
+
+    // クロスフェードの途中や近くを切って残りが短くなった時、短いクロスフェードでつなぎ直す
+    // (CrossfadeKeeper)。beforeCut は編集前の重なり、added は今回置いたクリップ (見ない)。
+    // 開いている Undo のまとまりに積む
+    void keepCrossfades(Lane* lane, const CrossfadeKeeper::Snapshot& beforeCut,
+                        const std::vector<AudioClip*>& added = {});
+    void restorePreDragOrder();
 
     double pixelsPerBeat  { 80.0 };
     double scrollX        { 0.0 };

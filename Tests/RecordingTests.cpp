@@ -42,6 +42,7 @@ public:
     {
         testPunchContained();
         testPunchStraddle();
+        testPunchStackingAndCrossfade();
         testPunchLeftOverlap();
         testPunchRightOverlap();
         testPunchNonOverlap();
@@ -306,6 +307,38 @@ public:
 
         expect(approxEq(nc->getFadeInSecs(), kXfade, 1e-4),  "new clip has 30ms fade-in");
         expect(approxEq(nc->getFadeOutSecs(), kXfade, 1e-4), "new clip has 30ms fade-out");
+    }
+
+    // ── パンチイン: 重なったクリップの前後と、近くのクロスフェード ──
+    void testPunchStackingAndCrossfade()
+    {
+        beginTest("trimAndCrossfadeOnLane0: a clip behind another stays behind, a crossfade next to the punch is shortened");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        const juce::File fileA("/tmp/utawave_punch_a.wav"), fileB("/tmp/utawave_punch_b.wav");
+        {
+            auto* t = tm.addTrack();
+            addLane0(t, fileA, 0.0, 6.0);                 // 下
+            auto* front = addLane0(t, fileB, 4.0, 1.0);   // 4-5 秒を隠している
+            auto* nc = addLane0(t, fileB, 1.0, 1.0);
+            t->trimAndCrossfadeOnLane0(nc, 1.0, 1.0);
+            auto& clips = t->getLane(0)->clips;
+            expectEquals((int) clips.size(), 4, "left, right, front, new");
+            auto* right = clipAtStart(t->getLane(0), 2.0 - kXfade);
+            int ri = -1, fi = -1;
+            for (int i = 0; i < (int) clips.size(); ++i) { if (clips[(size_t) i].get() == right) ri = i; if (clips[(size_t) i].get() == front) fi = i; }
+            expect(ri >= 0 && ri < fi, "the right piece is still behind the front clip");
+        }
+        {
+            auto* t = tm.addTrack();
+            auto* a = addLane0(t, fileA, 0.0, 3.0); a->setFadeOutSecs(0.5);
+            auto* b = addLane0(t, fileB, 2.5, 3.0); b->setFadeInSecs(0.5);
+            auto* nc = addLane0(t, fileA, 3.2, 1.0);
+            t->trimAndCrossfadeOnLane0(nc, 3.2, 1.0);     // b の左側は 0.73 秒 = クロスフェードの 2 倍より短い
+            const double ovr = a->getEndPosition() - b->getStartPosition();
+            expect(ovr > 0.3 && ovr < 0.5, "a shorter crossfade is left");
+            expect(approxEq(a->getFadeOutSecs(), ovr, 1e-6) && approxEq(b->getFadeInSecs(), ovr, 1e-6), "both fades match the overlap");
+        }
     }
 
     // ── パンチイン: 左端のみ重複 (既存が左から食い込む) → 末尾トリム ──

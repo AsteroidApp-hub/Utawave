@@ -631,8 +631,7 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
                 }
             }
         };
-        // 動かさずに離した時 (クリックで選んだだけ) は元の並びへ戻す。並びは重なった部分で
-        // どちらの音が聞こえるかを決めるので、選択だけで変わってはいけない
+        // 離した時に restorePreDragOrder で戻す
         preDragOrder.clear();
         auto rememberOrder = [this](Lane* lane)
         {
@@ -770,8 +769,10 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
         double cs = ref.clip->getStartPosition();
         double ce = ref.clip->getEndPosition();
 
+        restorePreDragOrder();   // 掴むために手前へ出した分を戻してから切る
         if (splitSecs > cs + 0.01 && splitSecs < ce - 0.01)
         {
+            const auto beforeCut = CrossfadeKeeper::find(*ref.lane);
             auto& fmt   = ref.track->getFormatManager();
             auto& cache = ref.track->getThumbnailCache();
 
@@ -783,6 +784,7 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
                 // 間にオーディオスレッドが破棄済み AudioClip を読む UAF の窓が開く。
                 undoManager->perform(new EditActions::ClipSplitAction(
                     ref.lane, ref.clip, splitSecs, fmt, cache, editChangeCb, editBeforeChangeCb));
+                keepCrossfades(ref.lane, beforeCut);
             }
             else
             {
@@ -1239,6 +1241,11 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
                 double minDelta = juce::jmax(juce::jmax(-origFileOffset, -clipOrigStart),
                                              crossfadeNeighbor->getStartPosition() + 0.05 - clipOrigEnd);
                 double maxDelta = juce::jmin(maxByFileA - clipOrigEnd, maxByClipB);
+                // どちらのクリップもクロスフェードの 2 倍より短くしない (短いとフェードが重なりより
+                // 短くなって音が急に変わり、さらに動かすと相手のクリップを飲み込んでしまう)
+                const double overlap = clipOrigEnd - clipOrigStart;
+                minDelta = juce::jmax(minDelta, juce::jmin(0.0, crossfadeNeighbor->getStartPosition() + 2.0 * overlap - clipOrigEnd));
+                maxDelta = juce::jmin(maxDelta, juce::jmax(0.0, clipBOrigEnd - 2.0 * overlap - clipOrigStart));
                 if (maxDelta < minDelta) maxDelta = minDelta;
 
                 double clampedDelta = juce::jlimit(minDelta, maxDelta, delta);
@@ -1281,8 +1288,23 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
     repaint();
 }
 
+// 掴む前の並びへ戻す。並びは重なった部分でどちらの音が聞こえるかを決めるので、掴んでいる間だけ
+// 手前に出し、離したら戻す (動かした時に手前へ移すのは、Undo に積む編集として行う)
+void TimelineView::restorePreDragOrder()
+{
+    for (auto& [lane, order] : preDragOrder)
+    {
+        auto indexIn = [&order = order](const std::unique_ptr<AudioClip>& c)
+        { return std::find(order.begin(), order.end(), c.get()) - order.begin(); };
+        std::stable_sort(lane->clips.begin(), lane->clips.end(),
+                         [&](const auto& x, const auto& y) { return indexIn(x) < indexIn(y); });
+    }
+    preDragOrder.clear();
+}
+
 void TimelineView::mouseUp(const juce::MouseEvent& e)
 {
+    restorePreDragOrder();
     if (swipeActive)
     {
         finishSwipeComp();
@@ -1560,7 +1582,8 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                     for (auto& mc : movedClips) if (mc.first == c) return true;
                     return false;
                 };
-                bool needFront = false;
+                std::vector<AudioClip*> movedPtrs;
+                for (auto& mc : movedClips) movedPtrs.push_back(mc.first);
 
                 // 移動先で既存クリップと重なった場合の整理 (within-lane ドラッグと同じ作法):
                 //   ・完全に覆われたクリップは削除 (ClipDeleteAction = インスタンス退避で Undo 可)
@@ -1586,8 +1609,10 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                         std::vector<GainPoint>  srcGainPoints;
                         double                  splitLocal { 0.0 };
                         float                   dbAtSplit { 0.0f };
+                        const AudioClip*        source { nullptr };
                     };
                     std::vector<RightPart> rightParts;
+                    const auto beforeCut = CrossfadeKeeper::find(*moveLane);
                     EditActions::ClipState movedBefore; movedBefore.capture(moved);
 
                     // 幾何 (どう切る / 何 ms 重ねる) は ClipInsertGeometry に一本化。録音は in-place
@@ -1608,11 +1633,11 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
 
                         if (plan.kind == K::LeftCut || isSplit)
                         {
-                            // 内包なら右側末尾を c のトリム前に控える (moved はこの後最前面へ移すので
-                            // 重なり領域で分割片が手前にずれて見えない)。
+                            // 内包なら右側末尾を c のトリム前に控える
                             if (isSplit)
                             {
                                 RightPart rp;
+                                rp.source            = c;
                                 rp.params.file       = c->getFile();
                                 rp.params.stretch    = c->getStretch();
                                 rp.params.ara    = c->getAra();
@@ -1675,24 +1700,9 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                     for (auto& rp : rightParts)
                         makeSplitTail(moveLane, rp.params, rp.fadeOutCurve, rp.hasCustomColour,
                                       rp.srcGainPoints, rp.splitLocal, rp.dbAtSplit,
-                                      moveTrack->getFormatManager(), moveTrack->getThumbnailCache());
-                    if (!rightParts.empty()) needFront = true;
+                                      moveTrack->getFormatManager(), moveTrack->getThumbnailCache(), rp.source);
+                    keepCrossfades(moveLane, beforeCut, movedPtrs);
                 }
-                // 動かしたクリップをリスト末尾 (最前面) へ移す。分割で足した右側の残りが手前に来て、
-                // 重なり部分で動かしたクリップが隠れるのを防ぐ (並び順だけの調整・Undo 非対象)
-                if (needFront)
-                    for (auto& mc : movedClips)
-                    {
-                        auto& cl = mc.second->lane->clips;
-                        for (auto it = cl.begin(); it != cl.end(); ++it)
-                            if (it->get() == mc.first)
-                            {
-                                auto ptr = std::move(*it);
-                                cl.erase(it);
-                                cl.push_back(std::move(ptr));
-                                break;
-                            }
-                    }
             }
             preDragStates.clear();
             extraOrigStarts.clear();
@@ -1735,16 +1745,6 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
         EditActions::ClipState now; now.capture(kv.first);
         if (kv.second.differsFrom(now)) { didMove = true; break; }
     }
-
-    if (! didMove)
-        for (auto& [lane, order] : preDragOrder)
-        {
-            auto indexIn = [&order = order](const std::unique_ptr<AudioClip>& c)
-            { return std::find(order.begin(), order.end(), c.get()) - order.begin(); };
-            std::stable_sort(lane->clips.begin(), lane->clips.end(),
-                             [&](const auto& x, const auto& y) { return indexIn(x) < indexIn(y); });
-        }
-    preDragOrder.clear();
 
     const bool isMoveDrag      = (dragMode == DragMode::Move
                                   || dragMode == DragMode::CrossfadeCenter);
@@ -1791,6 +1791,9 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                     beforeByClip[cp.get()] = s;
                 }
 
+        std::vector<CrossfadeKeeper::Snapshot> beforeCut;
+        for (auto* lane : lanes) beforeCut.push_back(CrossfadeKeeper::find(*lane));
+
         // (1) クロスフェードのフェード長同期 (Move/CrossfadeCenter)
         if (isMoveDrag)
         {
@@ -1804,7 +1807,8 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
             };
             // 差し込み (新しく作られた重なり) のクロスフェードは最小サイズ kMinCrossfadeSecs に
             // する。重なり全体に伸ばすと、元のフェード長や大きな重なりぶんの巨大な X になり使いづらい。
-            auto syncLaneCrossfades = [&preBoundsOf](Lane* lane)
+            // 動かしたクリップが関わる重なりだけを対象にする (同じ行の離れた所の重なりは変えない)
+            auto syncLaneCrossfades = [&preBoundsOf, &preDragBounds, &beforeByClip](Lane* lane)
             {
                 if (!lane) return;
                 for (size_t i = 0; i < lane->clips.size(); ++i)
@@ -1813,6 +1817,7 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                     {
                         auto* a = lane->clips[i].get();
                         auto* b = lane->clips[j].get();
+                        if (preDragBounds.count(a) == 0 && preDragBounds.count(b) == 0) continue;
                         AudioClip* cA = (a->getStartPosition() <= b->getStartPosition()) ? a : b;
                         AudioClip* cB = (a->getStartPosition() <= b->getStartPosition()) ? b : a;
                         // cB が cA に内包される (cB.end <= cA.end) のは正規のクロスフェード境界では
@@ -1832,6 +1837,15 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                             const double preOverlap = juce::jmin(pa.second, pb.second)
                                                       - juce::jmax(pa.first, pb.first);
                             const bool existed = preOverlap > 0.001;
+                            // 動かしたクリップの、動いていない側の端の重なり。もともとクロスフェードで
+                            // なければ、そのままにする (一緒に動かした 2 つの間の重なりも同じ)
+                            const auto &oldA = beforeByClip[cA], &oldB = beforeByClip[cB];
+                            const bool edgesStayed = std::abs(cA->getEndPosition() - pa.second) < 1.0e-9
+                                                  && std::abs(cB->getStartPosition() - pb.first) < 1.0e-9;
+                            const bool movedTogether = std::abs(rawOverlap - (pa.second - pb.first)) < 1.0e-9
+                                                  && oldA.duration == cA->getDuration() && oldB.duration == cB->getDuration();
+                            if ((edgesStayed || movedTogether)
+                                && (oldA.fadeOut < rawOverlap - 0.005 || oldB.fadeIn < rawOverlap - 0.005)) continue;
                             const double cap = existed ? rawOverlap
                                                        : juce::jmin(rawOverlap, kMinCrossfadeSecs);
                             const double xf = juce::jmin(cap,
@@ -1888,8 +1902,13 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
             std::vector<GainPoint>  srcGainPoints;   // 元クリップの全ポイント (makeSplitTail でシフト)
             double                  splitLocal { 0.0 };
             float                   dbAtSplit { 0.0f };
+            const AudioClip*        source { nullptr };
         };
         std::vector<PendingRightClip> rightAdds;
+        std::vector<std::vector<juce::int64>> orderBefore, orderAfter;
+        std::vector<AudioClip*> dragged;
+        for (auto& kv : preDragBounds) dragged.push_back(kv.first);
+        for (auto* lane : lanes) orderBefore.push_back(EditActions::LaneOrderAction::orderOf(*lane));
         if (isReshapingDrag)
         {
             auto moveClipToBack = [](Lane* lane, AudioClip* clip)
@@ -1979,6 +1998,7 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                         // 引き継ぎは記録セクションの makeSplitTail に任せる (3 経路で共通)。
                         PendingRightClip rc;
                         rc.lane              = lane;
+                        rc.source            = c;
                         rc.params.file       = c->getFile();
                         rc.params.stretch    = c->getStretch();
                         rc.params.ara    = c->getAra();
@@ -2033,6 +2053,7 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                         if (tr->getLane(li) == ln) return tr;
             return nullptr;
         };
+        for (auto* lane : lanes) orderAfter.push_back(EditActions::LaneOrderAction::orderOf(*lane));
         if (undoManager)
         {
             std::vector<EditActions::ClipState> befores, afters;
@@ -2054,6 +2075,9 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
             if (!befores.empty() || !toDelete.empty() || !rightAdds.empty())
             {
                 undoManager->beginNewTransaction();
+                for (size_t n = 0; n < lanes.size(); ++n)
+                    if (orderBefore[n] != orderAfter[n])
+                        undoManager->perform(new EditActions::LaneOrderAction(lanes[n], orderBefore[n], orderAfter[n], editChangeCb));
                 if (!befores.empty())
                     undoManager->perform(new EditActions::ClipsPropertyAction(
                         std::move(befores), std::move(afters), editChangeCb,
@@ -2074,7 +2098,8 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                     if (auto* tr = trackForLane(rc.lane))
                         makeSplitTail(rc.lane, rc.params, rc.fadeOutCurve, rc.hasCustomColour,
                                       rc.srcGainPoints, rc.splitLocal, rc.dbAtSplit,
-                                      tr->getFormatManager(), tr->getThumbnailCache());
+                                      tr->getFormatManager(), tr->getThumbnailCache(), rc.source);
+                for (size_t n = 0; n < lanes.size(); ++n) keepCrossfades(lanes[n], beforeCut[n], dragged);
             }
         }
         else
@@ -2092,7 +2117,7 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                 if (auto* tr = trackForLane(rc.lane))
                     makeSplitTail(rc.lane, rc.params, rc.fadeOutCurve, rc.hasCustomColour,
                                   rc.srcGainPoints, rc.splitLocal, rc.dbAtSplit,
-                                  tr->getFormatManager(), tr->getThumbnailCache());
+                                  tr->getFormatManager(), tr->getThumbnailCache(), rc.source);
             if (editChangeCb) editChangeCb();
         }
 

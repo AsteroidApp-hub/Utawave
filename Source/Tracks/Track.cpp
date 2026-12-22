@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "Track.h"
+#include "CrossfadeKeeper.h"
 #include "../VST/PluginChain.h"
 
 const juce::Colour Track::trackColours[8] = {
@@ -132,7 +133,7 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
     double rightFade = juce::jmin(kPunchXfade, newHalf);   // newClip 右端 (= 右隣との境界)
 
     auto& lane0 = lanes[0]->clips;
-    std::vector<std::unique_ptr<AudioClip>> splitPieces;
+    const auto beforeCut = CrossfadeKeeper::find(*lanes[0]);
     auto eraseClip = [&lane0, removed](std::vector<std::unique_ptr<AudioClip>>::iterator it)
     {
         if (removed != nullptr) removed->push_back(std::move(*it));
@@ -176,15 +177,15 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
             right->setFadeOutSecs(c->getFadeOutSecs());
             right->getGainPointsRW() = AudioClip::trimmedEnvelope(c->getGainPoints(), rightTrimStart - cs);
             rightFade = juce::jmin(rightFade, rf);   // newClip 右端と同値に
-            splitPieces.push_back(std::move(right));
-
             const double leftEnd = juce::jmin(startPos + kPunchXfade, ce);
             c->setDuration(juce::jmax(0.01, leftEnd - cs));
             const double lf = juce::jmin(kPunchXfade, c->getDuration() * 0.5, newHalf);
             c->setFadeOutSecs(lf);
             leftFade = juce::jmin(leftFade, lf);     // newClip 左端と同値に
-            if (c->getDuration() <= 0.01) it = eraseClip(it);
-            else                          ++it;
+            // 右側の残りは元のクリップのすぐ後ろに入れる (重なった所の前後関係を変えない)
+            it = lane0.insert(it + 1, std::move(right));
+            if (c->getDuration() <= 0.01) it = eraseClip(it - 1);
+            ++it;
         }
         else if (cs < startPos)
         {
@@ -212,8 +213,8 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
         }
     }
 
-    for (auto& sp : splitPieces)
-        lane0.push_back(std::move(sp));
+    CrossfadeKeeper::shorten(*lanes[0], beforeCut, [](AudioClip*) {},
+                             [newClip](AudioClip* c) { return c == newClip; });
 
     // 新クリップの両端フェードは各境界の対称値 (隣が無ければ既定 jmin(kPunchXfade, dur/2))
     newClip->setFadeInSecs(leftFade);

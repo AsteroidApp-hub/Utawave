@@ -92,6 +92,7 @@ void TimelineView::deleteSelectionRange()
         // アクションがレーンを変更するので live イテレートしない
         std::vector<AudioClip*> snap;
         for (auto& cp : lane->clips) snap.push_back(cp.get());
+        const auto beforeCut = CrossfadeKeeper::find(*lane);
         for (auto* c : snap)
         {
             // kXf=0: 削除は接合相手がいないのでクロスフェードは作らない (隙間が残る)。
@@ -149,9 +150,10 @@ void TimelineView::deleteSelectionRange()
                 rp.fadeOut    = juce::jmin(before.fadeOut, plan.rightDuration * 0.5);
                 makeSplitTail(lane, rp, before.fadeOutCurve, c->hasCustomColour(),
                               before.gainPoints, splitLocal, dbAtSplit,
-                              track->getFormatManager(), track->getThumbnailCache());
+                              track->getFormatManager(), track->getThumbnailCache(), c);
             }
         }
+        keepCrossfades(lane, beforeCut);
     }
 
     // MIDI トラックも範囲の部分を消す (範囲の外へはみ出した部分は断片として残す)。
@@ -592,6 +594,7 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
             for (auto* p : pasted) if (p == c) { isPasted = true; break; }
             if (!isPasted) targets.push_back(c);
         }
+        const auto beforeCut = CrossfadeKeeper::find(*lane);
         const auto clipAlive = clipResolver();  // ループ外で 1 回構築 (各アクションへはコピー)
         for (auto* c : targets)
         {
@@ -653,10 +656,11 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
                                                            : juce::jmin(0.010, plan.rightDuration * 0.5);
                 rp.fadeOut    = juce::jmin(before.fadeOut, plan.rightDuration * 0.5);
                 makeSplitTail(lane, rp, before.fadeOutCurve, c->hasCustomColour(),
-                              before.gainPoints, splitLocal, dbAtSplit, fmt, cache);
+                              before.gainPoints, splitLocal, dbAtSplit, fmt, cache, c);
                 rightXfOut = juce::jmax(rightXfOut, plan.insFadeOut);
             }
         }
+        keepCrossfades(lane, beforeCut, pasted);
     };
 
     for (auto& e : clipboard)
@@ -1031,7 +1035,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
 
     // ── Lane 0 の既存クリップで [trimT1, trimT2] と被る部分を分割/トリム/削除 ──
     auto& dstClips = dstLane->clips;
-    std::vector<std::unique_ptr<AudioClip>> appended;
+    const auto beforeCut = CrossfadeKeeper::find(*dstLane);
     // 置き換えられて消えるクリップ。再生中の音声処理がまだ読んでいるので、ここでは破棄しない
     std::vector<std::unique_ptr<AudioClip>> removed;
     for (auto it = dstClips.begin(); it != dstClips.end(); )
@@ -1092,8 +1096,8 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             rightClip->setFadeOutCurve(clip->getFadeOutCurve());
             rightClip->setFadeOutSecs(origFadeOut);
             rightClip->getGainPointsRW() = AudioClip::trimmedEnvelope(clip->getGainPoints(), trimT2 - cs);
-            appended.push_back(std::move(rightClip));
-
+            // 元のクリップのすぐ後ろに入れる (重なった所の前後関係を変えない)
+            it = dstClips.insert(it + 1, std::move(rightClip));
             ++it;
             continue;
         }
@@ -1120,7 +1124,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
 
         ++it;
     }
-    for (auto& nc : appended) dstClips.push_back(std::move(nc));
+    CrossfadeKeeper::shorten(*dstLane, beforeCut, [](AudioClip*) {}, [](AudioClip*) { return false; });
 
     // ── 採用クリップを Lane 0 に追加 (両端にフェード適用) ──
     std::set<AudioClip*> newTakeClips;
@@ -1155,58 +1159,6 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             nc->setFadeInSecs(0.005);
             nc->setFadeOutSecs(0.005);
             newTakeClips.insert(nc);
-        }
-    }
-
-    // ── 古いクロスフェードの残骸を削除 ──
-    // 新 take クリップ以外のクリップ同士が重なっていて、その重なり領域が
-    // take の挿入範囲 [t1, t2] と交差する場合のみ解消する。
-    // (take と無関係な既存クロスフェードはそのまま保持する)
-    {
-        auto& cs = dstLane->clips;
-        bool changed = true;
-        while (changed)
-        {
-            changed = false;
-            for (size_t i = 0; i < cs.size() && !changed; ++i)
-            {
-                for (size_t j = 0; j < cs.size() && !changed; ++j)
-                {
-                    if (i == j) continue;
-                    auto* A = cs[i].get();
-                    auto* B = cs[j].get();
-                    if (newTakeClips.count(A) || newTakeClips.count(B)) continue;
-                    const double aS = A->getStartPosition();
-                    const double aE = A->getEndPosition();
-                    const double bS = B->getStartPosition();
-                    const double bE = B->getEndPosition();
-                    // A が左、B が右で重なる
-                    if (!(aS <= bS && bS < aE - 0.001 && aE <= bE + 0.001)) continue;
-                    // 重なり領域 [bS, aE] が take 範囲 [t1, t2] と交差しない場合はスキップ
-                    const double ovS = bS;
-                    const double ovE = aE;
-                    if (ovE <= t1 + 0.001 || ovS >= t2 - 0.001) continue;
-
-                    const double shift = aE - bS;
-                    const double newBStart = aE;
-                    const double newBDur   = bE - newBStart;
-                    if (newBDur <= 0.01)
-                    {
-                        removed.push_back(std::move(cs[j]));
-                        cs.erase(cs.begin() + (std::ptrdiff_t)j);
-                    }
-                    else
-                    {
-                        B->setStartPosition(newBStart);
-                        B->setFileOffset(B->getFileOffset() + shift);
-                        B->getGainPointsRW() = AudioClip::trimmedEnvelope(B->getGainPoints(), shift);
-                        B->setDuration(newBDur);
-                        B->setFadeInSecs(0.0);
-                    }
-                    A->setFadeOutSecs(0.0);
-                    changed = true;
-                }
-            }
         }
     }
 
@@ -1281,6 +1233,8 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             // 重なり区間は同じファイルの同じ位置 = 同一サンプルなので、線形カーブなら
             // (1-t)*x + t*x = x で完全に透過する (コーム/レベルバンプ無し)。後段で curve を Linear に強制。
             const bool sameAudio = AudioClip::isSameContinuousAudio(*A, *B);
+
+            if (B->getEndPosition() <= A->getEndPosition()) continue;   // B が A の中に収まる所は境界ではない
 
             double overlap = A->getEndPosition() - B->getStartPosition();
             if (overlap < -0.005) continue;   // 大きな隙間 (意図的な間) は触らない
@@ -1546,13 +1500,15 @@ AudioClip* TimelineView::makeSplitTail(Lane* lane, const EditActions::ClipParams
                                        FadeCurve srcFadeOutCurve, bool srcHasCustomColour,
                                        const std::vector<GainPoint>& srcGainPoints,
                                        double splitLocalSecs, float dbAtSplit,
-                                       juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache)
+                                       juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
+                                       const AudioClip* source)
 {
     AudioClip* tail = nullptr;
+    const juce::int64 sourceUid = source != nullptr ? source->getUid() : 0;
     if (undoManager)
     {
         // ClipAddAction は同一インスタンスを延命所有するので、追加後に設定した値は undo/redo を跨ぐ
-        auto* add = new EditActions::ClipAddAction(lane, params, fmt, cache, editChangeCb);
+        auto* add = new EditActions::ClipAddAction(lane, params, fmt, cache, editChangeCb, sourceUid);
         undoManager->perform(add);
         tail = add->getAddedClip();
     }
@@ -1569,6 +1525,7 @@ AudioClip* TimelineView::makeSplitTail(Lane* lane, const EditActions::ClipParams
             if (params.name.isNotEmpty()) tail->setName(params.name);
             tail->setStretch(params.stretch);
             tail->setAra(params.ara);
+            EditActions::placeLastAfter(*lane, sourceUid);
         }
     }
     if (tail != nullptr)
@@ -1584,6 +1541,25 @@ AudioClip* TimelineView::makeSplitTail(Lane* lane, const EditActions::ClipParams
                 srcGainPoints, splitLocalSecs, dbAtSplit);
     }
     return tail;
+}
+
+void TimelineView::keepCrossfades(Lane* lane, const CrossfadeKeeper::Snapshot& beforeCut,
+                                  const std::vector<AudioClip*>& added)
+{
+    if (lane == nullptr || beforeCut.junctions.empty()) return;
+    std::vector<EditActions::ClipState> before, after;
+    CrossfadeKeeper::shorten(*lane, beforeCut,
+        [&before](AudioClip* c)
+        {
+            for (auto& b : before) if (b.clip == c) return;
+            before.emplace_back();
+            before.back().capture(c);
+        },
+        [&added](AudioClip* c) { return std::find(added.begin(), added.end(), c) != added.end(); });
+    if (before.empty() || undoManager == nullptr) return;
+    for (auto& b : before) { after.emplace_back(); after.back().capture(b.clip); }
+    undoManager->perform(new EditActions::ClipsPropertyAction(
+        std::move(before), std::move(after), editChangeCb, clipResolver()));
 }
 
 void TimelineView::scrollByTracks(int steps)
