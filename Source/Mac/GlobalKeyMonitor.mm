@@ -24,6 +24,14 @@ public:
                     focused != nullptr && dynamic_cast<juce::TextEditor*>(focused) != nullptr)
                     return event;
 
+                // 日本語キーボードの「英数」「かな」は文字としては空白で届く。Space と間違えて再生/停止
+                // (録音中なら録音の停止) しないよう、入力の切り替えだけ OS に渡してここで止める
+                if (event.keyCode == 0x66 || event.keyCode == 0x68)   // kVK_JIS_Eisu / kVK_JIS_Kana
+                {
+                    [[NSTextInputContext currentInputContext] handleEvent:event];
+                    return nil;
+                }
+
                 NSString* chars = event.charactersIgnoringModifiers;
                 int unicode = (chars.length > 0) ? [chars characterAtIndex:0] : 0;
                 int mods = 0;
