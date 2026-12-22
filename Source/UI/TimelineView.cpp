@@ -1283,6 +1283,8 @@ void TimelineView::setBpm(double b)
 {
     bpm = b;
     ruler.setBpm(b);
+    // ルーラーは再生バーをピクセル位置で持つので、テンポが変わったら渡し直す
+    ruler.setPlayheadX(playheadSecs * (bpm / 60.0) * pixelsPerBeat);
     // BPM 変更で playhead のピクセル位置が変わるため、旧位置の残像を消すには
     // 全面 repaint が必要 (setPlayheadPosition の差分 repaint だけだと旧位置の
     // ゴーストが残る)
@@ -1434,6 +1436,7 @@ void TimelineView::resized()
     hScrollBar.setBounds(bottomRow.getX(), sbTop, bottomRow.getWidth(), scrollBarSize);
 
     ruler.setPixelsPerBeat(pixelsPerBeat);
+    ruler.setPlayheadX(playheadSecs * (bpm / 60.0) * pixelsPerBeat);
     ruler.setScrollX(scrollX);
 
     // ── スクロール範囲: 実コンテンツの末尾 + 30 秒余裕、最低 5 分まで保証 ──

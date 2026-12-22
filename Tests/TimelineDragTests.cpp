@@ -100,6 +100,7 @@ public:
         testDoubleClickMakesBarClip();
         testPrimaryAfterClick();
         testGainPointKeepsLevel();
+        testTempoChangeMovesRulerPlayhead();
         testEqNodeClick();
     }
 
@@ -139,6 +140,21 @@ public:
     }
 
     // 内蔵 EQ のノードの端をクリックしただけでは値が動かない
+    // 停止中にテンポを変えると、下の再生バーだけ動いてルーラー側の線が古い位置に残っていた
+    void testTempoChangeMovesRulerPlayhead()
+    {
+        beginTest("changing the tempo or zoom while stopped moves the playhead in the ruler too");
+        Scene s(1);
+        s.tv.setPlayheadPosition(4.0);
+        expectWithinAbsoluteError(s.tv.getRuler().getPlayheadX(), 800.0, 0.01);
+        s.tv.setBpm(60.0);
+        expectWithinAbsoluteError(s.tv.getRuler().getPlayheadX(), 400.0, 0.01);
+        s.tv.setHorizontalZoom(50.0);
+        expectWithinAbsoluteError(s.tv.getRuler().getPlayheadX(), 200.0, 0.01);
+        s.tv.setBpm(120.0);
+        expectWithinAbsoluteError(s.tv.getRuler().getPlayheadX(), 400.0, 0.01);
+    }
+
     void testEqNodeClick()
     {
         beginTest("clicking an EQ node without moving does not change the EQ");

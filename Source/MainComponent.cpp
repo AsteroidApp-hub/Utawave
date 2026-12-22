@@ -2892,6 +2892,12 @@ void MainComponent::applyMusicState(const MusicState& s)
     audioEngine.setMetronomeBpm(bpm);
     audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
     audioEngine.setAppSettings(appSettings);
+    if (! isPlaying)   // 再生中はタイマーが更新する。停止中は同じ秒でも小節番号が変わるので出し直す
+    {
+        int bar1, beat1;
+        appSettings.barAndBeatAtTime(playPosition, bar1, beat1);
+        toolbar.setTimePosition(playPosition, bar1, beat1);
+    }
     markProjectDirty();
     // グリッド/マーカー/テンポ表示の再描画のみで十分 (トラック行は変わらない)。
     // refresh() を使うと add-marker 直後に開く名前エディタに影響しうるため repaint に留める。

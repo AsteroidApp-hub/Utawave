@@ -51,6 +51,7 @@ public:
     void setBpm(double bpm)           { currentBpm = bpm;    repaint(); }
     void setPixelsPerBeat(double ppb) { pixelsPerBeat = ppb; repaint(); }
     void setScrollX(double x)         { scrollX = x;         repaint(); }
+    double getPlayheadX() const { return playheadX; }
     void setPlayheadX(double newX)
     {
         if (std::abs(newX - playheadX) < 0.5) return;
