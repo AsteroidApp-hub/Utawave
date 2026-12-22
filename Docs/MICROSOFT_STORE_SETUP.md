@@ -47,8 +47,10 @@ Utawave の中で動く VST にもこれが及び、
 ## 1. 最初の 1 回だけ: 開発者登録とアプリ名の予約
 
 1. https://storedeveloper.microsoft.com から**個人**で登録する (無料。個人の Microsoft アカウント・身分証・自撮りが必要)。
-   個人から会社への変更は後からできない。
-2. Partner Center で新しいアプリを作り、`Utawave` の名前を予約する。
+   個人から会社への変更は後からできない。**個人アカウントは「事業や職業と関係のない配布」向け**とされているので、
+   事業の一部として扱う場合は、先に Microsoft のサポートへどちらになるか確認する。
+2. Partner Center で新しいアプリを作り、`Utawave` の名前を予約する (New product → MSIX or PWA app)。
+   **3 か月以内に公開しないと予約は取り消される**ので、公開時期が見えてから行う。
 3. アプリの「製品管理」→「製品 ID」に出る 3 つの値を、GitHub のリポジトリ変数に**一字一句そのまま**登録する
    (秘密の値ではない。Settings → Secrets and variables → Actions → **Variables** でもよい):
 
