@@ -8,6 +8,7 @@
 #include "Project/RecentProjects.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "Audio/LufsMeter.h"
+#include "Audio/PanLaw.h"
 #include "Export/ExportEngine.h"
 #include "Export/ExportDialog.h"
 #include "VST/PluginChain.h"
@@ -1845,11 +1846,9 @@ void MainComponent::syncAppCaptureTracks()
                 // prepare 済みならチェック 1 回で抜ける = 軽量)
                 audioEngine.ensureLiveChainPrepared(c.track->getPluginChain());
                 const float vol  = juce::Decibels::decibelsToGain(c.track->getVolume(), -60.0f);
-                const float pan  = c.track->getPan();
-                const float panL = (pan <= 0.0f) ? 1.0f : (1.0f - pan);
-                const float panR = (pan >= 0.0f) ? 1.0f : (1.0f + pan);
-                e.voice->gainL.store(vol * panL, std::memory_order_relaxed);
-                e.voice->gainR.store(vol * panR, std::memory_order_relaxed);
+                const auto [gL, gR] = balancePan(c.track->getPan(), vol);
+                e.voice->gainL.store(gL, std::memory_order_relaxed);
+                e.voice->gainR.store(gR, std::memory_order_relaxed);
                 e.voice->mute.store(c.track->isMuted(), std::memory_order_relaxed);
                 e.voice->solo.store(c.track->isSoloed(), std::memory_order_relaxed);
                 e.voice->trackIdx.store(c.idx, std::memory_order_relaxed);

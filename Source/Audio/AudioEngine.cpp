@@ -3,6 +3,7 @@
 
 #include "AudioEngine.h"
 #include "ClipCover.h"
+#include "PanLaw.h"
 #include "../Tracks/TrackManager.h"
 #include "../Tracks/MidiClip.h"
 #include "../VST/PluginChain.h"
@@ -38,10 +39,17 @@ static inline float computeVuCoef(double sampleRate, int numSamples)
     return (float) std::exp(-blockSec / kVuTauSec);
 }
 
+// トラックのフェーダーとパンを合わせた左右のゲイン (再生 / 書き出し / 停止中の試聴で共通)
+static inline PanGains trackGains(const Track* track)
+{
+    return track != nullptr ? balancePan(track->getPan(), juce::Decibels::decibelsToGain(track->getVolume()))
+                            : PanGains{};
+}
+
 // トラック出力メータ計測（plugin 通過後のステレオ trackBuf を読む）。
 // gainL / gainR にトラックの Vol×Pan を渡すと、ポストフェーダー（フェーダーに追従する）の
 // レベルを計測する。ピークは線形スケールなので magnitude に gain を掛けるだけで正確。
-static inline void measureStereoBuf(juce::AudioBuffer<float>& buf, int numSamples,
+static inline void measureStereoBuf(const juce::AudioBuffer<float>& buf, int numSamples,
                                     std::atomic<float>& peakL, std::atomic<float>& peakR,
                                     float& vuSmL, float& vuSmR,
                                     std::atomic<float>& vuL, std::atomic<float>& vuR,
@@ -1499,9 +1507,7 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
     }
     float baseGain      = liveTrackGain * liveClipGain;
 
-    // パン: -1=左、0=中央、+1=右（等価電力）
-    float panL = (liveTrackPan <= 0.0f) ? 1.0f : (1.0f - liveTrackPan);
-    float panR = (liveTrackPan >= 0.0f) ? 1.0f : (1.0f + liveTrackPan);
+    const auto [panL, panR] = balancePan(liveTrackPan);
 
     // エンベロープがある場合: ブロックの開始/終端でのdBから線形ランプ
     const auto* env = pc.envelope != nullptr ? pc.envelope->current.load(std::memory_order_acquire) : nullptr;
@@ -1803,6 +1809,22 @@ static bool exportTrackActive(int ti, const Track* trk, bool explicitFilter,
     return true;
 }
 
+ClickSynth::Block AudioEngine::clickBlockAt(double posSecs, const AppSettings* cfg) const
+{
+    // テンポはブロック単位で評価する。途中のテンポ変更があれば拍数を積分、無ければ単純な積
+    const bool tempoMap = cfg != nullptr && ! cfg->bpmChanges.empty();
+    ClickSynth::Block b;
+    b.posSecs     = posSecs;
+    b.beatsPerSec = (tempoMap ? cfg->bpmAtTime(posSecs) : metronomeBpm.load()) / 60.0;
+    b.beats       = tempoMap ? cfg->beatsAtTime(posSecs) : posSecs * b.beatsPerSec;
+    b.rateMul     = juce::jmax(0.01f, metronomeRateMul.load());
+    b.beatsPerBar = juce::jmax(1, metronomeBeatsPerBar.load());
+    b.sound       = metronomeSound.load();
+    b.accent      = metronomeAccent.load();
+    b.settings    = cfg;
+    return b;
+}
+
 void AudioEngine::renderOfflineRange(double startSec, double endSec,
                                       juce::AudioBuffer<float>& outBuffer,
                                       std::function<void(double)> progress,
@@ -1877,11 +1899,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     // (stems / 明示選択では従来どおり除外)。エンベロープ等は engine メンバでなくローカル
     // (audio thread の実時間クリック状態と競合しないように)
     juce::AudioBuffer<float> clickBlock(2, blockSize);
-    juce::Random clickRng;
-    double clkEnv = 0.0, clkPhase = 0.0, clkFreq = 1000.0;
-    bool   clkDown = false;
-    int    clkLastBeat = 0;
-    bool   clkInit = false;
+    ClickSynth clickSynthOffline;
 
     // ── プラグイン遅延補正 (PDC) のセットアップ ──
     // 重いプラグイン (リニアフェーズ EQ / ルックアヘッド系リミッター等) を挿したトラックは、
@@ -2222,12 +2240,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
                     return;
                 }
 
-                const float vol  = track ? juce::Decibels::decibelsToGain(track->getVolume()) : 1.0f;
-                const float pan  = track ? track->getPan() : 0.0f;
-                const float panL = (pan <= 0.0f) ? 1.0f : (1.0f - pan);
-                const float panR = (pan >= 0.0f) ? 1.0f : (1.0f + pan);
-                const float gL = vol * panL;
-                const float gR = vol * panR;
+                const auto [gL, gR] = trackGains(track);
 
                 // フォルダ配下の子はフォルダバスへ、それ以外はドライミックスへ (再生と同じ)
                 juce::AudioBuffer<float>* dest = &blockBuf;
@@ -2352,12 +2365,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
                     ob.track->getPluginChain().processBlock(ob.buf, midi, &exportHead);
                 }
                 // フォルダの Vol / Pan / リバーブ送り (実時間ブランチと同じ式・同じ順序)
-                const float fVol  = juce::Decibels::decibelsToGain(ob.track->getVolume());
-                const float fPan  = ob.track->getPan();
-                const float fPanL = (fPan <= 0.0f) ? 1.0f : (1.0f - fPan);
-                const float fPanR = (fPan >= 0.0f) ? 1.0f : (1.0f + fPan);
-                const float fGL = fVol * fPanL;
-                const float fGR = fVol * fPanR;
+                const auto [fGL, fGR] = trackGains(ob.track);
                 blockBuf.addFrom(0, 0, ob.buf, 0, 0, n, fGL);
                 blockBuf.addFrom(1, 0, ob.buf, 1, 0, n, fGR);
 
@@ -2400,87 +2408,10 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
             Track* clickTr = snap->clickTrack;
             if (clickWillPlay && clickTr != nullptr)
             {
-                const double bpmHere = (exportCfg && !exportCfg->bpmChanges.empty())
-                                       ? exportCfg->bpmAtTime(posStart)
-                                       : metronomeBpm.load();
-                const double bps2 = bpmHere / 60.0;
-                const int    beatsPerBar = juce::jmax(1, metronomeBeatsPerBar.load());
-                const int    sound   = metronomeSound.load();
-                const bool   accent  = metronomeAccent.load();
-                const double rateMul = juce::jmax(0.01f, metronomeRateMul.load());
-                const double beatsAtBlockStart = (exportCfg && !exportCfg->bpmChanges.empty())
-                                                 ? exportCfg->beatsAtTime(posStart)
-                                                 : posStart * bps2;
-                if (!clkInit)
-                {
-                    // 開始位置ちょうどが拍境界なら、その拍から鳴らす (floor だけだと最初の
-                    // 拍が「越えた」判定にならず 1 拍目が欠ける)
-                    const double b0 = beatsAtBlockStart * rateMul;
-                    clkLastBeat = (int)std::floor(b0);
-                    if (std::abs(b0 - std::round(b0)) < 1e-9) clkLastBeat -= 1;
-                    clkInit = true;
-                }
-
                 clickBlock.setSize(2, n, false, false, true);
                 clickBlock.clear();
-                float* cs = clickBlock.getWritePointer(0);
-                for (int i = 0; i < n; ++i)
-                {
-                    const double localBeats = beatsAtBlockStart + bps2 * (double)i / sr;
-                    const int beatInt = (int)std::floor(localBeats * rateMul);
-                    if (beatInt > clkLastBeat)
-                    {
-                        clkEnv   = 1.0;
-                        clkPhase = 0.0;
-                        const double realBeatF = (double)beatInt / rateMul;
-                        const int    realBeatI = (int)std::round(realBeatF);
-                        const bool   onRealBeat = std::abs(realBeatF - (double)realBeatI) < 0.01;
-                        clkDown = onRealBeat &&
-                                  (!exportCfg || exportCfg->meterChanges.empty()
-                                   ? (realBeatI % beatsPerBar == 0)
-                                   : exportCfg->isDownbeatAtBeat(realBeatI));
-                        const bool downHi = accent && clkDown;
-                        switch (sound)
-                        {
-                            case 0: clkFreq = downHi ? 1500.0 : 1000.0; break;  // Beep
-                            case 1: clkFreq = downHi ? 2000.0 : 1500.0; break;  // Stick
-                            case 2: clkFreq = downHi ? 800.0  : 600.0;  break;  // Cowbell
-                            case 3: clkFreq = downHi ? 600.0  : 400.0;  break;  // Wood
-                            case 4: clkFreq = downHi ? 2200.0 : 1700.0; break;  // Tick
-                            case 5: clkFreq = downHi ? 1200.0 : 900.0;  break;  // Bell
-                            default: clkFreq = 1000.0;
-                        }
-                        clkLastBeat = beatInt;
-                    }
-                    if (clkEnv > 0.001)
-                    {
-                        float s = 0.0f;
-                        clkPhase += 2.0 * juce::MathConstants<double>::pi * clkFreq / sr;
-                        switch (sound)
-                        {
-                            case 0: s = (float)(std::sin(clkPhase) * clkEnv); break;
-                            case 1: s = (clickRng.nextFloat() * 2.0f - 1.0f) * (float)clkEnv * 0.7f; break;
-                            case 2: s = (std::sin(clkPhase) > 0 ? 1.0f : -1.0f) * (float)clkEnv * 0.5f; break;
-                            case 3: s = (float)((std::asin(std::sin(clkPhase))
-                                                 / juce::MathConstants<double>::halfPi) * clkEnv) * 0.5f
-                                        + (clickRng.nextFloat() * 2.0f - 1.0f) * (float)clkEnv * 0.2f; break;
-                            case 4: s = (float)(std::sin(clkPhase) * clkEnv * clkEnv); break;
-                            case 5:
-                            {
-                                const double s1 = std::sin(clkPhase);
-                                const double s2 = std::sin(clkPhase * 2.756);
-                                s = (float)((s1 + s2 * 0.5) * clkEnv * 0.6);
-                                break;
-                            }
-                            default: s = (float)(std::sin(clkPhase) * clkEnv);
-                        }
-                        s *= accent ? (clkDown ? 1.3f : 0.85f) : 1.0f;
-                        cs[i] = s;
-                        const double decay = (sound == 1 || sound == 4) ? 0.997 : 0.9985;
-                        clkEnv *= decay;
-                        if (clkEnv < 0.001) clkEnv = 0.0;
-                    }
-                }
+                clickSynthOffline.render(clickBlock.getWritePointer(0), n, sr,
+                                         clickBlockAt(posStart, exportCfg.get()), /*allowNew*/ true);
 
                 // CLICK トラックの INS チェーン (EQ 等) を通す
                 if (clickTr->getPluginChain().getNumPlugins() > 0)
@@ -2497,17 +2428,9 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
 
                 // vol/pan はチェーン後段 (実時間と同じ)。クリック基本音量 = トラックゲイン × 0.5。
                 // Pre-Fader ではフェーダー/パンを掛けない (他トラックと同じ扱い)
-                if (preFader)
-                {
-                    clickGL = clickGR = 0.5f;
-                }
-                else
-                {
-                    const float vol  = juce::Decibels::decibelsToGain(clickTr->getVolume()) * 0.5f;
-                    const float pan  = clickTr->getPan();
-                    clickGL = vol * ((pan <= 0.0f) ? 1.0f : (1.0f - pan));
-                    clickGR = vol * ((pan >= 0.0f) ? 1.0f : (1.0f + pan));
-                }
+                const auto g = preFader ? PanGains{} : trackGains(clickTr);
+                clickGL = g.l * 0.5f;
+                clickGR = g.r * 0.5f;
                 clickActive = true;
             }
         }
@@ -2586,10 +2509,7 @@ void AudioEngine::mixInputMonitoring(const float* const* inputChannelData, int n
     // パン + フェーダー音量: 返しにトラックのパンとフェーダーを反映する (再生時と同じリニア
     // バランス則・FX 後段で適用)。pan=0/gain=1 (0dB) なら gL=gR=1 = センター等倍 (従来挙動)。
     // mono は L/R 同信号 + このゲインで定位、stereo は L=srcL/R=srcR にバランスを掛ける。
-    const float panL = (monPan <= 0.0f) ? 1.0f : (1.0f - monPan);
-    const float panR = (monPan >= 0.0f) ? 1.0f : (1.0f + monPan);
-    const float gL   = monGain * panL;
-    const float gR   = monGain * panR;
+    const auto [gL, gR] = balancePan(monPan, monGain);
 
     // 主モニタトラックに INS があれば、返し音をそのチェーンに通す (EQ/Comp/VST をライブに掛ける)。
     // 空 / 未設定なら従来のドライ返し。monitorChainBuf が未確保 (デバイス未開始) のときは安全側で
@@ -2986,6 +2906,27 @@ void AudioEngine::processAudioSegment(
         const int previewCh = juce::jmax(2, numOutputChannels);
         if (previewBuf.getNumChannels() < previewCh || previewBuf.getNumSamples() < numSamples)
             previewBuf.setSize(previewCh, numSamples, false, false, true);
+        // 停止中に鳴らす音 (シンセ / プラグインの試聴 / MIDI キーボード) を、再生中と同じ音量・パンで
+        // 出力へ足し、トラックのメーターへ反映する (マスターは通さない)
+        auto mixPreview = [&](const juce::AudioBuffer<float>& buf, const Track* track, int tidx)
+        {
+            const auto [gL, gR] = trackGains(track);
+            for (int ch = 0; ch < numOutputChannels; ++ch)
+                juce::FloatVectorOperations::addWithMultiply(
+                    outputChannelData[ch], buf.getReadPointer(juce::jmin(ch, buf.getNumChannels() - 1)),
+                    ch == 0 ? gL : gR, numSamples);
+
+            if (tidx >= 0 && tidx < kMaxTracksMeters)
+            {
+                trackMeterFed[tidx] = 1;
+                measureStereoBuf(buf, numSamples,
+                                 trackOutPeakL[tidx], trackOutPeakR[tidx],
+                                 trackOutVUSmoothL[tidx], trackOutVUSmoothR[tidx],
+                                 trackOutVUL[tidx], trackOutVUR[tidx],
+                                 vuCoef, gL, gR);
+            }
+        };
+
         juce::MidiBuffer emptyMidi;
         for (size_t ti = 0; ti < snap->synths.size(); ++ti)
         {
@@ -3003,30 +2944,7 @@ void AudioEngine::processAudioSegment(
             // Mute トラックは出力しない
             if (track && track->isMuted()) continue;
 
-            // Vol (dB → linear)
-            const float vol = track ? juce::Decibels::decibelsToGain(track->getVolume(), -60.0f) : 1.0f;
-            // Pan: -1..+1 を左右ゲイン (sin/cos 法)
-            const float pan = track ? juce::jlimit(-1.0f, 1.0f, track->getPan()) : 0.0f;
-            const float panL = std::cos((pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi);
-            const float panR = std::sin((pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi);
-
-            for (int ch = 0; ch < numOutputChannels; ++ch)
-            {
-                const float chGain = vol * (ch == 0 ? panL : panR);
-                const float* src = previewBuf.getReadPointer(juce::jmin(ch, previewBuf.getNumChannels() - 1));
-                juce::FloatVectorOperations::addWithMultiply(outputChannelData[ch], src, chGain, numSamples);
-            }
-
-            // トラック出力メータへ反映 (ライブ MIDI 演奏 / プレビューで Peak・VU が動くように)
-            if ((int) ti < kMaxTracksMeters)
-            {
-                trackMeterFed[ti] = 1;
-                measureStereoBuf(previewBuf, numSamples,
-                                 trackOutPeakL[ti], trackOutPeakR[ti],
-                                 trackOutVUSmoothL[ti], trackOutVUSmoothR[ti],
-                                 trackOutVUL[ti], trackOutVUR[ti],
-                                 vuCoef, vol * panL, vol * panR);
-            }
+            mixPreview(previewBuf, track, (int) ti);
         }
 
         // ── 停止中もトラックのプラグインチェーンを処理する (Melodyne 等の編集プレビュー音を鳴らす) ──
@@ -3069,26 +2987,7 @@ void AudioEngine::processAudioSegment(
                 if (chainOk)
                     chain.processBlock(buf, emptyMidi, &playHead);
 
-                // トラックの Vol/Pan を反映して出力へ (synth プレビューと同じ扱い・マスターは通さない)
-                const float vol  = juce::Decibels::decibelsToGain(trk->getVolume(), -60.0f);
-                const float pan  = juce::jlimit(-1.0f, 1.0f, trk->getPan());
-                const float panL = std::cos((pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi);
-                const float panR = std::sin((pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi);
-                for (int ch = 0; ch < numOutputChannels; ++ch)
-                {
-                    const float chGain = vol * (ch == 0 ? panL : panR);
-                    const float* src = buf.getReadPointer(juce::jmin(ch, buf.getNumChannels() - 1));
-                    juce::FloatVectorOperations::addWithMultiply(outputChannelData[ch], src, chGain, numSamples);
-                }
-                if (tidx < kMaxTracksMeters)
-                {
-                    trackMeterFed[tidx] = 1;
-                    measureStereoBuf(buf, numSamples,
-                                     trackOutPeakL[tidx], trackOutPeakR[tidx],
-                                     trackOutVUSmoothL[tidx], trackOutVUSmoothR[tidx],
-                                     trackOutVUL[tidx], trackOutVUR[tidx],
-                                     vuCoef, vol * panL, vol * panR);
-                }
+                mixPreview(buf, trk, tidx);
             }
 
             // ── ライブ MIDI (MIDI キーボード) 対象トラックの INS チェーン (VSTi) ──
@@ -3153,27 +3052,7 @@ void AudioEngine::processAudioSegment(
                     // ミュートでチェーン処理ごと止めると、ミュート中に離した鍵の note-off が
                     // プラグインに届かず、ミュート解除後に鳴りっぱなしになる
                     if (!mp->track->isMuted())
-                    {
-                        const float vol  = juce::Decibels::decibelsToGain(mp->track->getVolume(), -60.0f);
-                        const float pan  = juce::jlimit(-1.0f, 1.0f, mp->track->getPan());
-                        const float panL = std::cos((pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi);
-                        const float panR = std::sin((pan * 0.5f + 0.5f) * juce::MathConstants<float>::halfPi);
-                        for (int ch = 0; ch < numOutputChannels; ++ch)
-                        {
-                            const float chGain = vol * (ch == 0 ? panL : panR);
-                            const float* src = buf.getReadPointer(juce::jmin(ch, buf.getNumChannels() - 1));
-                            juce::FloatVectorOperations::addWithMultiply(outputChannelData[ch], src, chGain, numSamples);
-                        }
-                        if (mp->trackIdx < kMaxTracksMeters)
-                        {
-                            trackMeterFed[mp->trackIdx] = 1;
-                            measureStereoBuf(buf, numSamples,
-                                             trackOutPeakL[mp->trackIdx], trackOutPeakR[mp->trackIdx],
-                                             trackOutVUSmoothL[mp->trackIdx], trackOutVUSmoothR[mp->trackIdx],
-                                             trackOutVUL[mp->trackIdx], trackOutVUR[mp->trackIdx],
-                                             vuCoef, vol * panL, vol * panR);
-                        }
-                    }
+                        mixPreview(buf, mp->track, mp->trackIdx);
                 }
             }
         }
@@ -3378,12 +3257,7 @@ void AudioEngine::processAudioSegment(
                 auto* track    = activeTracks[ai];
 
                 // トラック Vol / Pan を算出（メータをポストフェーダーにするため）
-                const float vol  = track ? juce::Decibels::decibelsToGain(track->getVolume()) : 1.0f;
-                const float pan  = track ? track->getPan() : 0.0f;
-                const float panL = (pan <= 0.0f) ? 1.0f : (1.0f - pan);
-                const float panR = (pan >= 0.0f) ? 1.0f : (1.0f + pan);
-                const float gL = vol * panL;
-                const float gR = vol * panR;
+                const auto [gL, gR] = trackGains(track);
 
                 // トラック出力メータ（Vol/Pan 適用後 = ポストフェーダー。フェーダーに追従する）
                 if (tidx >= 0 && tidx < kMaxTracksMeters)
@@ -3580,12 +3454,7 @@ void AudioEngine::processAudioSegment(
             if (! audible) continue;
 
             // トラック Vol / Pan を先に算出（メータをポストフェーダーにするため）
-            const float vol  = juce::Decibels::decibelsToGain(mp.track->getVolume());
-            const float pan  = mp.track->getPan();
-            const float panL = (pan <= 0.0f) ? 1.0f : (1.0f - pan);
-            const float panR = (pan >= 0.0f) ? 1.0f : (1.0f + pan);
-            const float gL = vol * panL;
-            const float gR = vol * panR;
+            const auto [gL, gR] = trackGains(mp.track);
 
             // トラック出力メータ（Vol/Pan 適用後 = ポストフェーダー）
             if (mp.trackIdx >= 0 && mp.trackIdx < kMaxTracksMeters)
@@ -3647,12 +3516,7 @@ void AudioEngine::processAudioSegment(
             }
 
             // フォルダの Vol / Pan (トラックと同じリニアバランス則。pan=0 は L/R 等倍 = 従来挙動)
-            const float fVol  = juce::Decibels::decibelsToGain(fb.track->getVolume());
-            const float fPan  = fb.track->getPan();
-            const float fPanL = (fPan <= 0.0f) ? 1.0f : (1.0f - fPan);
-            const float fPanR = (fPan >= 0.0f) ? 1.0f : (1.0f + fPan);
-            const float fGL = fVol * fPanL;
-            const float fGR = fVol * fPanR;
+            const auto [fGL, fGR] = trackGains(fb.track);
 
             // フォルダ出力メータ (Vol/Pan 適用後 = ポストフェーダー)
             if (fb.trackIdx >= 0 && fb.trackIdx < kMaxTracksMeters)
@@ -3789,132 +3653,19 @@ void AudioEngine::processAudioSegment(
 
     // メトロノーム合成（再生中のみ）。鳴らすのは CLICK トラックが有効なときだけで、
     // カウントイン中も自動では鳴らさない（クリックが欲しいユーザーは CLICK トラックを作る）。
-    if (metronomeEnabled.load() || clickEnvelope > 0.001)
+    if (metronomeEnabled.load() || clickSynth.isRinging())
     {
-        // 現在位置のBPM（途中変更を考慮、ブロック単位で評価）。appCfg はブロック先頭で取得済み。
-        double bpmHere = appCfg->bpmChanges.empty()
-                         ? metronomeBpm.load()
-                         : appCfg->bpmAtTime(posStart);
-        double bps   = bpmHere / 60.0;
-        int    beatsPerBar = juce::jmax(1, metronomeBeatsPerBar.load());
-        float  vol   = metronomeVolume.load();
-        float  pan   = metronomePan.load();
-        int    sound = metronomeSound.load();
-        bool   accent = metronomeAccent.load();
-        double rateMul = juce::jmax(0.01f, metronomeRateMul.load());
-
-        // 曲頭からの累積拍数（BPM変更があれば積分、無ければ単純積）
-        double beatsAtBlockStart = appCfg->bpmChanges.empty()
-                                   ? posStart * bps
-                                   : appCfg->beatsAtTime(posStart);
-
         if (clickResetPending.exchange(false, std::memory_order_relaxed))
-            clickLastBeatInt = kClickUnset;
-
-        // レート変化 or BPM変更で累積ビートが巻き戻ったら再同期
-        int subBeatIntAtStart = (int)std::floor(beatsAtBlockStart * rateMul);
-        if (rateMul != clickLastRateMul || subBeatIntAtStart < clickLastBeatInt
-            || subBeatIntAtStart > clickLastBeatInt + 1)
-        {
-            clickLastRateMul = rateMul;
-            // 拍の頭ちょうどから始まる時はその拍を鳴らす。拍の途中からなら次の拍まで鳴らさない
-            const double b = beatsAtBlockStart * rateMul;
-            clickLastBeatInt = std::abs(b - std::round(b)) < 1.0e-6 ? (int) std::round(b) - 1
-                                                                    : subBeatIntAtStart;
-        }
-
-        // パン: -1=左、0=中央、+1=右
-        float lGain = (pan <= 0.0f) ? 1.0f : (1.0f - pan);
-        float rGain = (pan >= 0.0f) ? 1.0f : (1.0f + pan);
+            clickSynth.reset();
 
         // 合成音はまずドライ (vol/pan 前) でスクラッチ ch0 に書き、CLICK トラックの INS
         // チェーン (EQ 等) を通してから vol/pan を掛けて出力へ加算する。これにより
         // 「メトロノームを EQ で削る」等が効く。チェーンは preparePlayback / aboutToStart で
         // 全トラック分 prepare 済み (Click も含む)。プラグインが無ければ従来どおりの直加算。
         clickSynthBuf.setSize(2, numSamples, false, false, true);
-        clickSynthBuf.clear();
-        float* cs = clickSynthBuf.getWritePointer(0);
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            double pos = posStart + (double)i / currentSampleRate;
-            double localBeats = beatsAtBlockStart + bps * (double)i / currentSampleRate;
-            int beatInt = (int)std::floor(localBeats * rateMul);
-
-            if (metronomeEnabled.load() && !clickSoloBlocked
-                && beatInt > clickLastBeatInt && pos >= 0.0)
-            {
-                clickEnvelope    = 1.0;
-                clickPhase       = 0.0;
-                // このサブクリックが小節頭（実拍境界 + 小節頭）か判定
-                double realBeatF = (double)beatInt / rateMul;
-                int    realBeatI = (int)std::round(realBeatF);
-                bool   onRealBeat = std::abs(realBeatF - (double)realBeatI) < 0.01;
-                clickIsDownbeat  = onRealBeat &&
-                                   (appCfg->meterChanges.empty()
-                                    ? (realBeatI % beatsPerBar == 0)
-                                    : appCfg->isDownbeatAtBeat(realBeatI));
-                bool downHi      = accent && clickIsDownbeat;
-                // 音色ごとの基本周波数
-                switch (sound)
-                {
-                    case 0: clickFreq = downHi ? 1500.0 : 1000.0; break;  // Beep
-                    case 1: clickFreq = downHi ? 2000.0 : 1500.0; break;  // Stick (ノイズ用に高め)
-                    case 2: clickFreq = downHi ? 800.0  : 600.0;  break;  // Cowbell
-                    case 3: clickFreq = downHi ? 600.0  : 400.0;  break;  // Wood
-                    case 4: clickFreq = downHi ? 2200.0 : 1700.0; break;  // Tick
-                    case 5: clickFreq = downHi ? 1200.0 : 900.0;  break;  // Bell
-                    default: clickFreq = 1000.0;
-                }
-                clickLastBeatInt = beatInt;
-            }
-
-            if (clickEnvelope > 0.001)
-            {
-                float s = 0.0f;
-                clickPhase += 2.0 * juce::MathConstants<double>::pi * clickFreq / currentSampleRate;
-                static juce::Random rng;
-
-                switch (sound)
-                {
-                    case 0: // Beep: サイン波
-                        s = (float)(std::sin(clickPhase) * clickEnvelope);
-                        break;
-                    case 1: // Stick: ノイズ + 速い減衰
-                        s = (rng.nextFloat() * 2.0f - 1.0f) * (float)clickEnvelope * 0.7f;
-                        break;
-                    case 2: // Cowbell: 矩形波
-                        s = (std::sin(clickPhase) > 0 ? 1.0f : -1.0f) * (float)clickEnvelope * 0.5f;
-                        break;
-                    case 3: // Wood: 三角波 + ノイズ
-                        s = (float)((std::asin(std::sin(clickPhase)) / juce::MathConstants<double>::halfPi)
-                                    * clickEnvelope) * 0.5f
-                            + (rng.nextFloat() * 2.0f - 1.0f) * (float)clickEnvelope * 0.2f;
-                        break;
-                    case 4: // Tick: 高めのサイン + 急峻な減衰
-                        s = (float)(std::sin(clickPhase) * clickEnvelope * clickEnvelope);
-                        break;
-                    case 5: // Bell: サイン + 倍音
-                    {
-                        double s1 = std::sin(clickPhase);
-                        double s2 = std::sin(clickPhase * 2.756);  // 鐘らしい不協倍音
-                        s = (float)((s1 + s2 * 0.5) * clickEnvelope * 0.6);
-                        break;
-                    }
-                    default:
-                        s = (float)(std::sin(clickPhase) * clickEnvelope);
-                }
-
-                float strengthMul = accent ? (clickIsDownbeat ? 1.3f : 0.85f) : 1.0f;
-                s *= strengthMul;            // vol / pan はチェーン通過後に適用する
-                cs[i] = s;                   // ドライ (モノ) でスクラッチへ
-
-                // エンベロープ減衰（音色ごとに異なる）
-                double decay = (sound == 1 || sound == 4) ? 0.997 : 0.9985;  // Stick/Tick は速い減衰
-                clickEnvelope *= decay;
-                if (clickEnvelope < 0.001) clickEnvelope = 0.0;
-            }
-        }
+        clickSynth.render(clickSynthBuf.getWritePointer(0), numSamples, currentSampleRate,
+                          clickBlockAt(posStart, appCfg.get()),
+                          /*allowNew*/ metronomeEnabled.load() && !clickSoloBlocked);
 
         // CLICK トラックの INS チェーンを通す (EQ 等)。プラグインがあるときだけステレオ化して
         // 処理する (空チェーンは getActivePluginCountAtomic()==0 で素通り = 従来と同コスト)。
@@ -3932,6 +3683,8 @@ void AudioEngine::processAudioSegment(
         // vol / pan を掛けて出力へ加算 (通常トラックと同じく fader/pan はチェーン後段)
         const float* outL = clickSynthBuf.getReadPointer(0);
         const float* outR = chainStereo ? clickSynthBuf.getReadPointer(1) : outL;
+        const float  vol  = metronomeVolume.load();
+        const auto [lGain, rGain] = balancePan(metronomePan.load());
         if (numOutputChannels >= 2)
         {
             for (int i = 0; i < numSamples; ++i)
@@ -4088,7 +3841,7 @@ void AudioEngine::processAudioSegment(
             declickHold[0] = declickLast[0];
             declickHold[1] = declickLast[1];
             declickXfadeRemain = declickLen = kLoopDeclickLen;
-            clickLastBeatInt = kClickUnset;   // 先頭ちょうどの拍も鳴らす
+            clickSynth.reset();   // 先頭ちょうどの拍も鳴らす
             // ループ録音中は各ターゲットのライブ波形バッファを巻き戻してループ毎に新規描画
             // (ブロック先頭で取得済みの recCfg を使う)
             for (auto& tgt : recCfg->targets)

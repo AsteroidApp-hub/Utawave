@@ -9,6 +9,7 @@
 #include "../Recording/LiveRecordingBuffer.h"
 #include "../AppSettings.h"
 #include "../Tracks/AudioClip.h"
+#include "ClickSynth.h"
 #include "EnginePlayHead.h"
 #include "AudioWorkerPool.h"
 #include "StreamMirrorRing.h"
@@ -594,15 +595,10 @@ private:
     std::atomic<int>    metronomeBeatsPerBar { 4 };
     std::atomic<bool>   metronomeAccent     { true };
     std::atomic<float>  metronomeRateMul    { 1.0f };  // 1.0=Normal, 0.5=Half, 2.0=Double
-    // 内部状態（オーディオスレッドのみ）
-    static constexpr int kClickUnset = std::numeric_limits<int>::min();   // 次のブロックで位置から決め直す
-    int    clickLastBeatInt { kClickUnset };
+    ClickSynth        clickSynth;                   // 再生用 (audio thread 専用。書き出しは自分のものを持つ)
     std::atomic<bool> clickResetPending { false };  // stop() (画面側) からの拍カウントのリセット依頼
-    double clickLastRateMul { 1.0 };  // 直前ブロックで使った rateMul（変化検出用）
-    double clickEnvelope    { 0.0 };
-    double clickPhase       { 0.0 };
-    double clickFreq        { 1000.0 };
-    bool   clickIsDownbeat  { false };
+    // posSecs から始まるブロックのクリック音の条件 (再生と書き出しで共通)
+    ClickSynth::Block clickBlockAt(double posSecs, const AppSettings* cfg) const;
 
     std::atomic<bool>  playing         { false };
     // オフライン書き出し (renderOfflineRange) の実行中フラグ。書き出しは別スレッドで同じ
