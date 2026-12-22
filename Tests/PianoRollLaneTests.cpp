@@ -12,6 +12,7 @@
 // expect メッセージは ASCII。
 
 #include <JuceHeader.h>
+#include <map>
 #include "../Source/UI/PianoRollEditor.h"
 #include "../Source/Tracks/MidiClip.h"
 
@@ -316,6 +317,90 @@ public:
 
         testNoteCommands();
         testEditsDuringDrag();
+        testGroupMove();
+    }
+
+    // 複数ノートの移動は形を保ったまま端で止まる / クリックの手ぶれでは動かない /
+    // Shift+ドラッグは選択に足す / 窓を閉じると試聴中の音が止まる
+    void testGroupMove()
+    {
+        beginTest("note group moves keep their shape, clicks do not move notes, Shift-drag adds");
+        const auto plain = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier);
+        const auto shift = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
+        const auto cmdA  = juce::KeyPress('A', juce::ModifierKeys(juce::ModifierKeys::commandModifier), 0);
+        auto find = [](const MidiClip& c, int pitch) -> double
+        { for (const auto& n : readNotes(c)) if (n.pitch == pitch) return n.start; return -1.0; };
+        // x の位置でノートを掴める高さを探す (画面上の高さは表示位置しだいのため)
+        auto findNoteY = [&](PianoRollEditor& ed, float x) -> float
+        {
+            for (int y = 60; y < 420; y += 4)
+            {
+                ed.mouseDown(makeMouse(ed, { x, (float) y }, plain));
+                const int n = ed.getSelectedCountForTests();
+                ed.mouseUp(makeMouse(ed, { x, (float) y }, plain));
+                if (n == 1) return (float) y;
+            }
+            return -1.0f;
+        };
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 60, 0.25, 0.5);
+            putNote(clip, 64, 1.03, 0.5);   // グリッドから外れた音
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            const float x = 48.0f + 1.2f * 200.0f;   // 2 つ目の音の上
+            const float y = findNoteY(ed, x);
+            expect(y > 0.0f, "setup: the note can be grabbed");
+            ed.mouseDown(makeMouse(ed, { x, y }, plain));
+            ed.mouseDrag(makeMouse(ed, { x + 1.0f, y }, plain));
+            ed.mouseUp(makeMouse(ed, { x + 1.0f, y }, plain));
+            expectWithinAbsoluteError(find(clip, 64), 1.03, 1e-3, "a shaky click does not snap the note");
+            // 2 つ選んで大きく左へ: 先頭の音が 0 に着いた所で両方止まる
+            ed.keyPressed(cmdA);
+            ed.mouseDown(makeMouse(ed, { x, y }, plain));
+            ed.mouseDrag(makeMouse(ed, { x - 190.0f, y }, plain));
+            ed.mouseUp(makeMouse(ed, { x - 190.0f, y }, plain));
+            expectWithinAbsoluteError(find(clip, 60), 0.0, 1e-3, "the first note stops at the clip start");
+            expectWithinAbsoluteError(find(clip, 64), 0.78, 1e-3, "the other note keeps its distance");
+        }
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 120, 0.5, 0.5);
+            putNote(clip, 113, 0.5, 0.5);
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.keyPressed(cmdA);
+            ed.keyPressed(juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys(juce::ModifierKeys::shiftModifier), 0));
+            expect(find(clip, 120) >= 0.0 && find(clip, 113) >= 0.0, "an octave that does not fit moves nothing");
+        }
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 60, 0.5, 0.5);
+            putNote(clip, 60, 2.5, 0.5);
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            const float y = findNoteY(ed, 48.0f + 0.7f * 200.0f);
+            expect(y > 0.0f, "setup: first note found");
+            ed.mouseDown(makeMouse(ed, { 48.0f + 0.7f * 200.0f, y }, plain));
+            ed.mouseUp(makeMouse(ed, { 48.0f + 0.7f * 200.0f, y }, plain));
+            ed.mouseDown(makeMouse(ed, { 48.0f + 2.3f * 200.0f, y }, shift));
+            ed.mouseDrag(makeMouse(ed, { 48.0f + 2.8f * 200.0f, y + 5.0f }, shift));
+            ed.mouseUp(makeMouse(ed, { 48.0f + 2.8f * 200.0f, y + 5.0f }, shift));
+            expectEquals(ed.getSelectedCountForTests(), 2, "Shift-drag keeps the notes already selected");
+        }
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 60, 0.5, 4.0);
+            std::map<int, int> sounding;
+            {
+                PianoRollEditor ed(clip, 120.0);
+                ed.setSize(900, 520);
+                ed.onPreviewNote = [&sounding](int note, float, bool on) { sounding[note] += on ? 1 : -1; };
+                expect(findNoteY(ed, 48.0f + 1.0f * 200.0f) > 0.0f, "setup: the note was clicked");
+                expectEquals(sounding[60], 1, "setup: the clicked note sounds");
+            }
+            expectEquals(sounding[60], 0, "closing the editor stops the preview note");
+        }
     }
 
     // ドラッグ中のキー/ステップ入力で選択やノートが変わっても、ドラッグが範囲外を読まない

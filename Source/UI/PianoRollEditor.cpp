@@ -333,7 +333,37 @@ void PianoRollEditor::setPlayheadPosition(double secs)
             std::abs(x2 - x1) + 4, getHeight());
 }
 
-PianoRollEditor::~PianoRollEditor() = default;
+PianoRollEditor::~PianoRollEditor()
+{
+    // 試聴中に窓が閉じられると、音を止める予約 (SafePointer) も鍵盤の mouseUp も届かず、
+    // その音が鳴りっぱなしになる。ここで止めておく
+    if (onPreviewNote)
+    {
+        if (previewActiveNote >= 0) onPreviewNote(previewActiveNote, 0.0f, false);
+        if (auditionPitch >= 0 && auditionPitch != previewActiveNote)
+            onPreviewNote(auditionPitch, 0.0f, false);
+    }
+}
+
+// 複数ノートをまとめて動かす時の移動量を、全員がクリップの範囲と音域に収まる所で止める。
+// 1 音ずつ端で止めると、端に着いた音だけが詰まって和音やリズムの形が崩れる
+void PianoRollEditor::clampGroupMove(const std::vector<Note>& origs, double& dt, int& dPitch) const
+{
+    if (origs.empty()) return;
+    double minStart = origs.front().startSec, maxEnd = 0.0;
+    int lo = origs.front().pitch, hi = lo;
+    for (const auto& o : origs)
+    {
+        minStart = juce::jmin(minStart, o.startSec);
+        maxEnd   = juce::jmax(maxEnd, o.startSec + o.durationSec);
+        lo = juce::jmin(lo, o.pitch);
+        hi = juce::jmax(hi, o.pitch);
+    }
+    const double clipLen = clip.getDuration();
+    if (clipLen > 0.0) dt = juce::jmin(dt, juce::jmax(0.0, clipLen - maxEnd));
+    dt     = juce::jmax(dt, juce::jmin(0.0, -minStart));
+    dPitch = juce::jlimit(juce::jmin(0, minPitch - lo), juce::jmax(0, maxPitch - hi), dPitch);
+}
 
 // ── 座標変換 ──────────────────────────────────────────────────────────────
 int PianoRollEditor::pitchToY(int pitch) const
@@ -807,6 +837,7 @@ void PianoRollEditor::mouseDown(const juce::MouseEvent& e)
     // 空エリアクリック: 修飾なしなら範囲選択開始 (新規作成はダブルクリックで)
     if (!e.mods.isShiftDown() && !e.mods.isCommandDown())
         selected.clear();
+    rubberBaseSelection = selected;
     rubberBand = juce::Rectangle<int>(e.x, e.y, 0, 0);
     dragMode   = DragMode::RubberBand;
     repaint();
@@ -841,17 +872,18 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
         // アンカー (最初の選択ノート) の新位置をスナップし、その差分を全体に適用
         const double anchorOrig = dragOrigNotes.front().startSec;
         const double anchorNew  = snapTimeSecs(anchorOrig + dtSec);
-        const double snappedDt  = anchorNew - anchorOrig;
+        // ほぼ真上/真下へのドラッグや、クリック時の手ぶれでは時刻を動かさない
+        // (動かすと、グリッドから外れて演奏された音がクリックしただけで吸着してしまう)
+        double snappedDt = std::abs(dx) < kNoteDragStartPx ? 0.0 : anchorNew - anchorOrig;
+        int    groupPitch = dPitch;
+        clampGroupMove(dragOrigNotes, snappedDt, groupPitch);
         size_t k = 0;
         for (int idx : selected)
         {
             auto& n = notes[(size_t) idx];
             const auto& o = dragOrigNotes[k++];
-            n.startSec = juce::jmax(0.0, o.startSec + snappedDt);
-            // クリップ範囲を超えないようクランプ (末尾が clipLen を超えない)
-            if (clipLen > 0.0)
-                n.startSec = juce::jmin(n.startSec, juce::jmax(0.0, clipLen - n.durationSec));
-            n.pitch    = juce::jlimit(minPitch, maxPitch, o.pitch + dPitch);
+            n.startSec = o.startSec + snappedDt;
+            n.pitch    = o.pitch + groupPitch;
         }
         repaint();
     }
@@ -862,6 +894,7 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
         {
             auto& n = notes[(size_t) idx];
             const auto& o = dragOrigNotes[k++];
+            if (std::abs(dx) < kNoteDragStartPx) { n = o; continue; }   // クリックの手ぶれ
             const double newEnd   = o.startSec + o.durationSec;
             const double newStart = snapTimeSecs(juce::jmax(0.0, o.startSec + dtSec));
             n.startSec    = juce::jmin(newStart, newEnd - 0.01);
@@ -876,6 +909,7 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
         {
             auto& n = notes[(size_t) idx];
             const auto& o = dragOrigNotes[k++];
+            if (std::abs(dx) < kNoteDragStartPx) { n = o; continue; }   // クリックの手ぶれ
             double newEnd = snapTimeSecs(o.startSec + o.durationSec + dtSec);
             if (clipLen > 0.0) newEnd = juce::jmin(newEnd, clipLen);  // クリップ末尾でクランプ
             n.durationSec = juce::jmax(0.01, newEnd - o.startSec);
@@ -905,8 +939,10 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
         rubberBand = juce::Rectangle<int>::leftTopRightBottom(
             juce::jmin(dragStart.x, e.x), juce::jmin(dragStart.y, e.y),
             juce::jmax(dragStart.x, e.x), juce::jmax(dragStart.y, e.y));
-        // 重なるノートを選択
+        // 重なるノートを選択 (Shift 付きで始めた時は、もとの選択に足す)
         selected.clear();
+        for (int i : rubberBaseSelection)
+            if (i >= 0 && i < (int) notes.size()) selected.insert(i);
         for (int i = 0; i < (int) notes.size(); ++i)
         {
             const auto& n = notes[(size_t) i];
@@ -1610,15 +1646,16 @@ void PianoRollEditor::nudgeSelected(double secs, int semis)
 {
     if (selected.empty()) return;
     snapshotForUndo();
-    const double clipLen = clip.getDuration();
+    std::vector<Note> origs;
+    for (int idx : selected) origs.push_back(notes[(size_t) idx]);
+    int dPitch = semis;
+    clampGroupMove(origs, secs, dPitch);
+    if (dPitch != semis) dPitch = 0;   // 音域の端では動かさない (オクターブ移動が半端な音程にならない)
     for (int idx : selected)
     {
         auto& n = notes[(size_t) idx];
-        n.startSec = juce::jmax(0.0, n.startSec + secs);
-        // クリップ範囲を超えないようクランプ (末尾が clipLen を超えない)
-        if (clipLen > 0.0)
-            n.startSec = juce::jmin(n.startSec, juce::jmax(0.0, clipLen - n.durationSec));
-        n.pitch    = juce::jlimit(minPitch, maxPitch, n.pitch + semis);
+        n.startSec += secs;
+        n.pitch    += dPitch;
     }
     writeNotesToClip();
     // 単一ノート選択 + ピッチ変更時はプレビュー

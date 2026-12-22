@@ -482,6 +482,19 @@ if(UTAWAVE_BUILD_TESTS)
         Source/Localisation.cpp
     )
 
+    # 本物の TimelineView (テストは合成したマウス操作で動かす・計測ツールは描画を測る)
+    set(UTAWAVE_TIMELINE_SOURCES
+        Source/UI/TimelineView.cpp
+        Source/UI/TimelineView_Drawing.cpp
+        Source/UI/TimelineView_Mouse.cpp
+        Source/UI/TimelineView_ContextMenu.cpp
+        Source/UI/TimelineView_MidiEdit.cpp
+        Source/UI/TimelineView_Edit.cpp
+        Source/UI/TimelineView_EditOps.cpp
+        Source/UI/TimelineView_Markers.cpp
+        Source/UI/TimelineView_Stretch.cpp
+    )
+
     target_sources(UtawaveTests PRIVATE
         Tests/ExportEngineTests.cpp
         Tests/AudioEngineTests.cpp
@@ -525,6 +538,8 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/AudioWorkerPoolTests.cpp
         Tests/StreamMirrorTests.cpp
         Tests/PianoRollLaneTests.cpp
+        Tests/TimelineDragTests.cpp
+        ${UTAWAVE_TIMELINE_SOURCES}
         Tests/RenderGoldenTests.cpp
         Tests/AraTests.cpp
         ${UTAWAVE_HEADLESS_SOURCES}
@@ -641,15 +656,7 @@ if(UTAWAVE_BUILD_TESTS)
     target_sources(UtawaveBench PRIVATE
         Tests/BenchMain.cpp
         # タイムラインの描画を測るため本物の TimelineView をリンクする
-        Source/UI/TimelineView.cpp
-        Source/UI/TimelineView_Drawing.cpp
-        Source/UI/TimelineView_Mouse.cpp
-        Source/UI/TimelineView_ContextMenu.cpp
-        Source/UI/TimelineView_MidiEdit.cpp
-        Source/UI/TimelineView_Edit.cpp
-        Source/UI/TimelineView_EditOps.cpp
-        Source/UI/TimelineView_Markers.cpp
-        Source/UI/TimelineView_Stretch.cpp
+        ${UTAWAVE_TIMELINE_SOURCES}
         ${UTAWAVE_HEADLESS_SOURCES}
     )
     target_include_directories(UtawaveBench SYSTEM PRIVATE Source/ThirdParty/r8brain)

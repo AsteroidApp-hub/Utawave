@@ -215,6 +215,7 @@ void TimelineRuler::mouseDown(const juce::MouseEvent& e)
         if (hit >= 0 && !e.mods.isCommandDown() && !e.mods.isRightButtonDown())
         {
             draggingBpmIdx = hit;
+            markerDragStartX = e.x; markerDragMoved = false;
             beginMusicEdit();
             return;
         }
@@ -237,6 +238,7 @@ void TimelineRuler::mouseDown(const juce::MouseEvent& e)
         if (hit >= 0 && !e.mods.isCommandDown() && !e.mods.isRightButtonDown())
         {
             draggingMeterIdx = hit;
+            markerDragStartX = e.x; markerDragMoved = false;
             beginMusicEdit();
             return;
         }
@@ -267,6 +269,7 @@ void TimelineRuler::mouseDown(const juce::MouseEvent& e)
         if (lh != 0)
         {
             draggingLoopHandle = lh;
+            markerDragStartX = e.x; markerDragMoved = false;
             seekArmed          = false;
             return;
         }
@@ -396,6 +399,14 @@ void TimelineRuler::beginSeekDrag(const juce::MouseEvent& e)
 void TimelineRuler::mouseDrag(const juce::MouseEvent& e)
 {
     if (e.mods.isRightButtonDown()) return;
+
+    // クリックの手ぶれ (3px まで) では動かさない。拍子は「マウスの下の小節」へ動かすので、
+    // 縮小表示で旗をクリックしただけで何小節も先へ移っていた
+    if (draggingBpmIdx >= 0 || draggingMeterIdx >= 0 || draggingLoopHandle != 0)
+    {
+        if (std::abs(e.x - markerDragStartX) > 3) markerDragMoved = true;
+        if (! markerDragMoved) return;
+    }
 
     // テンポマーカーのドラッグ
     if (draggingBpmIdx >= 0 && draggingBpmIdx < (int)bpmChanges.size())

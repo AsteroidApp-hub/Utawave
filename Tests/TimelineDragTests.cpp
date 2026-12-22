@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2025-2026 Utawave
+
+// Utawave — タイムラインのドラッグ操作のユニットテスト
+//
+// 本物の TimelineView を画面に載せずに作り、合成 MouseEvent で mouseDown/Drag/Up を直接動かす。
+//   ・クリックの手ぶれ (1〜2px) ではクリップの位置・長さ・フェード・重なりの前後が変わらない
+//   ・複数選択を別トラックへ動かすと全員が移り、Undo 1 回で全員が元へ戻る
+//   ・クロスフェードした 2 つを一緒に動かしても、互いに切られない
+//   ・クロスフェードの中央/左端を動かしても、右クリップの音量カーブは音に対して動かない
+// 尺は 120 BPM・1 拍 100px = 1 秒 200px。ダミー File (デコードしない)。expect は ASCII。
+
+#include <JuceHeader.h>
+#include "../Source/UI/TimelineView.h"
+#include "../Source/Tracks/TrackManager.h"
+#include "../Source/Tracks/MidiClip.h"
+
+namespace
+{
+
+class TimelineDragTests : public juce::UnitTest
+{
+public:
+    TimelineDragTests() : juce::UnitTest("Timeline drags") {}
+
+    struct Scene
+    {
+        juce::AudioFormatManager fmt;
+        TrackManager             tm { fmt };
+        juce::UndoManager        undo;
+        TimelineView             tv { tm };
+        juce::Component&         comp { tv };   // マウス操作は Component として呼ぶ
+
+        explicit Scene(int numTracks)
+        {
+            fmt.registerBasicFormats();
+            for (int i = 0; i < numTracks; ++i) tm.addTrack("T" + juce::String(i + 1));
+            AppSettings s;
+            s.snapMode = SnapMode::Quarter;   // 0.5 秒
+            s.playheadFollowsSelection = false;
+            tv.setAppSettings(s);
+            tv.setBpm(120.0);
+            tv.setSize(1600, 900);
+            tv.setHorizontalZoom(100.0);
+            tv.setUndoManager(&undo);
+            tv.setEditChangeCallback([] {});
+            tv.refresh();
+        }
+        AudioClip* add(int track, double start, double dur, double offset = 0.0)
+        {
+            auto* c = tm.getTrack(track)->addClipToLane0(
+                juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("utawave_drag_dummy.wav"), start, dur);
+            c->setFileOffset(offset);
+            return c;
+        }
+        std::vector<std::unique_ptr<AudioClip>>& clips(int track) { return tm.getTrack(track)->getLane(0)->clips; }
+        float x(double sec) const { return (float) (sec * 200.0); }
+        // トラックのクリップ下半分 (移動として掴める高さ)
+        float y(int track)
+        {
+            return (float) (tv.getContentAreaForTests().getY() + tm.getTrackY(track)
+                            + tm.getTrack(track)->getMainHeight() * 7 / 10);
+        }
+        juce::MouseEvent ev(juce::Point<float> p, int extraMods = 0)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p,
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | extraMods),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tv, &tv, juce::Time::getCurrentTime(), p,
+                                    juce::Time::getCurrentTime(), 1, false);
+        }
+        void drag(juce::Point<float> from, juce::Point<float> to)
+        {
+            comp.mouseDown(ev(from));
+            comp.mouseDrag(ev(to));
+            comp.mouseUp(ev(to));
+        }
+        void shiftClick(juce::Point<float> p)
+        {
+            comp.mouseDown(ev(p, juce::ModifierKeys::shiftModifier));
+            comp.mouseUp(ev(p, juce::ModifierKeys::shiftModifier));
+        }
+        AudioClip* at(int track, double start)
+        {
+            for (auto& c : clips(track))
+                if (std::abs(c->getStartPosition() - start) < 1.0e-6) return c.get();
+            return nullptr;
+        }
+    };
+
+    void runTest() override
+    {
+        testShakyClick();
+        testGroupToOtherTrack();
+        testGroupKeepsCrossfade();
+        testCrossfadeDragKeepsEnvelope();
+        testRulerClicks();
+    }
+
+    // ルーラーのテンポ/拍子の旗・ルーラー範囲の端は、クリックの手ぶれでは動かない
+    void testRulerClicks()
+    {
+        beginTest("ruler flags and range ends do not move on a shaky click");
+        TimelineRuler r;
+        juce::Component& rc = r;
+        r.setSize(1200, 80);
+        r.setBpm(120.0);
+        r.setPixelsPerBeat(4.0);   // 1 小節 16px = 旗の幅に何小節も入る縮小表示
+        std::vector<MeterChange> meters { MeterChange { 10, 3, 4 } };
+        int updates = 0;
+        r.setMeterChanges(meters);
+        r.onMeterChangesUpdated = [&](const std::vector<MeterChange>&) { ++updates; };
+        auto ev = [&rc](float x, float y)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), { x, y },
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &rc, &rc, juce::Time::getCurrentTime(), { x, y },
+                                    juce::Time::getCurrentTime(), 1, false);
+        };
+        // 11 小節目 = 160px。旗は右へ伸びる
+        rc.mouseDown(ev(168.0f, 36.0f));
+        rc.mouseDrag(ev(170.0f, 36.0f));
+        rc.mouseUp(ev(170.0f, 36.0f));
+        expectEquals(updates, 0, "meter flag stays on a shaky click");
+        rc.mouseDown(ev(168.0f, 36.0f));
+        rc.mouseDrag(ev(260.0f, 36.0f));
+        rc.mouseUp(ev(260.0f, 36.0f));
+        expect(updates > 0, "a real drag still moves the flag");
+    }
+
+    void testShakyClick()
+    {
+        beginTest("a click that moves a pixel or two changes nothing");
+        Scene s(1);
+        auto* c = s.add(0, 1.13, 3.0, 0.5);   // グリッドから外れた録音
+        c->setFadeInSecs(0.4);
+        s.drag({ s.x(2.6), s.y(0) }, { s.x(2.6) + 2.0f, s.y(0) + 1.0f });
+        expectWithinAbsoluteError(c->getStartPosition(), 1.13, 1.0e-9, "move: the clip stays off the grid");
+        s.drag({ s.x(1.13) + 3.0f, s.y(0) }, { s.x(1.13) + 5.0f, s.y(0) });
+        expectWithinAbsoluteError(c->getStartPosition(), 1.13, 1.0e-9, "left edge: start unchanged");
+        s.drag({ s.x(4.13) - 3.0f, s.y(0) }, { s.x(4.13) - 5.0f, s.y(0) });
+        expectWithinAbsoluteError(c->getDuration(), 3.0, 1.0e-9, "right edge: length unchanged");
+        const float chipY = (float) (s.tv.getContentAreaForTests().getY() + 4);
+        s.drag({ s.x(1.53) + 5.0f, chipY }, { s.x(1.53) + 6.0f, chipY });
+        expectWithinAbsoluteError(c->getFadeInSecs(), 0.4, 1.0e-9, "fade handle: fade unchanged");
+        expect(! s.undo.canUndo(), "nothing was added to the undo history");
+
+        s.drag({ s.x(2.6), s.y(0) }, { s.x(3.1), s.y(0) });
+        expectWithinAbsoluteError(c->getStartPosition(), 1.5, 1.0e-6, "a real drag still snaps to the grid");
+
+        // 重なりの後ろにあるクリップを選んだだけで前後が入れ替わらない
+        Scene t(1);
+        auto* back  = t.add(0, 0.0, 4.0);
+        auto* front = t.add(0, 3.0, 3.0);
+        t.drag({ t.x(1.5), t.y(0) }, { t.x(1.5) + 1.0f, t.y(0) });
+        expectEquals((int) t.clips(0).size(), 2, "both clips are there");
+        if (t.clips(0).size() == 2)
+            expect(t.clips(0)[0].get() == back && t.clips(0)[1].get() == front, "a click keeps the stacking order");
+    }
+
+    void testGroupToOtherTrack()
+    {
+        beginTest("dragging several clips to another track moves all of them, in one undo step");
+        Scene s(3);
+        s.add(0, 1.0, 1.5);
+        s.add(0, 4.0, 1.5);
+        s.add(1, 4.0, 1.5);
+        auto grabAll = [&s]
+        {
+            s.shiftClick({ s.x(1.9), s.y(0) });
+            s.shiftClick({ s.x(4.9), s.y(0) });
+            s.shiftClick({ s.x(4.9), s.y(1) });
+        };
+        grabAll();
+        s.drag({ s.x(1.9), s.y(0) }, { s.x(2.4), s.y(1) });
+        expectEquals((int) s.clips(0).size(), 0, "the first track is empty");
+        expect(s.clips(1).size() == 2 && s.at(1, 1.5) && s.at(1, 4.5), "both clips of track 1 are on track 2");
+        expect(s.clips(2).size() == 1 && s.at(2, 4.5), "the clip of track 2 moved down by one as well");
+        s.undo.undo();
+        expect(s.clips(0).size() == 2 && s.at(0, 1.0) && s.at(0, 4.0), "one undo brings track 1 back");
+        expect(s.clips(1).size() == 1 && s.at(1, 4.0) && s.clips(2).empty(), "one undo brings track 2 back");
+
+        // 下にもうトラックが無い分がある時は、上下には動かさず横だけ動く (元に戻せる)
+        s.tv.clearSelectionsAfterExternalEdit();
+        grabAll();
+        s.drag({ s.x(1.9), s.y(0) }, { s.x(2.4), s.y(2) });
+        expect(s.at(0, 1.5) && s.at(0, 4.5) && s.at(1, 4.5) && s.clips(2).empty(), "no room below: horizontal only");
+        s.undo.undo();
+        expect(s.at(0, 1.0) && s.at(0, 4.0) && s.at(1, 4.0), "the horizontal move can be undone");
+    }
+
+    void testGroupKeepsCrossfade()
+    {
+        beginTest("clips crossfaded with each other move together without being cut");
+        for (const bool toOther : { false, true })
+        {
+            Scene s(2);
+            auto* a = s.add(0, 0.0, 3.0);
+            auto* b = s.add(0, 2.5, 3.0, 1.0);
+            a->setFadeOutSecs(0.5);
+            b->setFadeInSecs(0.5);
+            s.shiftClick({ s.x(1.5), s.y(0) });
+            s.shiftClick({ s.x(4.2), s.y(0) });
+            s.drag({ s.x(1.5), s.y(0) }, { s.x(6.5), s.y(toOther ? 1 : 0) });
+            const int t = toOther ? 1 : 0;
+            auto* na = s.at(t, 5.0);
+            auto* nb = s.at(t, 7.5);
+            expect(na != nullptr && nb != nullptr, "both clips moved by the same amount");
+            if (na == nullptr || nb == nullptr) continue;
+            expectWithinAbsoluteError(na->getDuration(), 3.0, 1.0e-6, "left clip keeps its length");
+            expectWithinAbsoluteError(nb->getDuration(), 3.0, 1.0e-6, "right clip keeps its length");
+            expectWithinAbsoluteError(na->getFadeOutSecs(), 0.5, 1.0e-6, "fade-out kept");
+            expectWithinAbsoluteError(nb->getFadeInSecs(), 0.5, 1.0e-6, "fade-in kept");
+        }
+    }
+
+    void testCrossfadeDragKeepsEnvelope()
+    {
+        beginTest("dragging a crossfade keeps the volume curve in place against the sound");
+        for (const bool centre : { true, false })
+        {
+            Scene s(1);
+            auto* a = s.add(0, 0.0, 3.0);
+            auto* b = s.add(0, 2.5, 3.0, 1.0);
+            a->setFadeOutSecs(0.5);
+            b->setFadeInSecs(0.5);
+            b->getGainPointsRW() = { { 1.0, 0.0f }, { 2.0, -12.0f } };   // 曲の 3.5 秒 / 4.5 秒
+            const float from = centre ? s.x(2.75) : s.x(2.5);
+            s.drag({ from, s.y(0) }, { from - 40.0f, s.y(0) });           // 0.2 秒左へ
+            expectWithinAbsoluteError(b->getStartPosition(), 2.3, 1.0e-6, "right clip starts earlier");
+            const auto& pts = b->getGainPoints();
+            expect(! pts.empty(), "curve kept");
+            if (! pts.empty())
+                expectWithinAbsoluteError(b->getStartPosition() + pts.back().time, 4.5, 1.0e-6, "curve stays with the sound");
+        }
+    }
+};
+
+static TimelineDragTests timelineDragTests;
+
+} // namespace

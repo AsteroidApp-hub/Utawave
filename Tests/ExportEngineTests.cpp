@@ -1674,7 +1674,17 @@ int main(int argc, char** argv)
 
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure(false);
-    runner.runAllTests();
+    // UTAWAVE_TEST_FILTER=名前の一部 で、そのテストだけを走らせる (開発中の確認用。CI は全部走らせる)
+    const auto filter = juce::SystemStats::getEnvironmentVariable("UTAWAVE_TEST_FILTER", {});
+    if (filter.isEmpty())
+        runner.runAllTests();
+    else
+    {
+        juce::Array<juce::UnitTest*> picked;
+        for (auto* t : juce::UnitTest::getAllTests())
+            if (t->getName().containsIgnoreCase(filter)) picked.add(t);
+        runner.runTests(picked);
+    }
 
     int passes = 0, failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)

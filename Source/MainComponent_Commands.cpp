@@ -362,6 +362,9 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
                     return true;
                 t->setRecArmed(!t->isRecArmed());
                 trackHeaderPanel.refresh();
+                // R ボタンで切り替えた時と同じ後処理 (入力メーターの開始・未保存の印)。
+                // これが無いと、キーで録音待機にした時だけ入力メーターが動かなかった
+                if (trackHeaderPanel.onTrackChanged) trackHeaderPanel.onTrackChanged();
                 // MIDI トラックのアームはライブ MIDI のモニタ対象に即反映 (録音先 = モニタ音源)
                 if (t->isMidiTrack()) updateLiveMidiTarget();
                 return true;
@@ -390,8 +393,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
                 if (t->isFolderTrack() || t->isAppCaptureTrack() || t->isMidiTrack() || t->isClickTrack())
                     return true;   // 音声入力を持たないトラック (I ボタンも出ない)
                 t->setInputMonitor(!t->isInputMonitor());
-                syncInputMonitorStateToEngine();
                 trackHeaderPanel.refresh();
+                if (trackHeaderPanel.onTrackChanged) trackHeaderPanel.onTrackChanged();
                 return true;
             }
             if (kc == 't' || kc == 'T')

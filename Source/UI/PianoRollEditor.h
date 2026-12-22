@@ -343,6 +343,9 @@ private:
     int               velocityIdx { -1 };
     std::vector<Note> dragOrigNotes;
     juce::Rectangle<int> rubberBand;
+    std::set<int>     rubberBaseSelection;   // 範囲選択を始めた時の選択 (Shift で追加選択)
+    static constexpr int kNoteDragStartPx = 3;   // これ未満の横移動では時刻・長さを変えない
+    void clampGroupMove(const std::vector<Note>& origs, double& dt, int& dPitch) const;
 
     // ノート作成中の状態
     int    createdNoteIdx { -1 };

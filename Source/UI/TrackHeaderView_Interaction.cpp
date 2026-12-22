@@ -450,7 +450,7 @@ void TrackHeaderView::handleTrackContextMenuResult(int result)
                 if (r != 1) return;
                 auto* self = safe.getComponent();
                 if (self == nullptr) return;
-                self->getTrack().setVolume((float) newVolDb);
+                self->editTrackUndoable([self, newVolDb] { self->getTrack().setVolume((float) newVolDb); });
                 self->volSlider.setValue(newVolDb, juce::dontSendNotification);
                 if (self->onChanged) self->onChanged();
                 self->repaint();

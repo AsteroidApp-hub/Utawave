@@ -315,6 +315,13 @@ void TimelineView::beginClipStretch(const ClipRef& ref, bool anchorEnd)
 void TimelineView::updateClipStretch(const juce::MouseEvent& e)
 {
     if (stretchSpanDur <= 0.0) return;
+    if (isClickJitter(e))   // クリックの手ぶれでは伸縮しない (今の倍率のまま)
+    {
+        const auto& st = stretchRef.clip->getStretch();
+        stretchPreviewRatio = st.isActive() ? st.ratio : 1.0;
+        repaint();
+        return;
+    }
     const double raw = juce::jmax(0.0, xToPosition(e.x));
     const double t   = e.mods.isCommandDown() ? raw : snapTime(raw);
     const double newDur = stretchAnchorEnd ? (stretchOrigEnd - t) : (t - stretchOrigStart);

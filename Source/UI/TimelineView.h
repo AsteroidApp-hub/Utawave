@@ -372,8 +372,10 @@ public:
         crossfadeNeighbor = nullptr;
         draggedGainPointIdx = -1;
         preDragStates.clear();
+        preDragOrder.clear();
         clearSelectionsAfterExternalEdit();
     }
+    juce::Rectangle<int> getContentAreaForTests() const { return getContentArea(); }
     bool hasSelectedClip()       const { return selectedClip.valid(); }
     bool hasSelectedCrossfade()  const { return selectedCrossfade.valid(); }
     // 現在の選択 (オーディオ/MIDI クリップ + 範囲選択のフォーカス) が属するトラック index 群。
@@ -566,6 +568,14 @@ private:
 
     // ヒット判定の許容値 (カーソル判定 mouseMove / 掴み判定 mouseDown / 描画で共通)
     static constexpr int    kXfadeHandleHitPx    { 8 };      // クロスフェード両端ハンドル半径
+    static constexpr int    kDragStartPx         { 3 };      // これ未満の横の動きはクリックとみなす
+    std::vector<std::pair<Lane*, std::vector<AudioClip*>>> preDragOrder;   // 掴む前の並び (動かさなければ戻す)
+    double mouseDownContentX { 0.0 };                        // mouseDown の位置 (スクロール込み px)
+    bool   isClickJitter(const juce::MouseEvent& e) const
+    { return std::abs((e.x + scrollX) - mouseDownContentX) < (double) kDragStartPx; }
+    // 波形クリップを置いて音が鳴るトラックか
+    static bool canHoldAudioClips(const Track* t)
+    { return t != nullptr && ! t->isFolderTrack() && ! t->isAppCaptureTrack() && ! t->isMidiTrack() && ! t->isClickTrack(); }
     static constexpr int    kHandleHitPx         { 6 };      // フェードチップ / GainPoint 半径
     static constexpr int    kStretchHitPx        { 12 };     // 下側の角 (タイムストレッチ) の高さ
     static constexpr double kOverlapEpsilonSecs  { 0.001 };  // 「重なりあり」とみなす下限 (1ms)
