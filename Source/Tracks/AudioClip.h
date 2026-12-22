@@ -123,6 +123,11 @@ public:
     AudioClip(const juce::File& file, double startPos, double durationSecs,
               juce::AudioFormatManager& fmtMgr, juce::AudioThumbnailCache& cache);
 
+    // クリップの通し番号。録音やテイク採用の Undo/Redo はレーンのクリップを作り直すが、同じクリップと
+    // して番号を引き継ぐ (adoptUid)。Undo 履歴はポインタでなくこの番号でクリップを探す
+    juce::int64          getUid()           const { return uid; }
+    void                 adoptUid(juce::int64 u)  { if (u != 0) uid = u; }
+
     const juce::File&    getFile()          const { return file; }
     double               getStartPosition() const { return startPosition; }
     double               getDuration()      const { return duration; }
@@ -287,6 +292,12 @@ public:
     }
 
 private:
+    static juce::int64 nextUid()
+    {
+        static std::atomic<juce::int64> counter { 0 };
+        return ++counter;
+    }
+    juce::int64               uid { nextUid() };
     juce::AudioFormatManager* formatManager { nullptr };
     juce::File           file;
     double               startPosition { 0.0 };

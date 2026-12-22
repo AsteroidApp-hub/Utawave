@@ -58,6 +58,7 @@ public:
     {
         testClipsProperty();
         testClipsPropertyValidator();
+        testHistoryAcrossLaneSnapshot();
         testClipsPropertyFileAndStretch();
         testStretchCarriedBySplitAndSnapshot();
         testRestoreOrderClamp();
@@ -382,6 +383,94 @@ public:
     // v0.5.6 Windows 実クラッシュ (redo → 破棄済み AudioClip::setName の String UAF) の回帰テスト。
     // 履歴中の後続アクション (LaneSnapshotAction 等) がインスタンスを再生成すると、
     // ClipsPropertyAction の生ポインタは undo/redo 時に破棄済みになり得る。
+    // 録音 / テイク採用 (LaneSnapshotAction) はレーンのクリップを作り直す。その前後の編集が
+    // Undo / Redo で途切れない (以前は移動が戻らず、貼り付けの Undo は失敗して履歴ごと消えた)
+    void testHistoryAcrossLaneSnapshot()
+    {
+        using Snap = EditActions::LaneSnapshotAction::ClipSnap;
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(8);
+        Lane lane;
+        juce::UndoManager um;
+        auto resolver = [&lane](juce::int64 uid) { return EditActions::findClipByUid(lane, uid); };
+        auto capture = [&lane]
+        {
+            std::vector<Snap> s;
+            for (auto& c : lane.clips) s.push_back(Snap::capture(c.get()));
+            return s;
+        };
+        auto find = [&lane](const juce::String& name) -> AudioClip*
+        {
+            for (auto& c : lane.clips) if (c->getName() == name) return c.get();
+            return nullptr;
+        };
+        auto record = [&](const juce::String& name, double start)
+        {
+            auto before = capture();
+            lane.addClip(juce::File("/tmp/h_rec.wav"), start, 1.0, fmt, cache)->setName(name);
+            um.beginNewTransaction();
+            um.perform(new EditActions::LaneSnapshotAction(&lane, std::move(before), capture(),
+                                                           fmt, cache, nullptr));
+        };
+        auto move = [&](AudioClip* c, double to)
+        {
+            EditActions::ClipState b; b.capture(c);
+            auto a = b; a.startPos = to;
+            um.beginNewTransaction();
+            um.perform(new EditActions::ClipsPropertyAction({ b }, { a }, nullptr, resolver));
+        };
+
+        beginTest("Undo history: a clip moved before a recording is moved back by undo x2");
+        lane.addClip(juce::File("/tmp/h_a.wav"), 0.0, 2.0, fmt, cache)->setName("A");
+        move(find("A"), 5.0);
+        record("take", 10.0);
+        expect(um.undo() && um.undo(), "undo x2");
+        expect(find("take") == nullptr, "recording removed");
+        expect(find("A") != nullptr && approxEq(find("A")->getStartPosition(), 0.0, 1e-9), "move undone");
+        expect(um.redo() && um.redo(), "redo x2");
+        expect(find("A") != nullptr && approxEq(find("A")->getStartPosition(), 5.0, 1e-9), "move redone");
+        expect(find("take") != nullptr, "recording redone");
+
+        beginTest("Undo history: paste / delete around a recording keep the whole history");
+        EditActions::ClipParams p;
+        p.file = juce::File("/tmp/h_p.wav"); p.startPos = 20.0; p.duration = 1.0; p.name = "P";
+        um.beginNewTransaction();
+        um.perform(new EditActions::ClipAddAction(&lane, p, fmt, cache, nullptr));
+        record("take2", 30.0);
+        um.beginNewTransaction();
+        um.perform(new EditActions::ClipDeleteAction(&lane, find("P"), nullptr));
+        expect(find("P") == nullptr, "deleted");
+        expect(um.undo() && find("P") != nullptr, "delete undone");
+        expect(um.undo() && find("take2") == nullptr, "recording undone");
+        expect(um.undo() && find("P") == nullptr, "paste undone");
+        expect(um.canUndo(), "older history is still there");
+        expect(um.redo() && find("P") != nullptr, "paste redone");
+        expect(um.redo() && find("take2") != nullptr, "recording redone");
+        expect(um.redo() && find("P") == nullptr && find("take2") != nullptr, "delete redone");
+
+        beginTest("Undo history: an edit of a split piece is redone after undo x2 / redo x2");
+        lane.clips.clear();
+        um.clearUndoHistory();
+        auto* s = lane.addClip(juce::File("/tmp/h_s.wav"), 0.0, 4.0, fmt, cache);
+        um.beginNewTransaction();
+        um.perform(new EditActions::ClipSplitAction(&lane, s, 1.0, fmt, cache, nullptr));
+        move(lane.clips.back().get(), 8.0);
+        expect(um.undo() && um.undo() && lane.clips.size() == 1, "back to one clip");
+        expect(um.redo() && um.redo() && lane.clips.size() == 2, "split again");
+        expect(approxEq(lane.clips.back()->getStartPosition(), 8.0, 1e-9), "moved piece is moved again");
+
+        lane.clips.clear();
+        um.clearUndoHistory();
+        s = lane.addClip(juce::File("/tmp/h_s.wav"), 0.0, 4.0, fmt, cache);
+        um.beginNewTransaction();
+        um.perform(new EditActions::StripSilenceAction(&lane, s, { { 0.0, 1.0 }, { 2.0, 4.0 } }, 0.01,
+                                                       fmt, cache, nullptr));
+        move(lane.clips.back().get(), 8.0);
+        expect(um.undo() && um.undo() && lane.clips.size() == 1, "strip silence undone");
+        expect(um.redo() && um.redo() && lane.clips.size() == 2, "strip silence redone");
+        expect(approxEq(lane.clips.back()->getStartPosition(), 8.0, 1e-9), "kept piece is moved again");
+    }
+
     void testClipsPropertyValidator()
     {
         beginTest("ClipsPropertyAction: validator skips destroyed clips (redo UAF regression)");
@@ -401,12 +490,10 @@ public:
 
         // clipStillExists と同じ作法のレーン走査バリデータ (呼ばれた回数も数える)
         int queries = 0;
-        auto validator = [&lane, &queries](AudioClip* c)
+        auto validator = [&lane, &queries](juce::int64 uid)
         {
             ++queries;
-            for (auto& cp : lane.clips)
-                if (cp.get() == c) return true;
-            return false;
+            return EditActions::findClipByUid(lane, uid);
         };
         EditActions::ClipsPropertyAction act({ oldA, oldB }, { newA, newB },
                                              nullptr, validator);

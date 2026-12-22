@@ -84,7 +84,7 @@ void TimelineView::deleteSelectionRange()
 
     using namespace ClipInsertGeometry;
     constexpr double kEps = 1e-4;
-    const auto clipAlive = clipAliveValidator();
+    const auto clipAlive = clipResolver();
 
     undoManager->beginNewTransaction();
     for (auto& [track, lane] : targets)
@@ -242,6 +242,16 @@ bool TimelineView::clipStillExists(AudioClip* target) const
     return false;
 }
 
+AudioClip* TimelineView::findClipByUid(juce::int64 uid) const
+{
+    for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
+        if (auto* track = trackManager.getTrack(ti))
+            for (int li = 0; li < track->getLaneCount(); ++li)
+                if (auto* lane = track->getLane(li))
+                    if (auto* c = EditActions::findClipByUid(*lane, uid)) return c;
+    return nullptr;
+}
+
 void TimelineView::pruneStaleClipSelections()
 {
     if (!selectedClip.valid() && extraSelections.empty()) return;
@@ -344,7 +354,7 @@ void TimelineView::deleteSelectedCrossfade()
     {
         undoManager->beginNewTransaction();
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            { oldA, oldB }, { newA, newB }, editChangeCb, clipAliveValidator()));
+            { oldA, oldB }, { newA, newB }, editChangeCb, clipResolver()));
     }
     else if (editChangeCb) editChangeCb();
 
@@ -583,7 +593,7 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
             for (auto* p : pasted) if (p == c) { isPasted = true; break; }
             if (!isPasted) targets.push_back(c);
         }
-        const auto clipAlive = clipAliveValidator();  // ループ外で 1 回構築 (各アクションへはコピー)
+        const auto clipAlive = clipResolver();  // ループ外で 1 回構築 (各アクションへはコピー)
         for (auto* c : targets)
         {
             const Plan plan = planInsertOverlap(c->getStartPosition(), c->getEndPosition(),
@@ -1527,7 +1537,7 @@ void TimelineView::nudgeSelectedClips(double seconds)
         {
             undoManager->beginNewTransaction("Nudge");
             undoManager->perform(new EditActions::ClipsPropertyAction(
-                std::move(oldStates), std::move(newStates), editChangeCb, clipAliveValidator()));
+                std::move(oldStates), std::move(newStates), editChangeCb, clipResolver()));
         }
     }
     repaint();

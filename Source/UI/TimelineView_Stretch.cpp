@@ -95,7 +95,7 @@ void TimelineView::setClipFileUndoable(AudioClip* clip, const juce::File& f)
     {
         undoManager->beginNewTransaction("Change key");
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            { before }, { after }, editChangeCb, clipAliveValidator()));
+            { before }, { after }, editChangeCb, clipResolver()));
     }
     else if (editChangeCb) editChangeCb();
     if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
@@ -137,7 +137,7 @@ int TimelineView::replaceClipFilesUndoable(const std::map<juce::String, juce::Fi
     {
         undoManager->beginNewTransaction(transactionName);
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            before, after, editChangeCb, clipAliveValidator()));
+            before, after, editChangeCb, clipResolver()));
     }
     else if (editChangeCb) editChangeCb();
     if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
@@ -282,7 +282,7 @@ bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio,
     {
         undoManager->beginNewTransaction("Time stretch");
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            { before }, { after }, editChangeCb, clipAliveValidator()));
+            { before }, { after }, editChangeCb, clipResolver()));
     }
     else if (editChangeCb) editChangeCb();
     if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();

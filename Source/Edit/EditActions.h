@@ -16,12 +16,32 @@ namespace EditActions
 // クリップを即破棄せず参照中スナップショットの寿命に合わせて回収させる。
 using ClipSink = std::function<void(std::vector<std::unique_ptr<AudioClip>>&&)>;
 
-// ClipState::restore 前の生存確認 (UAF 防止)。ClipState は AudioClip* を生ポインタで保持する
-// ため、履歴中の後続アクションがインスタンスを再生成する系 (LaneSnapshotAction / ClipSplitAction /
-// StripSilenceAction の生成クリップは undo/redo でインスタンスが変わる) と組むと、undo/redo で
-// 破棄済みクリップを restore しかねない (v0.5.6 Windows 実クラッシュ: redo → setName の String UAF)。
-// TimelineView::clipStillExists (全レーン走査) を繋ぐ。
-using ClipValidator = std::function<bool(AudioClip*)>;
+// 通し番号 (AudioClip::getUid) から、今レーンにあるクリップを探す。無ければ nullptr。
+// LaneSnapshotAction / ClipSplitAction / StripSilenceAction は undo/redo でクリップを作り直すため、
+// 履歴がポインタを覚えていると破棄済みを触る (v0.5.6 Windows 実クラッシュ) か、見つからずに
+// 「録音の前にしたクリップの移動が元に戻らない」ことになる。番号は作り直しても引き継がれる。
+// TimelineView::clipResolver (全レーン走査) を繋ぐ。
+using ClipResolver = std::function<AudioClip*(juce::int64 uid)>;
+
+inline AudioClip* findClipByUid(const Lane& lane, juce::int64 uid)
+{
+    for (auto& c : lane.clips)
+        if (c->getUid() == uid) return c.get();
+    return nullptr;
+}
+
+// レーンから取り外して所有権を返す (無ければ nullptr)
+inline std::unique_ptr<AudioClip> takeClipByUid(Lane& lane, juce::int64 uid)
+{
+    for (auto it = lane.clips.begin(); it != lane.clips.end(); ++it)
+        if ((*it)->getUid() == uid)
+        {
+            auto taken = std::move(*it);
+            lane.clips.erase(it);
+            return taken;
+        }
+    return nullptr;
+}
 
 // ───────────────────────── 汎用スナップショット ─────────────────────────
 // 任意の値型 T を before/after で差し替える Undo Action。
@@ -93,6 +113,7 @@ inline ClipAra araForRestore(const ClipAra& recorded, const juce::File& recorded
 struct ClipState
 {
     AudioClip* clip       { nullptr };
+    juce::int64 uid       { 0 };
     juce::File file;          // タイムストレッチ / キー変更でファイルが差し替わるため保持
     ClipStretch stretch;
     ClipAra ara;
@@ -111,6 +132,7 @@ struct ClipState
     {
         clip = c;
         if (!c) return;
+        uid          = c->getUid();
         file         = c->getFile();
         stretch      = c->getStretch();
         ara      = c->getAra();
@@ -126,8 +148,11 @@ struct ClipState
         gainPoints   = c->getGainPoints();
     }
 
-    void restore() const
+    void restore() const { restoreTo(clip); }
+
+    void restoreTo(AudioClip* target) const
     {
+        auto* clip = target;
         if (!clip) return;
         const auto araToSet = araForRestore(ara, file, clip);
         if (file != juce::File() && clip->getFile() != file)
@@ -173,7 +198,7 @@ struct ClipState
 };
 
 // 複数クリップのプロパティ変更（移動・リサイズ・フェード・クロスフェード）
-// clipAliveCb (生存チェック) は必須引数。本番経路は TimelineView::clipAliveValidator() を渡す。
+// resolverCb (クリップの探索) は必須引数。本番経路は TimelineView::clipResolver() を渡す。
 // nullptr は「対象クリップの寿命を呼び出し側が保証する」テスト等の限定用途のみ (明示させるため
 // デフォルト引数にしない。PluginActions の ChainResolver と同じ作法)
 class ClipsPropertyAction : public juce::UndoableAction
@@ -182,11 +207,11 @@ public:
     ClipsPropertyAction(std::vector<ClipState> oldS,
                         std::vector<ClipState> newS,
                         std::function<void()> onChangeCb,
-                        ClipValidator clipAliveCb)
+                        ClipResolver resolverCb)
         : oldStates(std::move(oldS)),
           newStates(std::move(newS)),
           onChange(std::move(onChangeCb)),
-          clipAlive(std::move(clipAliveCb)) {}
+          resolve(std::move(resolverCb)) {}
 
     bool perform() override { return applyStates(newStates); }
     bool undo()    override { return applyStates(oldStates); }
@@ -195,8 +220,7 @@ private:
     bool applyStates(const std::vector<ClipState>& states)
     {
         for (auto& s : states)
-            if (clipAlive == nullptr || clipAlive(s.clip))  // 破棄済みクリップは触らない (UAF 防止)
-                s.restore();
+            s.restoreTo(resolve ? resolve(s.uid) : s.clip);  // 見つからないクリップは触らない
         if (onChange) onChange();
         return true;
     }
@@ -204,7 +228,7 @@ private:
     std::vector<ClipState> oldStates;
     std::vector<ClipState> newStates;
     std::function<void()>  onChange;
-    ClipValidator          clipAlive;
+    ClipResolver           resolve;
 };
 
 // クリップ追加（コピー＆ペースト・複製で使用、undo で削除）
@@ -234,6 +258,7 @@ public:
                                       formatMgr, thumbCache);
             if (addedPtr)
             {
+                addedUid = addedPtr->getUid();
                 addedPtr->setFileOffset(params.fileOffset);
                 addedPtr->setFadeInSecs(params.fadeIn);
                 addedPtr->setFadeOutSecs(params.fadeOut);
@@ -256,18 +281,11 @@ public:
     bool undo() override
     {
         if (!lane) return false;
-        for (auto it = lane->clips.begin(); it != lane->clips.end(); ++it)
-        {
-            if (it->get() == addedPtr)
-            {
-                stored = std::move(*it);
-                lane->clips.erase(it);
-                addedPtr = nullptr;
-                if (onChange) onChange();
-                return true;
-            }
-        }
-        return false;
+        stored = takeClipByUid(*lane, addedUid);
+        if (! stored) return false;
+        addedPtr = nullptr;
+        if (onChange) onChange();
+        return true;
     }
 
     AudioClip* getAddedClip() const { return addedPtr; }
@@ -280,6 +298,7 @@ private:
     std::function<void()>       onChange;
 
     AudioClip*                  addedPtr { nullptr };
+    juce::int64                 addedUid { 0 };
     std::unique_ptr<AudioClip>  stored;
 };
 
@@ -289,28 +308,20 @@ class ClipDeleteAction : public juce::UndoableAction
 public:
     ClipDeleteAction(Lane* l, AudioClip* clipToRemove,
                      std::function<void()> onChangeCb)
-        : lane(l), clipPtr(clipToRemove), onChange(std::move(onChangeCb)) {}
+        : lane(l), clipUid(clipToRemove != nullptr ? clipToRemove->getUid() : 0), onChange(std::move(onChangeCb)) {}
 
     bool perform() override
     {
-        if (!lane || !clipPtr) return false;
-        for (auto it = lane->clips.begin(); it != lane->clips.end(); ++it)
-        {
-            if (it->get() == clipPtr)
-            {
-                stored = std::move(*it);
-                lane->clips.erase(it);
-                if (onChange) onChange();
-                return true;
-            }
-        }
-        return false;
+        if (!lane || clipUid == 0) return false;
+        stored = takeClipByUid(*lane, clipUid);
+        if (! stored) return false;
+        if (onChange) onChange();
+        return true;
     }
 
     bool undo() override
     {
         if (!lane || !stored) return false;
-        clipPtr = stored.get();
         lane->clips.push_back(std::move(stored));
         if (onChange) onChange();
         return true;
@@ -318,7 +329,7 @@ public:
 
 private:
     Lane*                       lane;
-    AudioClip*                  clipPtr;
+    juce::int64                 clipUid;
     std::unique_ptr<AudioClip>  stored;
     std::function<void()>       onChange;
 };
@@ -331,7 +342,7 @@ public:
                     juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
                     std::function<void()> onChangeCb,
                     ClipSink deferClipsCb = {})
-        : lane(l), originalPtr(original), splitSecs(splitPos),
+        : lane(l), splitSecs(splitPos),
           formatMgr(fmt), thumbCache(cache), onChange(std::move(onChangeCb)),
           deferClips(std::move(deferClipsCb))
     {
@@ -349,18 +360,10 @@ public:
 
     bool perform() override
     {
-        if (!lane || !originalPtr) return false;
+        if (!lane || origState.uid == 0) return false;
 
         // 元クリップを lane から storedOriginal へ移動
-        for (auto it = lane->clips.begin(); it != lane->clips.end(); ++it)
-        {
-            if (it->get() == originalPtr)
-            {
-                storedOriginal = std::move(*it);
-                lane->clips.erase(it);
-                break;
-            }
-        }
+        storedOriginal = takeClipByUid(*lane, origState.uid);
         if (!storedOriginal) return false;
         origAra = storedOriginal->getAra();   // Redo では分割前のクリップの今の ARA を引き継ぐ
 
@@ -373,9 +376,11 @@ public:
                                  : 0.0f;
 
         // 左クリップ
-        leftPtr = lane->addClip(origFile, cs, splitSecs - cs, formatMgr, thumbCache);
+        auto* leftPtr = lane->addClip(origFile, cs, splitSecs - cs, formatMgr, thumbCache);
         if (leftPtr)
         {
+            leftPtr->adoptUid(leftUid);   // Redo では前回と同じ番号にする
+            leftUid = leftPtr->getUid();
             leftPtr->setFileOffset(origState.fileOffset);
             leftPtr->setFadeInSecs(origState.fadeIn);
             leftPtr->setGain(origState.gain);
@@ -395,9 +400,11 @@ public:
             if (hasEnv) leftPts.push_back({ splitTimeInClip, dBAtSplit });
         }
         // 右クリップ
-        rightPtr = lane->addClip(origFile, splitSecs, ce - splitSecs, formatMgr, thumbCache);
+        auto* rightPtr = lane->addClip(origFile, splitSecs, ce - splitSecs, formatMgr, thumbCache);
         if (rightPtr)
         {
+            rightPtr->adoptUid(rightUid);
+            rightUid = rightPtr->getUid();
             rightPtr->setFileOffset(origState.fileOffset + (splitSecs - cs));
             rightPtr->setFadeOutSecs(origState.fadeOut);
             rightPtr->setGain(origState.gain);
@@ -429,32 +436,21 @@ public:
         // ダングリングするため、deferClips で遅延破棄へ所有権を渡す (audio を止めずに済む)。
         // 元クリップへは分割後のクリップの今の ARA を戻す (ARA は Undo の対象外)
         ClipAra piecesAra = origAra;
-        for (auto* p : { leftPtr, rightPtr })
-            if (p != nullptr && std::any_of(lane->clips.begin(), lane->clips.end(),
-                                            [p](auto& c) { return c.get() == p; }))
-            { piecesAra = p->getAra(); break; }
-
         std::vector<std::unique_ptr<AudioClip>> removed;
-        for (auto it = lane->clips.begin(); it != lane->clips.end(); )
-        {
-            if (it->get() == leftPtr || it->get() == rightPtr)
+        for (auto uid : { leftUid, rightUid })
+            if (auto piece = takeClipByUid(*lane, uid))
             {
-                removed.push_back(std::move(*it));
-                it = lane->clips.erase(it);
+                if (removed.empty()) piecesAra = piece->getAra();
+                removed.push_back(std::move(piece));
             }
-            else
-                ++it;
-        }
         if (deferClips) deferClips(std::move(removed));
-        leftPtr = rightPtr = nullptr;
 
         // 元クリップを復活
         if (storedOriginal)
         {
-            originalPtr = storedOriginal.get();
-            origState.clip = originalPtr;
+            origState.clip = storedOriginal.get();
             origState.restore();
-            originalPtr->setAra(piecesAra);
+            storedOriginal->setAra(piecesAra);
             lane->clips.push_back(std::move(storedOriginal));
         }
 
@@ -464,7 +460,6 @@ public:
 
 private:
     Lane*                          lane;
-    AudioClip*                     originalPtr;
     double                         splitSecs;
     juce::AudioFormatManager&      formatMgr;
     juce::AudioThumbnailCache&     thumbCache;
@@ -479,8 +474,8 @@ private:
     ClipAra                       origAra;
 
     std::unique_ptr<AudioClip>     storedOriginal;
-    AudioClip*                     leftPtr  { nullptr };
-    AudioClip*                     rightPtr { nullptr };
+    juce::int64                    leftUid  { 0 };
+    juce::int64                    rightUid { 0 };
     ClipSink                       deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
 };
 
@@ -496,7 +491,7 @@ public:
                        juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
                        std::function<void()> onChangeCb,
                        ClipSink deferClipsCb = {})
-        : lane(l), originalPtr(original),
+        : lane(l),
           keepSegments(std::move(segments)), fadeAtBoundarySecs(fadeSecs),
           formatMgr(fmt), thumbCache(cache),
           onChange(std::move(onChangeCb)),
@@ -516,22 +511,14 @@ public:
 
     bool perform() override
     {
-        if (!lane || !originalPtr) return false;
+        if (!lane || origState.uid == 0) return false;
 
         // 元クリップを lane から storedOriginal へ移動
-        for (auto it = lane->clips.begin(); it != lane->clips.end(); ++it)
-        {
-            if (it->get() == originalPtr)
-            {
-                storedOriginal = std::move(*it);
-                lane->clips.erase(it);
-                break;
-            }
-        }
+        storedOriginal = takeClipByUid(*lane, origState.uid);
         if (!storedOriginal) return false;
         origAra = storedOriginal->getAra();   // Redo では元クリップの今の ARA を引き継ぐ
 
-        createdClips.clear();
+        createdUids.resize(keepSegments.size(), 0);
         const double cs        = origState.startPos;
         const double origFI    = origState.fadeIn;
         const double origFO    = origState.fadeOut;
@@ -547,6 +534,8 @@ public:
             auto* nc = lane->addClip(origFile, cs + seg.startInClip, segDur,
                                       formatMgr, thumbCache);
             if (!nc) continue;
+            nc->adoptUid(createdUids[i]);   // Redo では前回と同じ番号にする
+            createdUids[i] = nc->getUid();
             nc->setFileOffset(origState.fileOffset + seg.startInClip);
             nc->setGain(origState.gain);
             nc->setName(origName);
@@ -568,8 +557,6 @@ public:
                 : juce::jmin(boundary, segDur * 0.5);
             nc->setFadeInSecs(fadeInSecs);
             nc->setFadeOutSecs(fadeOutSecs);
-
-            createdClips.push_back(nc);
         }
 
         if (onChange) onChange();
@@ -585,28 +572,21 @@ public:
         // するため、deferClips で遅延破棄へ所有権を渡す (audio を止めずに済む)。
         // 元クリップへは生成クリップの今の ARA を戻す (ARA は Undo の対象外)
         ClipAra piecesAra = origAra;
-        for (auto* p : createdClips)
-            if (std::any_of(lane->clips.begin(), lane->clips.end(), [p](auto& c) { return c.get() == p; }))
-            { piecesAra = p->getAra(); break; }
-
         std::vector<std::unique_ptr<AudioClip>> removed;
-        for (auto it = lane->clips.begin(); it != lane->clips.end(); )
-        {
-            const bool isCreated = std::find(createdClips.begin(), createdClips.end(),
-                                              it->get()) != createdClips.end();
-            if (isCreated) { removed.push_back(std::move(*it)); it = lane->clips.erase(it); }
-            else           ++it;
-        }
+        for (auto uid : createdUids)
+            if (auto piece = takeClipByUid(*lane, uid))
+            {
+                if (removed.empty()) piecesAra = piece->getAra();
+                removed.push_back(std::move(piece));
+            }
         if (deferClips) deferClips(std::move(removed));
-        createdClips.clear();
 
         // 元クリップを復活
         if (storedOriginal)
         {
-            originalPtr = storedOriginal.get();
-            origState.clip = originalPtr;
+            origState.clip = storedOriginal.get();
             origState.restore();
-            originalPtr->setAra(piecesAra);
+            storedOriginal->setAra(piecesAra);
             lane->clips.push_back(std::move(storedOriginal));
         }
 
@@ -616,7 +596,6 @@ public:
 
 private:
     Lane*                          lane;
-    AudioClip*                     originalPtr;
     std::vector<Segment>           keepSegments;
     double                         fadeAtBoundarySecs;
     juce::AudioFormatManager&      formatMgr;
@@ -632,7 +611,7 @@ private:
     ClipAra                       origAra;
 
     std::unique_ptr<AudioClip>     storedOriginal;
-    std::vector<AudioClip*>        createdClips;
+    std::vector<juce::int64>       createdUids;   // keepSegments と同じ並び (0 = 未生成)
     ClipSink                       deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
 };
 
@@ -642,6 +621,7 @@ class LaneSnapshotAction : public juce::UndoableAction
 public:
     struct ClipSnap
     {
+        juce::int64  uid { 0 };   // 作り直しても同じクリップとして扱うための番号
         juce::File   file;
         double       startPos { 0.0 };
         double       duration { 0.0 };
@@ -661,6 +641,7 @@ public:
         static ClipSnap capture(AudioClip* c)
         {
             ClipSnap s;
+            s.uid             = c->getUid();
             s.file            = c->getFile();
             s.startPos        = c->getStartPosition();
             s.duration        = c->getDuration();
@@ -717,6 +698,7 @@ private:
         {
             auto* c = lane->addClip(s.file, s.startPos, s.duration, formatMgr, thumbCache);
             if (!c) continue;
+            c->adoptUid(s.uid);
             c->setFileOffset(s.fileOffset);
             c->setGain(s.gain);
             if (s.name.isNotEmpty()) c->setName(s.name);

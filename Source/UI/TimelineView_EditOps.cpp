@@ -655,7 +655,7 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
     {
         undoManager->beginNewTransaction();
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            std::move(oldStates), std::move(newStates), editChangeCb, clipAliveValidator()));
+            std::move(oldStates), std::move(newStates), editChangeCb, clipResolver()));
     }
     else
     {

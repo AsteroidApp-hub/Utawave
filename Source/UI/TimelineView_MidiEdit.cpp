@@ -686,7 +686,7 @@ void TimelineView::finishNameEditing(bool commit)
                     std::vector<EditActions::ClipState>{ oldS },
                     std::vector<EditActions::ClipState>{ newS },
                     [this] { if (editChangeCb) editChangeCb(); repaint(); },
-                    clipAliveValidator()));
+                    clipResolver()));
             }
             else if (editChangeCb) editChangeCb();
         }

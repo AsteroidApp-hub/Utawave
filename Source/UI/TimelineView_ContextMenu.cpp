@@ -240,7 +240,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                 {
                     undoManager->beginNewTransaction();
                     undoManager->perform(new EditActions::ClipsPropertyAction(
-                        std::move(oldS), std::move(newS), editChangeCb, clipAliveValidator()));
+                        std::move(oldS), std::move(newS), editChangeCb, clipResolver()));
                 }
                 repaint();
                 return;
@@ -396,7 +396,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                                 tv->undoManager->beginNewTransaction();
                                 tv->undoManager->perform(new EditActions::ClipsPropertyAction(
                                     { oldS }, { newS }, tv->editChangeCb,
-                                    tv->clipAliveValidator()));
+                                    tv->clipResolver()));
                             }
                             tv->repaint();
                         });
@@ -672,7 +672,7 @@ void TimelineView::renderAraClips(const std::vector<ClipRef>& targets)
     {
         undoManager->beginNewTransaction("ARA render");
         undoManager->perform(new EditActions::ClipsPropertyAction(
-            std::move(before), std::move(after), editChangeCb, clipAliveValidator()));
+            std::move(before), std::move(after), editChangeCb, clipResolver()));
     }
     else if (! before.empty() && editChangeCb)
     {
