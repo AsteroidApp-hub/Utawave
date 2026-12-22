@@ -43,6 +43,7 @@ PluginChain::~PluginChain()
 void PluginChain::addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin)
 {
     if (plugin == nullptr) return;
+    const LatencyWatch latencyWatch(*this);
 
     // サイドチェイン等の非メインバスを無効化してから 2ch I/O に固定。
     // これをしないとコンソール系/ダイナミクス系プラグインがメイン以外のバッファを
@@ -73,6 +74,7 @@ void PluginChain::addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin)
 void PluginChain::insertPluginAt(int slotIdx, std::unique_ptr<juce::AudioPluginInstance> plugin)
 {
     if (plugin == nullptr || slotIdx < 0 || slotIdx >= kMaxSlots) return;
+    const LatencyWatch latencyWatch(*this);
     missingPlugins.erase(slotIdx);   // 読み込めなかったプラグインの位置へ挿したら、それと置き換える
 
     plugin->releaseResources();
@@ -122,6 +124,7 @@ bool PluginChain::consumeUserEdits()
 
 void PluginChain::removePlugin(int index)
 {
+    const LatencyWatch latencyWatch(*this);
     std::unique_ptr<juce::AudioPluginInstance> removedPlugin;
     {
         const juce::ScopedLock sl(chainLock);
@@ -148,6 +151,7 @@ void PluginChain::removePlugin(int index)
 
 std::unique_ptr<juce::AudioPluginInstance> PluginChain::extractPlugin(int index)
 {
+    const LatencyWatch latencyWatch(*this);
     std::unique_ptr<juce::AudioPluginInstance> taken;
     {
         const juce::ScopedLock sl(chainLock);

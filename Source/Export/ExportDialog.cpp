@@ -781,7 +781,23 @@ void ExportDialog::doExport()
     folder.createDirectory();
 
     const bool stems = modeTrackBtn.getToggleState();
-    auto selected = getSelectedTrackIndices();
+    std::vector<int> selected;
+    if (stems)
+        selected = getSelectedTrackIndices();
+    else
+        // 2 ミックスではトラック一覧を出していないので、トラック書き出し側で外したチェックは
+        // 使わない (見えない所の選択でトラックが抜けたミックスになっていた)
+        for (auto& ti : context.tracks) selected.push_back(ti.index);
+
+    if (! stems && selected.empty())
+    {
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::WarningIcon)
+            .withTitle(tr(u8"書き出し対象なし"))
+            .withMessage(tr(u8"書き出せるトラックがありません"))
+            .withButton("OK", 0), nullptr);
+        return;
+    }
     if (selected.empty())
     {
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()

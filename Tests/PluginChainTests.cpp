@@ -353,9 +353,20 @@ private:
         // チェーンから取り出したプラグイン (D&D 移動でチェーンを離れた状態) からは届かない
         auto taken = chain.extractPlugin(0);
         expect(taken != nullptr, "extractPlugin must return the instance");
+        // 遅れのあるプラグインが抜けたので、チェーンの遅れが変わったことは 1 回知らされる
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+        expectEquals(notified, 2, "removing a plugin with latency must notify");
         static_cast<ChainFakePluginBase*>(taken.get())->reportLatency(128);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
-        expectEquals(notified, 1, "extracted plugin must no longer notify this chain");
+        expectEquals(notified, 2, "extracted plugin must no longer notify this chain");
+
+        // 挿した時も同じ (挿す前から遅れを持つプラグイン)。遅れの無いものでは知らせない
+        chain.insertPluginAt(0, std::move(taken));
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+        expectEquals(notified, 3, "inserting a plugin with latency must notify");
+        chain.insertPluginAt(1, std::make_unique<ChainFakePluginBase>());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
+        expectEquals(notified, 3, "inserting a plugin without latency must not notify");
     }
 };
 

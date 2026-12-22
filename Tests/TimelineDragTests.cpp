@@ -94,6 +94,29 @@ public:
         testGroupKeepsCrossfade();
         testCrossfadeDragKeepsEnvelope();
         testRulerClicks();
+        testPitchFileNames();
+    }
+
+    // キー変更済みファイルの名前から元ファイルを探す
+    void testPitchFileNames()
+    {
+        beginTest("only names made by the key change are resolved to their original");
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawavePitchNames");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        for (auto* n : { "my.wav", "my_pitch_song.wav", "my_pitch2.wav", "my_pitch-3.wav", "lost_pitch+2.wav" })
+            dir.getChildFile(n).replaceWithText("x");
+        auto resolve = [&dir](const char* n, double& st)
+        { return TimelineView::findPitchOriginal(dir.getChildFile(n), st).getFileName(); };
+        double st = 0.0;
+        expectEquals(resolve("my_pitch-3.wav", st), juce::String("my.wav"));
+        expectEquals(st, -3.0);
+        expectEquals(resolve("my_pitch_song.wav", st), juce::String("my_pitch_song.wav"), "user's own name is kept");
+        expectEquals(st, 0.0);
+        expectEquals(resolve("my_pitch2.wav", st), juce::String("my_pitch2.wav"), "no sign = not ours");
+        expectEquals(resolve("lost_pitch+2.wav", st), juce::String("lost_pitch+2.wav"), "original is gone");
+        expectEquals(st, 0.0);
+        dir.deleteRecursively();
     }
 
     // ルーラーのテンポ/拍子の旗・ルーラー範囲の端は、クリックの手ぶれでは動かない

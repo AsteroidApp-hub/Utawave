@@ -66,7 +66,10 @@ juce::File TimelineView::findPitchOriginal(const juce::File& f, double& semitone
     if (at < 0) return f;
 
     const auto suffix = stem.substring(at + 6);
-    if (suffix.isEmpty() || ! suffix.trimCharactersAtStart("+-").containsOnly("0123456789"))
+    // アプリが付ける名前は必ず符号つき。利用者が付けた "song_pitch2.wav" 等は対象にしない
+    const auto digits = suffix.substring(1);
+    if (! (suffix.startsWithChar('+') || suffix.startsWithChar('-'))
+        || digits.isEmpty() || ! digits.containsOnly("0123456789"))
         return f;
 
     const auto base = stem.substring(0, at);

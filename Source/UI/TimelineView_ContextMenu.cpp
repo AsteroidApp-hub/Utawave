@@ -122,10 +122,11 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
         currentSemis = juce::roundToInt(rcRef.clip->getStretch().semitones);
         srcFileForMenu = juce::File();
     }
-    else if (curStem.contains("_pitch"))
+    else if (rcRef.clip)
     {
-        srcStem = curStem.upToLastOccurrenceOf("_pitch", false, false);
-        currentSemis = curStem.fromLastOccurrenceOf("_pitch", false, false).getIntValue();
+        double st = 0.0;
+        srcStem = findPitchOriginal(srcFileForMenu, st).getFileNameWithoutExtension();
+        currentSemis = juce::roundToInt(st);
     }
     for (int s = -6; s <= 6; ++s)
     {
@@ -327,9 +328,9 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                             .withMessage(msg)
                             .withButton(tr(u8"適用"), 1)
                             .withButton(tr(u8"キャンセル"), 0),
-                            [this, bpm](int r) {
-                                if (r == 1 && onApplyDetectedBpm)
-                                    onApplyDetectedBpm(bpm);
+                            [safe = juce::Component::SafePointer<TimelineView>(this), bpm](int r) {
+                                if (r == 1 && safe != nullptr && safe->onApplyDetectedBpm)
+                                    safe->onApplyDetectedBpm(bpm);
                             });
                     }
                 }
@@ -386,7 +387,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                         {
                             if (r != 1) return;
                             auto* tv = safe.getComponent();
-                            if (!tv || !rcRef.valid() || rcRef.clip == nullptr) return;
+                            if (!tv || ! tv->clipStillExists(rcRef.clip)) return;
                             EditActions::ClipState oldS, newS;
                             oldS.capture(rcRef.clip);
                             rcRef.clip->setGain(newGain);
@@ -427,26 +428,9 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                     return;
                 }
 
-                // 元ファイル (拡張子付き) を解決
-                // - 現在が xxx_pitch±N.<ext> なら xxx.<ext> に戻して探す
-                // - 拡張子は .wav / .aif / .aiff / .mp3 / .m4a / .flac / .ogg / .opus を順に試す
-                juce::File origFile = srcFile;
-                {
-                    auto stem = srcFile.getFileNameWithoutExtension();
-                    if (stem.contains("_pitch"))
-                    {
-                        stem = stem.upToLastOccurrenceOf("_pitch", false, false);
-                        auto dir = srcFile.getParentDirectory();
-                        static const char* exts[] = { ".wav", ".aif", ".aiff", ".mp3", ".m4a", ".flac", ".ogg", ".opus" };
-                        juce::File found;
-                        for (auto* e : exts)
-                        {
-                            auto f = dir.getChildFile(stem + e);
-                            if (f.existsAsFile()) { found = f; break; }
-                        }
-                        if (found != juce::File()) origFile = found;
-                    }
-                }
+                // xxx_pitch±N なら元の xxx に戻して変換する (元が無ければ今のファイルを元とみなす)
+                double currentShift = 0.0;
+                const juce::File origFile = findPitchOriginal(srcFile, currentShift);
 
                 // semis == 0 (元の音程に戻す) の場合は元ファイルへ差し替えるだけ
                 if (semis == 0)

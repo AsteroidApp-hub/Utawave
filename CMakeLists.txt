@@ -497,6 +497,8 @@ if(UTAWAVE_BUILD_TESTS)
 
     target_sources(UtawaveTests PRIVATE
         Tests/ExportEngineTests.cpp
+        Tests/ExportDialogTests.cpp
+        Source/Export/ExportDialog.cpp
         Tests/AudioEngineTests.cpp
         Tests/MidiIoTests.cpp
         Tests/BackupManagerTests.cpp

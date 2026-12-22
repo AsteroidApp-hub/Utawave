@@ -134,6 +134,15 @@ private:
         userGesture.store(true, std::memory_order_relaxed);
     }
     std::atomic<bool> userGesture { false };
+    // プラグインの追加/取り外しでチェーンの遅れが変わった時も知らせる (挿した側の prepare は
+    // 購読の前に済むので、プラグインからの知らせだけでは再生時の遅れ補正が古いままになる)
+    struct LatencyWatch
+    {
+        explicit LatencyWatch(PluginChain& c) : chain(c), before(c.getTotalLatencySamples()) {}
+        ~LatencyWatch() { if (chain.getTotalLatencySamples() != before) chain.triggerAsyncUpdate(); }
+        PluginChain& chain;
+        const int    before;
+    };
     void handleAsyncUpdate() override
     {
         if (onLatencyChanged) onLatencyChanged();
