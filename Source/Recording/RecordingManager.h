@@ -121,10 +121,13 @@ public:
     //                   遡及録音で startPosition より手前になる。先行分 = fileOffset に乗る)
     //  - it == 0: [startPosition, loopEnd]。it >= 1: ループ頭にフル尺、fileOffset は
     //    1 周目の実録音長 (loopEnd - startPosition) を基準に loopDur ずつ累積
+    //  - 録音ファイルの準備が遅れて startPosition より後から書き始まった時は、そこを開始とみなす
+    //    (通常録音と同じ。そのまま置くと、遅れた分だけ全テイクの中身が手前へずれる)
     struct TakeSlice { double pos; double dur; double fileOffset; };
     static TakeSlice loopTakeSlice(int it, double startPosition, double fileStartPos,
                                    double loopStart, double loopEnd)
     {
+        startPosition = juce::jmax(startPosition, fileStartPos);
         const double loopDur      = loopEnd - loopStart;
         const double firstPassDur = juce::jmax(0.0, loopEnd - startPosition);
         const double preRecDur    = juce::jmax(0.0, startPosition - fileStartPos);

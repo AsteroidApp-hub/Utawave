@@ -770,6 +770,15 @@ public:
             auto s2 = RM::loopTakeSlice(2, 8.0, 6.0, 5.0, 10.0);
             expect(approxEq(s2.fileOffset, 9.0, 1e-9), "take3 offset = lead + firstPass + loopDur");
         }
+
+        // ファイルの準備が遅れて R 押下 8s より後の 8.5s から書き始まった: 1 周目 = [8.5, 10] (1.5s)
+        {
+            auto s0 = RM::loopTakeSlice(0, 8.0, 8.5, 5.0, 10.0);
+            expect(approxEq(s0.pos, 8.5, 1e-9) && approxEq(s0.dur, 1.5, 1e-9)
+                   && approxEq(s0.fileOffset, 0.0, 1e-9), "late file start: take1 begins where the file begins");
+            auto s1 = RM::loopTakeSlice(1, 8.0, 8.5, 5.0, 10.0);
+            expect(approxEq(s1.fileOffset, 1.5, 1e-9), "late file start: take2 offset = what was really recorded");
+        }
     }
 
     // ── ライブ波形オーバーレイのリード (カウントイン/プリロールの非表示先行録音分) ──

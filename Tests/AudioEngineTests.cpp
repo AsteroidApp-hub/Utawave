@@ -414,6 +414,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testRecordingWriteGate();
         testRecordingFirstWriteMarker();
         testRetroFirstWriteMarker();
+        testLoopTakesWithLateFile();
         testStereoWriterMonoInput();
         testLoopWrapFromOutside();
         testLoopIsSampleExact();
@@ -1722,6 +1723,76 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expectWithinAbsoluteError(take->getStartPosition(), 3.0 + lateBlocks * blockSecs,
                                       blockSecs * 1.5);
             expectWithinAbsoluteError(take->getFileOffset(), 0.0, 1e-6);
+        }
+    }
+
+    void testLoopTakesWithLateFile()
+    {
+        // 回帰テスト: ループ録音で録音ファイルの準備が再生開始より遅れると、全テイクの中身が
+        // 遅れた分だけ手前へずれていた。入力の値 = その瞬間の再生位置 (秒) にして、
+        // 各テイクの左端で「その位置で歌った音」が鳴ることを確かめる
+        beginTest("loop recording: every take stays in time when the file starts late");
+        const double blockSecs = (double) kBlock / kSR;
+        const double loopStart = 0.25, loopEnd = loopStart + 30 * blockSecs;
+
+        for (const bool placeWhileRecording : { true, false })
+        {
+            Scene s;
+            s.start();
+            RecordingManager mgr(s.engine, *s.tm, s.fmt);
+            auto recDir = tempDir.getChildFile(placeWhileRecording ? "late_loop_a" : "late_loop_b");
+            mgr.getAudioFolder = [recDir] { return recDir; };
+            mgr.setBitDepth(32);
+            auto* track = s.tm->addTrack({}, false);
+            track->setRecArmed(true);
+
+            int wraps = 0;
+            auto run = [&] (int blocks)
+            {
+                juce::AudioBuffer<float> in(1, kBlock), out(2, kBlock);
+                for (int b = 0; b < blocks; ++b)
+                {
+                    const double pos = s.engine.getCurrentPositionSeconds();
+                    for (int i = 0; i < kBlock; ++i)
+                        in.setSample(0, i, (float) (pos + i / kSR));
+                    const float* ins[1] = { in.getReadPointer(0) };
+                    float* outs[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+                    s.engine.audioDeviceIOCallbackWithContext(ins, 1, outs, 2, kBlock, {});
+                    if (placeWhileRecording && s.engine.getLoopWrapCount() > wraps)
+                    {
+                        ++wraps;
+                        mgr.onLoopWrap();
+                    }
+                }
+            };
+
+            s.engine.setLoopRange(loopStart, loopEnd, true);
+            s.engine.setPosition(loopStart);
+            s.engine.play();
+            run(4);   // 登録前 = まだ書かれない
+            expect(mgr.startRecording(loopStart, loopStart, true, loopStart, loopEnd), "recording starts");
+            run(30 + 30 + 10);
+            mgr.stopRecording(s.engine.getCurrentPositionSeconds());
+            s.engine.stop();
+
+            int takes = 0;
+            for (int li = 0; li < track->getLaneCount(); ++li)
+                for (auto& c : track->getLane(li)->clips)
+                {
+                    std::unique_ptr<juce::AudioFormatReader> r(s.fmt.createReaderFor(c->getFile()));
+                    expect(r != nullptr, "take file opens");
+                    if (r == nullptr) continue;
+                    // クリップの中ほどを 2 か所 (ループの継ぎ目のブロックを避ける)
+                    for (const double frac : { 0.3, 0.7 })
+                    {
+                        const double at = c->getDuration() * frac;
+                        juce::AudioBuffer<float> one(1, 1);
+                        r->read(&one, 0, 1, (juce::int64) std::llround((c->getFileOffset() + at) * kSR), true, false);
+                        expectWithinAbsoluteError((double) one.getSample(0, 0), c->getStartPosition() + at, 2.0 / kSR);
+                    }
+                    ++takes;
+                }
+            expectEquals(takes, 4, "three takes and the copy on the main lane");
         }
     }
 

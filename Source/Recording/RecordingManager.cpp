@@ -342,7 +342,8 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
             // テイクの位置/フル尺/fileOffset は純関数 loopTakeSlice (ヘッダ・onLoopWrap と
             // 共通) で求め、ここでは「録り切れた分」への尺クランプだけを行う。
             // dur (書き込みサンプル数) はカウントイン/プリロールの先行録音分 (preRecDur) を含む
-            const double firstPassDur  = juce::jmax(0.0, ar.loopEnd - ar.startPosition);
+            const double firstPassDur  = loopTakeSlice(0, ar.startPosition, fileStart,
+                                                       ar.loopStart, ar.loopEnd).dur;
             const double durFromStart  = juce::jmax(0.0, dur - preRecDur);
 
             // リアルタイム配置済みの take は再追加しない

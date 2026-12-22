@@ -822,7 +822,6 @@ struct FlowLoopRecording : FlowTest
         beginTest("each round becomes a take, the last one is on the main lane");
         app.timeline().getRuler().onSetLoopRange(0.5, 1.3);
         app.toolbar().onLoopToggle(true);
-        app.toolbar().onPreRollChanged(1.0);   // 助走から録るので、録音ファイルの準備の遅れに左右されない
         app.seek(0.5);
         app.pressRecord();
         expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 2 && app.pos() > 0.9; }), "looped twice");
