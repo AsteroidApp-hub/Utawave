@@ -72,6 +72,34 @@ public:
             if (off62 >= 0) expect(std::abs(out[(size_t) off62].getTimeStamp() - 12.0) < 1.0e-9, "stopped at the clip end");
         }
 
+        beginTest("repeated notes: the end of one never lands after the start of the next");
+        {
+            auto on  = [](int note, double t) { return juce::MidiMessage::noteOn (1, note, (juce::uint8) 90).withTimeStamp(t); };
+            auto off = [](int note, double t) { return juce::MidiMessage::noteOff(1, note).withTimeStamp(t); };
+            const double late = std::nextafter(1.0, 2.0);   // 計算の端数でわずかに遅れた終わり
+            // 2 つ目のクリップの音が先に並んでいても、時刻順に直す
+            std::vector<juce::MidiMessage> ev { on(60, 1.0), off(60, 2.0), on(60, 0.5), off(60, late),
+                                                on(64, 0.5), off(64, late), on(62, 0.0), off(62, 3.0), on(62, 2.5), off(62, 4.0) };
+            juce::MidiMessageSequence seq;
+            MidiNotes::writeTo(seq, ev);
+            auto length = [&seq](int note, double start)
+            {
+                for (int i = 0; i < seq.getNumEvents(); ++i)
+                {
+                    const auto& m = seq.getEventPointer(i)->message;
+                    if (m.isNoteOn() && m.getNoteNumber() == note && std::abs(m.getTimeStamp() - start) < 1.0e-9)
+                        return seq.getTimeOfMatchingKeyUp(i) - start;
+                }
+                return -1.0;
+            };
+            expectEquals(seq.getNumEvents(), 10, "no event added or lost");
+            expectWithinAbsoluteError(length(60, 0.5), 0.5, 1.0e-9, "first repeated note");
+            expectWithinAbsoluteError(length(60, 1.0), 1.0, 1.0e-9, "second repeated note keeps its length");
+            expectWithinAbsoluteError(length(64, 0.5), 0.5, 1.0e-9, "another pitch is untouched");
+            expectWithinAbsoluteError(length(62, 0.0), 2.5, 1.0e-9, "an overlapping note stops where the next one starts");
+            expectWithinAbsoluteError(length(62, 2.5), 1.5, 1.0e-9, "and the next one keeps its length");
+        }
+
         testTranspose();
         testTransposeClampAndNonNote();
         testScaleVelocity();

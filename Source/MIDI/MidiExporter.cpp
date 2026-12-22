@@ -70,8 +70,8 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
         const Track* track = tracks.getTrack(ti);
         if (track == nullptr || !track->isMidiTrack()) continue;
 
-        juce::MidiMessageSequence seq;
-        seq.addEvent(juce::MidiMessage::textMetaEvent(3, track->getName()), 0.0);  // type 3 = Track Name
+        std::vector<juce::MidiMessage> events;
+        events.push_back(juce::MidiMessage::textMetaEvent(3, track->getName()));  // type 3 = Track Name
 
         const int transpose = track->getTotalTransposeSemitones();
         int trackNotes = 0;
@@ -98,7 +98,7 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
 
                 const double absSec = m.getTimeStamp();
                 m.setTimeStamp(secsToTicks(settings, absSec));
-                seq.addEvent(m);
+                events.push_back(m);
 
                 if (m.isNoteOn()) ++trackNotes;
             }
@@ -106,8 +106,8 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
 
         if (trackNotes == 0) continue;  // ノートの無い空 MIDI トラックは出力しない
 
-        seq.updateMatchedPairs();
-        seq.sort();
+        juce::MidiMessageSequence seq;
+        MidiNotes::writeTo(seq, std::move(events));
         mf.addTrack(seq);
         ++r.trackCount;
         r.noteCount += trackNotes;

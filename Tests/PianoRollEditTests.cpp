@@ -40,10 +40,6 @@ struct RollNote
 };
 using RollNotes = std::vector<RollNote>;
 
-// まだ直していない不具合。直したら true にする。分割した位置の計算の端数で、右半分の音の長さが 0 になることがある
-// (同じ高さの音が隙間なく並ぶ時の不具合。MidiTimelineTests の kRepeatedNotesKept と同じ原因)
-constexpr bool kSplitKeepsRightHalf = false;
-
 class PianoRollEditTests : public juce::UnitTest
 {
 public:
@@ -294,11 +290,6 @@ public:
                     touched = { n.pitch };
                     want.clear();
                     const auto now = only(s.notes(), touched);
-                    if (! kSplitKeepsRightHalf && now.size() == 2 && now[1].len() < 0.001)
-                    {
-                        logMessage("known problem - " + what + ": the right half is lost");
-                        return;
-                    }
                     if (n.len() > 0.05)
                     {
                         expectEquals((int) now.size(), 2, what + ": split in two");

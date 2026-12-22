@@ -240,11 +240,11 @@ void TimelineView::splitMidiClip(Track* track, MidiClip* clip, double absSplitTi
             if (!m.isNoteOff())
             {
                 auto copy = m;
-                if (m.getTimeStamp() < relSplit)
+                if (m.getTimeStamp() < relSplit - 1.0e-6)
                     left.sequence.addEvent(copy);
                 else
                 {
-                    copy.setTimeStamp(m.getTimeStamp() - relSplit);
+                    copy.setTimeStamp(juce::jmax(0.0, m.getTimeStamp() - relSplit));
                     right.sequence.addEvent(copy);
                 }
             }
@@ -304,13 +304,9 @@ void TimelineView::mergeSelectedMidiClips(Track* track)
     merged.colour   = targets.front()->getColour();
     merged.channel  = targets.front()->getChannel();
     // 各クリップで鳴っている分だけを写す (端を縮めて隠れたノートを結合で復活させない)
-    for (auto* c : targets)
-    {
-        std::vector<juce::MidiMessage> events;
-        c->appendPlayableEvents(events, c->getStartPosition() - newStart);
-        for (auto& m : events) merged.sequence.addEvent(m);
-    }
-    merged.sequence.updateMatchedPairs();
+    std::vector<juce::MidiMessage> events;
+    for (auto* c : targets) c->appendPlayableEvents(events, c->getStartPosition() - newStart);
+    MidiNotes::writeTo(merged.sequence, std::move(events));
 
     clearAllSelections();  // 元クリップを指す選択を先に解除 (差し替えで破棄されるため)
     pushMidiReplaceAction(track, std::move(targets), { std::move(merged) });
@@ -513,21 +509,21 @@ void TimelineView::quantizeMidiClip(Track* track, MidiClip* clip)
     const double dur = clip->getDuration();
     auto& seq = clip->getSequence();
 
-    juce::MidiMessageSequence after;
+    std::vector<juce::MidiMessage> events;
     bool changed = false;
     for (int i = 0; i < seq.getNumEvents(); ++i)
     {
         auto* ev = seq.getEventPointer(i);
         const auto& m = ev->message;
         if (m.isNoteOff()) continue;                       // ペアの off は on 側で出す
-        if (!m.isNoteOn()) { after.addEvent(m); continue; } // CC / ピッチベンド等は保持
+        if (!m.isNoteOn()) { events.push_back(m); continue; } // CC / ピッチベンド等は保持
         const double onT  = m.getTimeStamp();
         if (onT < 0.0 || onT >= dur)
         {
             // 端を縮めて隠れたノートは触らない (クリップ内へ引き込むと鳴り出してしまう)
-            after.addEvent(m);
+            events.push_back(m);
             const int hiddenOff = seq.getIndexOfMatchingKeyUp(i);
-            if (hiddenOff >= 0) after.addEvent(seq.getEventPointer(hiddenOff)->message);
+            if (hiddenOff >= 0) events.push_back(seq.getEventPointer(hiddenOff)->message);
             continue;
         }
         const int    offI = seq.getIndexOfMatchingKeyUp(i);
@@ -542,12 +538,12 @@ void TimelineView::quantizeMidiClip(Track* track, MidiClip* clip)
         auto nOff = juce::MidiMessage::noteOff(m.getChannel(), m.getNoteNumber());
         nOn.setTimeStamp(s);
         nOff.setTimeStamp(s + len);
-        after.addEvent(nOn);
-        after.addEvent(nOff);
+        events.push_back(nOn);
+        events.push_back(nOff);
     }
     if (!changed) return;   // 既にグリッド上 → Undo に積まない
-    after.sort();
-    after.updateMatchedPairs();
+    juce::MidiMessageSequence after;
+    MidiNotes::writeTo(after, std::move(events));
 
     auto onApplied = [this](MidiClip* c)
     {

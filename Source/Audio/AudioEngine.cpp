@@ -1001,10 +1001,7 @@ void AudioEngine::preparePlayback(TrackManager& tm)
                 if (!clip) continue;
                 clip->appendPlayableEvents(mp.events, clip->getStartPosition());
             }
-            // stable: 同じ時刻の note-on と note-off (長さ 0 のノート) の順序を保つ
-            std::stable_sort(mp.events.begin(), mp.events.end(),
-                      [](const juce::MidiMessage& a, const juce::MidiMessage& b)
-                      { return a.getTimeStamp() < b.getTimeStamp(); });
+            MidiNotes::sortForPlayback(mp.events);
             // 初期トランスポーズ値を記録（最初のブロックで差分検知させない）
             mp.lastTranspose = tr->getTotalTransposeSemitones();
             snap->midi.push_back(std::move(mp));

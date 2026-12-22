@@ -33,11 +33,12 @@ inline NewMidiClip makePiece(const MidiClip& c, double pieceStart, double pieceE
         {
             if (!m.isNoteOff())
             {
+                // 切り口ちょうどのものは右側だけに入れる (計算の端数で両方に入ったり消えたりしない)
                 const double t = m.getTimeStamp();
-                if (t >= relA && t < relB)
+                if (t >= relA - 1.0e-6 && t < relB - 1.0e-6)
                 {
                     auto copy = m;
-                    copy.setTimeStamp(t - relA);
+                    copy.setTimeStamp(juce::jmax(0.0, t - relA));
                     piece.sequence.addEvent(copy);
                 }
             }

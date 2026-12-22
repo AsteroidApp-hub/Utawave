@@ -482,43 +482,23 @@ void PianoRollEditor::rebuildNotesFromClip()
 
 void PianoRollEditor::writeNotesToClip()
 {
-    auto& seq = clip.getSequence();
-    seq.clear();
     // MIDI チャンネルはクリップ設定に従う (ドラム用 ch10 等を保持するため)。
     // JUCE の MidiMessage は 1-based を取るので 0..15 → 1..16 に変換。
     const int ch = juce::jlimit(1, 16, clip.getChannel() + 1);
 
-    // **開始時刻の昇順で emit する** (肝): notes ベクタは分割で末尾に断片を push するため
-    // 時刻順とは限らない (例: 左半分をカットすると [A[0,1], B[2,4], C[1,2]] のように C が
-    // B より後ろに来る)。ベクタ順のまま emit すると、同一ピッチで隣接するノートの境界で
-    // 次のノートの note-on が前のノートの note-off より前に挿入され、再読込
-    // (rebuildNotesFromClip の getIndexOfMatchingKeyUp) が depth カウントで誤ペアリングして
-    // **右側のノートが 0 長に潰れる** (「左をカットすると右が縮む」バグ・再生も無音化)。
-    // 時刻順に並べれば各ノートの note-off が次の note-on より前に入り正しくペアリングされる。
-    // selected は notes への index なので、ここでは並べ替えたコピーを emit して実体は触らない。
-    std::vector<const Note*> ordered;
-    ordered.reserve(notes.size());
-    for (const auto& n : notes) ordered.push_back(&n);
-    std::stable_sort(ordered.begin(), ordered.end(),
-                     [](const Note* a, const Note* b) { return a->startSec < b->startSec; });
-
-    for (const auto* np : ordered)
+    // notes は分割で末尾に断片を足すため時刻順とは限らない。並べ替えと、続いた同じ高さの音の
+    // 終わりの調整は MidiNotes::writeTo が行う (これをしないと後ろの音が長さ 0 になって消える)
+    std::vector<juce::MidiMessage> events;
+    events.reserve(notes.size() * 2 + ctrlMsgs.size() + hiddenNoteMsgs.size());
+    for (const auto& n : notes)
     {
-        const auto& n = *np;
-        auto on  = juce::MidiMessage::noteOn (ch, n.pitch, n.velocity);
-        auto off = juce::MidiMessage::noteOff(ch, n.pitch);
-        on.setTimeStamp (n.startSec);
-        off.setTimeStamp(n.startSec + n.durationSec);
-        seq.addEvent(on);
-        seq.addEvent(off);
+        events.push_back(juce::MidiMessage::noteOn (ch, n.pitch, n.velocity).withTimeStamp(n.startSec));
+        events.push_back(juce::MidiMessage::noteOff(ch, n.pitch).withTimeStamp(n.startSec + n.durationSec));
     }
-    // ノート以外のイベント (CC / ピッチベンド等・下部レーンで編集) も書き戻す。
-    // addEvent は時刻順に挿入されるためノートペアの並び (on → off) は壊れない
-    for (const auto& m : ctrlMsgs)
-        seq.addEvent(m);
-    for (const auto& m : hiddenNoteMsgs)
-        seq.addEvent(m);
-    seq.updateMatchedPairs();
+    // ノート以外のイベント (CC / ピッチベンド等・下部レーンで編集) と、隠れているノートも書き戻す
+    events.insert(events.end(), ctrlMsgs.begin(), ctrlMsgs.end());
+    events.insert(events.end(), hiddenNoteMsgs.begin(), hiddenNoteMsgs.end());
+    MidiNotes::writeTo(clip.getSequence(), std::move(events));
     if (onChanged) onChanged();
 }
 

@@ -3,6 +3,62 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
+#include <vector>
+
+namespace MidiNotes
+{
+// 時刻順に並べる。同じ高さの音が続く時は、前の音を次の音の頭までで止める。
+// グリッドで並べた連打は「開始 + 長さ」の端数で前の音の終わりが次の音の頭をわずかに越えることが
+// あり、そのままだと note-off が次の音の後ろに並んで、次の音が長さ 0 になる (= 音が消える)。
+// events は note-on の直後にその音の note-off が並ぶこと (MidiClip::appendPlayableEvents の形)
+inline void sortForPlayback(std::vector<juce::MidiMessage>& events)
+{
+    struct Group { double time; size_t first, count; };
+    std::vector<Group> groups;
+    groups.reserve(events.size());
+    for (size_t i = 0; i < events.size();)
+    {
+        const size_t count = events[i].isNoteOn() && i + 1 < events.size() && events[i + 1].isNoteOff() ? 2 : 1;
+        groups.push_back({ events[i].getTimeStamp(), i, count });
+        i += count;
+    }
+    std::stable_sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) { return a.time < b.time; });
+
+    std::vector<double> nextOn((size_t) 16 * 128, -1.0), laterOn((size_t) 16 * 128, -1.0);
+    for (size_t g = groups.size(); g-- > 0;)
+    {
+        const auto& on = events[groups[g].first];
+        if (! on.isNoteOn()) continue;
+        const auto   key = (size_t) ((on.getChannel() - 1) * 128 + on.getNoteNumber());
+        const double t   = on.getTimeStamp();
+        if (nextOn[key] > t + 1.0e-6) laterOn[key] = nextOn[key];   // 同時に始まる音は「次」に数えない
+        nextOn[key] = t;
+        if (groups[g].count == 2 && laterOn[key] >= 0.0)
+        {
+            auto& off = events[groups[g].first + 1];
+            off.setTimeStamp(juce::jmin(off.getTimeStamp(), laterOn[key]));
+        }
+    }
+
+    std::vector<juce::MidiMessage> sorted;
+    sorted.reserve(events.size());
+    for (const auto& g : groups)
+        for (size_t k = 0; k < g.count; ++k) sorted.push_back(std::move(events[g.first + k]));
+    std::stable_sort(sorted.begin(), sorted.end(), [](const juce::MidiMessage& a, const juce::MidiMessage& b)
+                     { return a.getTimeStamp() < b.getTimeStamp(); });
+    events.swap(sorted);
+}
+
+// events (sortForPlayback と同じ形) をシーケンスへ書く
+inline void writeTo(juce::MidiMessageSequence& seq, std::vector<juce::MidiMessage> events)
+{
+    sortForPlayback(events);
+    seq.clear();
+    for (const auto& m : events) seq.addEvent(m);
+    seq.updateMatchedPairs();
+}
+}
 
 /**
     MIDI クリップ。タイムライン上の時刻範囲と juce::MidiMessageSequence を保持する。

@@ -50,11 +50,6 @@ juce::String describe(const Sounds& v)
     return s;
 }
 
-// まだ直していない不具合。false の間は件数を記録するだけで失敗にしない。直したら true にする
-//   kRepeatedNotesKept: 同じ高さの音が隙間なく並ぶと、時刻の計算の端数 (1 京分の 1 秒ほど) で
-//                       「次の音の始まり」が「前の音の終わり」より先に並び、次の音が消えることがある
-constexpr bool kRepeatedNotesKept = false;
-
 class MidiTimelineTests : public juce::UnitTest
 {
 public:
@@ -322,8 +317,7 @@ public:
     void report(int lost, int total, const juce::String& what)
     {
         const auto line = what + ": " + juce::String(lost) + " of " + juce::String(total) + " repeated notes lost";
-        if (kRepeatedNotesKept) expectEquals(lost, 0, line);
-        else                    logMessage("known problem - " + line);
+        expectEquals(lost, 0, line);
     }
     void testRepeatedNotes()
     {
@@ -580,7 +574,7 @@ public:
                 case 0: case 1:   // 範囲の削除 / カット
                     s.range(ti, ti, a, b);
                     if (op == 0) s.tv.deleteSelectionRange(); else s.tv.cutSelectedClips();
-                    expectClose(s.sounds(ti), rest, what, { a, b });
+                    expectClose(s.sounds(ti), rest, what);
                     expectSounds(s.sounds(1 - ti), other, what + ": other track");
                     break;
                 case 2:           // 範囲のコピーと貼り付け。クリップの無い所は貼り付け先の音が残る
@@ -601,11 +595,9 @@ public:
                     s.tv.pasteAtPlayhead(s.tm.getTrack(to));
                     Sounds want = cut(src, a, b, at - a);
                     double cursor = 0.0;
-                    std::vector<double> edges;
-                    for (auto& p : parts) { edges.push_back(p.first); edges.push_back(p.second); }
                     for (auto& p : parts) { want = join(want, cut(dst, cursor, p.first)); cursor = p.second; }
                     want = join(want, cut(dst, cursor, 99.0));
-                    expectClose(s.sounds(to), want, what + " to track " + juce::String(to + 1) + " at " + juce::String(at, 3), edges);
+                    expectClose(s.sounds(to), want, what + " to track " + juce::String(to + 1) + " at " + juce::String(at, 3));
                     expectSounds(s.sounds(1 - to), otherDst, what + ": other track");
                     break;
                 }
@@ -660,21 +652,8 @@ public:
         expect(s.state() == history[0], "undoing everything restores the start, seed " + juce::String(seed));
     }
     // 1 ms 前後の短い切れ端は、切り方によって残ったり消えたりする。その分は比べない
-    // kRepeatedNotesKept が false の間は、前の音の終わりにぴったり付いた同じ高さの音も比べない。
-    // edges = 切り口の位置。ちょうどそこにある CC は、端数しだいで入ったり入らなかったりする
-    void expectClose(Sounds got, Sounds want, const juce::String& what, std::vector<double> edges = {})
+    void expectClose(Sounds got, Sounds want, const juce::String& what)
     {
-        for (auto* v : { &got, &want })
-        {
-            const auto all = *v;
-            v->erase(std::remove_if(v->begin(), v->end(), [&] (const Sound& n)
-            {
-                if (n.note < 0) { for (double e : edges) if (std::abs(n.on - e) < 1.0e-6) return true; return false; }
-                if (kRepeatedNotesKept) return false;
-                for (auto& o : all) if (o.note == n.note && std::abs(o.off - n.on) < 1.0e-6 && o.on < n.on) return true;
-                return false;
-            }), v->end());
-        }
         for (auto* v : { &got, &want })
             v->erase(std::remove_if(v->begin(), v->end(), [] (const Sound& n) { return n.note >= 0 && n.off - n.on < 0.0045; }), v->end());
         expectSounds(got, want, what);
