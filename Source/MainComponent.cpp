@@ -1966,17 +1966,7 @@ void MainComponent::togglePlay()
         // 遡及録音: 録音アーム済みトラックがあれば再生中バックグラウンド録音を開始
         if (appSettings.retrospectiveEnabled && !isRecording
             && !recordingMgr.hasRetrospective())
-        {
-            for (int i = 0; i < trackManager.getTrackCount(); ++i)
-            {
-                auto* t = trackManager.getTrack(i);
-                if (t->isRecArmed())
-                {
-                    recordingMgr.startRetrospective(t, playStartPos);
-                    break;
-                }
-            }
-        }
+            recordingMgr.startRetrospectiveOnArmedTrack(playStartPos);
     }
     else
     {
@@ -2066,15 +2056,7 @@ void MainComponent::restartRetrospectiveAt(double t)
     recordingMgr.stopRetrospective(false, t);   // 破棄 (ファイルも消える)
 
     if (!isPlaying || !appSettings.retrospectiveEnabled) return;
-    for (int i = 0; i < trackManager.getTrackCount(); ++i)
-    {
-        auto* trk = trackManager.getTrack(i);
-        if (trk != nullptr && trk->isRecArmed())
-        {
-            recordingMgr.startRetrospective(trk, t);
-            break;
-        }
-    }
+    recordingMgr.startRetrospectiveOnArmedTrack(t);
 }
 
 int MainComponent::countRecArmedTracks() const
@@ -2694,13 +2676,37 @@ void MainComponent::retakeRecording()
 
 void MainComponent::commitRetrospective()
 {
-    if (!recordingMgr.hasRetrospective()) return;
-    double endSec = audioEngine.getCurrentPositionSeconds();
-    recordingMgr.stopRetrospective(true, endSec);
-    trackHeaderPanel.refresh();
-    timelineView.refresh();
-    scheduleWaveformRefresh();   // 録音クリップの波形を非同期ロード完了で反映
-    audioEngine.preparePlayback(trackManager);
+    // 録音中 (Punch From Retro) は録音側が同じファイルに書いているので確定できない
+    auto* track = recordingMgr.getRetrospectiveTrack();
+    if (isRecording || track == nullptr || trackManager.indexOf(track) < 0) return;
+    auto* lane = track->getLane(0);
+    if (lane == nullptr) return;
+
+    using ClipSnap = EditActions::LaneSnapshotAction::ClipSnap;
+    auto capture = [lane]
+    {
+        std::vector<ClipSnap> snap;
+        for (auto& c : lane->clips) snap.push_back(ClipSnap::capture(c.get()));
+        return snap;
+    };
+    auto before = capture();
+    if (! recordingMgr.stopRetrospective(true, audioEngine.getCurrentPositionSeconds())) return;
+
+    undoManager.beginNewTransaction();
+    undoManager.perform(new EditActions::LaneSnapshotAction(
+        lane, std::move(before), capture(),
+        trackManager.getFormatManager(), trackManager.getThumbnailCache(),
+        [this]
+        {
+            markProjectDirty();
+            trackHeaderPanel.refresh();
+            timelineView.refresh();
+            scheduleWaveformRefresh();   // 録音クリップの波形を非同期ロード完了で反映
+            audioEngine.preparePlayback(trackManager);
+        },
+        [this](std::vector<std::unique_ptr<AudioClip>>&& clips)
+        { audioEngine.deferClipDestruction(std::move(clips)); }));
+    timelineView.clearSelectionsAfterExternalEdit();
 }
 
 // ── 自動保存 ─────────────────────────────────────────────────────────

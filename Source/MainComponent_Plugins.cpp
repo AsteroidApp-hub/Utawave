@@ -135,6 +135,7 @@ void MainComponent::pushTrackAddUndo(Track* t, bool newTransaction)
         /*willRemove*/ [this](Track* tr)
         {
             if (!tr) return;
+            recordingMgr.trackWillBeRemoved(tr);   // 遡及録音の対象なら取りやめる
             // 開いているプラグインエディタを閉じる (deleteTracks と同じ手順)
             auto& chain = tr->getPluginChain();
             for (int i = 0; i < chain.getNumPlugins(); ++i)
@@ -178,6 +179,7 @@ void MainComponent::pushTrackDeleteUndo(std::vector<Track*> tracks, bool newTran
         /*willRemove*/ [this](Track* tr)
         {
             if (!tr) return;
+            recordingMgr.trackWillBeRemoved(tr);   // 遡及録音の対象なら取りやめる
             // 開いているプラグインエディタを閉じる (pushTrackAddUndo / deleteTracks と同じ手順)
             auto& chain = tr->getPluginChain();
             for (int i = 0; i < chain.getNumPlugins(); ++i)

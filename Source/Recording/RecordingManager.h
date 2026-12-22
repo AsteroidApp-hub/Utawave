@@ -63,7 +63,17 @@ public:
 
     // 遡及録音
     bool startRetrospective(Track* targetTrack, double playStartSec);
-    void stopRetrospective(bool commit, double playEndSec);
+    // 録音アーム中の最初の「音声」トラックで開始する (MIDI トラック等は飛ばす)
+    bool startRetrospectiveOnArmedTrack(double playStartSec);
+    // commit=true で Lane 0 に置いたら true。録音中 (Punch From Retro) は録音側がファイルを
+    // 使っているので何もしない
+    bool stopRetrospective(bool commit, double playEndSec);
+    Track* getRetrospectiveTrack() const { return retroActive ? retroTrack : nullptr; }
+    // トラックが外される直前に呼ぶ。遡及録音の対象だったら取りやめる
+    void trackWillBeRemoved(const Track* t)
+    {
+        if (retroActive && ! recording && t == retroTrack) stopRetrospective(false, 0.0);
+    }
     bool hasRetrospective() const { return retroActive; }
 
     // Recordings folder（コールバック未設定時のフォールバック）

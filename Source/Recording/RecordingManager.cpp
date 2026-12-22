@@ -554,10 +554,22 @@ void RecordingManager::onLoopWrap()
     }
 }
 
+bool RecordingManager::startRetrospectiveOnArmedTrack(double playStartSec)
+{
+    for (int i = 0; i < trackManager.getTrackCount(); ++i)
+    {
+        auto* t = trackManager.getTrack(i);
+        if (t != nullptr && t->isRecArmed() && ! t->isMidiTrack() && ! t->isClickTrack()
+            && ! t->isFolderTrack() && ! t->isAppCaptureTrack())
+            return startRetrospective(t, playStartSec);
+    }
+    return false;
+}
+
 bool RecordingManager::startRetrospective(Track* targetTrack, double playStartSec)
 {
     if (retroActive) return false;
-    if (!targetTrack) return false;
+    if (!targetTrack || targetTrack->isMidiTrack()) return false;
 
     const double sampleRate = audioEngine.getSampleRate();
     juce::WavAudioFormat wavFormat;
@@ -580,7 +592,12 @@ bool RecordingManager::startRetrospective(Track* targetTrack, double playStartSe
                     .withSampleFormat(sampleFormat);
     std::unique_ptr<juce::OutputStream> outStream = std::move(stream);
     auto writer = wavFormat.createWriterFor(outStream, opts);
-    if (writer == nullptr) return false;
+    if (writer == nullptr)
+    {
+        outStream.reset();
+        file.deleteFile();
+        return false;
+    }
 
     auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(
         new CheckedAudioWriter(std::move(writer), retroWriteFailed), backgroundThread, kWriteFifoSamples);
@@ -601,9 +618,10 @@ bool RecordingManager::startRetrospective(Track* targetTrack, double playStartSe
     return true;
 }
 
-void RecordingManager::stopRetrospective(bool commit, double playEndSec)
+bool RecordingManager::stopRetrospective(bool commit, double playEndSec)
 {
-    if (!retroActive) return;
+    if (!retroActive || (recording && punchFromRetro)) return false;
+    bool placed = false;
 
     audioEngine.setRetrospectiveTarget(nullptr);
     retroWriter.reset();  // フラッシュ・クローズ
@@ -631,16 +649,19 @@ void RecordingManager::stopRetrospective(bool commit, double playEndSec)
                 {
                     clip->setFileOffset(p.fileOffset);
                     clip->refreshThumbnail();
+                    // 通常の録音と同じく、重なる既存クリップは上書きする (両方が同時に鳴らないように)
+                    std::vector<std::unique_ptr<AudioClip>> removed;
+                    retroTrack->trimAndCrossfadeOnLane0(clip, p.start, p.dur, &removed);
+                    if (! removed.empty()) audioEngine.deferClipDestruction(std::move(removed));
+                    placed = true;
                 }
             }
         }
     }
-    else
-    {
-        if (retroFile.existsAsFile()) retroFile.deleteFile();
-    }
+    if (! placed && retroFile.existsAsFile()) retroFile.deleteFile();
 
     retroTrack    = nullptr;
     retroFile     = juce::File();
     retroActive   = false;
+    return placed;
 }

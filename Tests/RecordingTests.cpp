@@ -64,6 +64,7 @@ public:
         testStopTakesOnlyNormal();
         testStopTakesOnlyLoop();
         testPunchFromRetroTakesOnlyAndDiscard();
+        testRetroCommitRules();
         testMidiRecorderBuildSequence();
     }
 
@@ -1175,6 +1176,62 @@ public:
         auto* take2 = clipAtStart(t->getLane(2), 5.0);
         expect(take2 != nullptr && approxEq(take2->getFileOffset(), 4.0, 1e-6),
                "take2 remains with loop-slice geometry");
+
+        tmpDir.deleteRecursively();
+    }
+
+    // ── 遡及録音: MIDI トラックは対象外 / 確定は重なる部分を上書き / 録音中は確定できない ──
+    void testRetroCommitRules()
+    {
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        AudioEngine engine;
+        RecordingManager rm(engine, tm, fmt);
+        auto tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getChildFile("UtawaveRetroRulesTest");
+        tmpDir.deleteRecursively();
+        tmpDir.createDirectory();
+        rm.getAudioFolder = [tmpDir] { return tmpDir; };
+        auto numWavs = [&] { return tmpDir.getNumberOfChildFiles(juce::File::findFiles, "*.wav"); };
+
+        beginTest("retrospective: armed MIDI track is skipped, the audio track is captured");
+        auto* midi = tm.addTrack({}, false);
+        midi->setMidiTrack(true);
+        midi->setRecArmed(true);
+        expect(! rm.startRetrospectiveOnArmedTrack(0.0), "nothing to capture on a MIDI track");
+        auto* t = tm.addTrack({}, false);
+        t->setRecArmed(true);
+        expect(rm.startRetrospectiveOnArmedTrack(2.0), "capture starts");
+        expect(rm.getRetrospectiveTrack() == t, "on the audio track");
+
+        beginTest("retrospective: commit overwrites the overlapped part of lane 0");
+        addLane0(t, juce::File("/tmp/utawave_retro_pre.wav"), 0.0, 10.0);
+        expect(rm.stopRetrospective(true, 4.0), "placed");
+        auto* lane0 = t->getLane(0);
+        expect((int) lane0->clips.size() == 3, "left piece + retro + right piece");
+        auto* left = clipAtStart(lane0, 0.0);
+        expect(left != nullptr && left->getEndPosition() < 2.05, "existing clip ends at the retro clip");
+        expect(numWavs() == 1, "retro file kept");
+
+        beginTest("retrospective: commit is refused while recording from the same capture");
+        expect(rm.startRetrospectiveOnArmedTrack(12.0), "capture starts again");
+        expect(rm.startRecording(13.0, 13.0), "punch in");
+        expect(! rm.stopRetrospective(true, 14.0), "commit refused");
+        rm.stopRecording(15.0);
+        auto* take = clipAtStart(lane0, 13.0);
+        expect(take != nullptr && approxEq(take->getDuration(), 2.0, 1e-6), "whole recording is kept");
+
+        beginTest("retrospective: too short commit / removed track leave no clip and no file");
+        const int before = numWavs();
+        const int clips = (int) lane0->clips.size();
+        expect(rm.startRetrospectiveOnArmedTrack(20.0), "capture");
+        expect(! rm.stopRetrospective(true, 20.01), "too short");
+        expect(rm.startRetrospectiveOnArmedTrack(20.0), "capture");
+        rm.trackWillBeRemoved(midi);
+        expect(rm.hasRetrospective(), "other track does not matter");
+        rm.trackWillBeRemoved(t);
+        expect(! rm.hasRetrospective(), "capture cancelled with its track");
+        expect(numWavs() == before && (int) lane0->clips.size() == clips, "nothing left behind");
 
         tmpDir.deleteRecursively();
     }
