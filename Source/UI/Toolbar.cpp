@@ -464,14 +464,15 @@ TransportBar::TransportBar()
     bpmLabel.onEditorShow = [this] {
         if (auto* ed = bpmLabel.getCurrentTextEditor())
         {
-            ed->setText(juce::String(currentBpm, 1), false);
+            ed->setText(bpmText(currentBpm), false);
             ed->selectAll();
         }
     };
     bpmLabel.onTextChange = [this] {
         juce::String txt = bpmLabel.getText().replace("BPM", "").trim();
         double newBpm = txt.getDoubleValue();
-        if (newBpm >= 20.0 && newBpm <= 999.0)
+        // 開いただけで確定した時は変えない (119.666 が表示の 119.67 に置き換わらないように)
+        if (txt != bpmText(currentBpm) && newBpm >= 20.0 && newBpm <= 999.0)
         {
             currentBpm = newBpm;
             if (onBpmChanged) onBpmChanged(newBpm);
@@ -675,11 +676,14 @@ void TransportBar::setRecording(bool r)
 void TransportBar::setBpm(double bpm)
 {
     currentBpm = bpm;
-    // 整数なら "120 BPM"、小数あれば "120.5 BPM" の形式
-    bool isInt = std::abs(bpm - std::round(bpm)) < 0.01;
-    juce::String txt = isInt ? juce::String((int)std::round(bpm))
-                              : juce::String(bpm, 1);
-    bpmLabel.setText(txt + " BPM", juce::dontSendNotification);
+    bpmLabel.setText(bpmText(bpm) + " BPM", juce::dontSendNotification);
+}
+
+// 整数なら "120"、端数があれば小数 2 桁まで ("120.5" / "119.67")
+juce::String TransportBar::bpmText(double bpm)
+{
+    auto s = juce::String(bpm, 2);
+    return s.trimCharactersAtEnd("0").trimCharactersAtEnd(".");
 }
 
 void TransportBar::setTimePosition(double seconds, int bars, int beats)

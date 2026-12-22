@@ -48,6 +48,7 @@ public:
     void setTimePosition(double seconds, int bars, int beats);
 
 private:
+    static juce::String bpmText(double bpm);   // 単位なしのテンポ表示
     void updatePlayButton();
 
     juce::TextButton rewindBtn;

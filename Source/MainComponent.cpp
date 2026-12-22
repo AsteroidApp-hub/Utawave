@@ -321,6 +321,10 @@ MainComponent::MainComponent()
     masterPanel.onMasterGainChanged = [this](double gain)
     {
         audioEngine.setMasterGain((float)gain);
+        const float db = juce::jlimit(-60.0f, 6.0f, juce::Decibels::gainToDecibels((float) gain, -60.0f));
+        if (std::abs(db - appSettings.masterGainDb) < 0.001f) return;
+        appSettings.masterGainDb = db;   // プロジェクトに保存する
+        markProjectDirty();
     };
 
     // マスターチェーンを MasterPanel に渡す

@@ -229,6 +229,7 @@ bool ProjectManager::save(const juce::File& projectFile, const State& s)
     settings->setAttribute("projectBitDepth",   s.appSettings->projectBitDepth);
     settings->setAttribute("masterInsertSlotsVisible", s.appSettings->masterInsertSlotsVisible ? 1 : 0);
     settings->setAttribute("masterPanelCollapsed",     s.appSettings->masterPanelCollapsed ? 1 : 0);
+    settings->setAttribute("masterGainDb",             s.appSettings->masterGainDb);
     settings->setAttribute("rulerTimeRowVisible",      s.appSettings->rulerTimeRowVisible ? 1 : 0);
     settings->setAttribute("rulerBarsRowVisible",      s.appSettings->rulerBarsRowVisible ? 1 : 0);
     settings->setAttribute("autoSaveIntervalMinutes",  s.appSettings->autoSaveIntervalMinutes);
@@ -620,6 +621,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
         }
         s.appSettings->masterInsertSlotsVisible = settings->getIntAttribute("masterInsertSlotsVisible", def.masterInsertSlotsVisible ? 1 : 0) != 0;
         s.appSettings->masterPanelCollapsed     = settings->getIntAttribute("masterPanelCollapsed", def.masterPanelCollapsed ? 1 : 0) != 0;
+        s.appSettings->masterGainDb             = (float) num(settings, "masterGainDb", def.masterGainDb, -60.0, 6.0);
         s.appSettings->rulerTimeRowVisible      = settings->getIntAttribute("rulerTimeRowVisible", def.rulerTimeRowVisible ? 1 : 0) != 0;
         s.appSettings->rulerBarsRowVisible      = settings->getIntAttribute("rulerBarsRowVisible", def.rulerBarsRowVisible ? 1 : 0) != 0;
         s.appSettings->autoSaveIntervalMinutes  = settings->getIntAttribute("autoSaveIntervalMinutes", def.autoSaveIntervalMinutes);

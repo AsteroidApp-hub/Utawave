@@ -38,6 +38,8 @@ public:
                    float peakHoldLdb, float peakHoldRdb);
 
     void resetPeakHold();
+    // 読み込んだプロジェクトの音量を表示に反映する (onMasterGainChanged は呼ばない)
+    void setGainDb(double db);
     // RESET 押下時に AudioEngine 側のピークホールドも 0 に戻すための通知
     // (これが無いと次の setLevels で engine の保持値が戻り CLIP! が再点灯する)
     std::function<void()> onResetPeakHold;

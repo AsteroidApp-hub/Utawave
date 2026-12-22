@@ -154,6 +154,7 @@ public:
         setA.showClipGain = true; setA.useMarkerColors = false; setA.toolMode = ToolMode::Selection;
         setA.resampleOutputBits = 24; setA.projectSampleRate = 44100.0; setA.projectBitDepth = 24;
         setA.masterInsertSlotsVisible = false; setA.masterPanelCollapsed = false;
+        setA.masterGainDb = -7.5f;
         setA.rulerTimeRowVisible = false; setA.rulerBarsRowVisible = false;
         setA.autoSaveIntervalMinutes = 15; setA.stripImportedMetadata = false;
         setA.zoomToMousePosition = false; setA.returnToStartOnStop = false;
@@ -317,6 +318,7 @@ public:
         expect(setB.snapMode == SnapMode::Eighth, "snapMode");
         expect(setB.maxBackups == 30, "maxBackups");
         expect(approxEq(setB.vuReferenceLevel, -20.0, 1e-4), "vuReferenceLevel");
+        expect(approxEq(setB.masterGainDb, -7.5, 1e-4), "masterGainDb");
         expect(approxEq(setB.loudnessTargetLufs, -16.0, 1e-4), "loudnessTargetLufs");
         expect(! setB.autoNormalizeOnImport && ! setB.exportPeakGuard, "flipped bools (autoNorm/peakGuard)");
         expect(setB.countInBars == 2 && approxEq(setB.preRollSecs, 1.5, 1e-9), "countInBars/preRollSecs");

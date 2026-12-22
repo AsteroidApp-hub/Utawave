@@ -90,6 +90,7 @@ struct AppSettings
     bool     masterInsertSlotsVisible { true };
     // マスターパネル本体の折りたたみ（既定: 閉じた状態）
     bool     masterPanelCollapsed     { true };
+    float    masterGainDb             { 0.0f };   // マスターフェーダー (-60..+6)
     // タイムラインルーラーの時刻行表示
     bool     rulerTimeRowVisible      { true };
     bool     rulerBarsRowVisible      { true };

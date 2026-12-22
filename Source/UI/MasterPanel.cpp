@@ -132,9 +132,9 @@ void MasterPanel::setInsertSlotsVisible(bool v)
     insertSlotsVisible = v;
     // チップ自身の可視性も切り替え
     for (auto* chip : fxChips)
-        chip->setVisible(v);
+        chip->setVisible(v && ! collapsed);
     for (auto* sw : fxBypassBtns)
-        if (sw) sw->setVisible(v);
+        if (sw) sw->setVisible(v && ! collapsed);
     resized();
     repaint();
     if (onInsertSlotsVisibilityChanged) onInsertSlotsVisibilityChanged(v);
@@ -250,6 +250,12 @@ void MasterPanel::setLevels(float pL, float pR, float vL, float vR, float hL, fl
     vuLdb   = vL; vuRdb   = vR;
     holdLdb = hL; holdRdb = hR;
     repaint();
+}
+
+void MasterPanel::setGainDb(double db)
+{
+    masterFader.setValue(db, juce::dontSendNotification);
+    gainLabel.setText(juce::String(masterFader.getValue(), 1) + " dB", juce::dontSendNotification);
 }
 
 void MasterPanel::resetPeakHold()

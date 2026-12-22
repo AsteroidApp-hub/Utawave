@@ -481,6 +481,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // マスターINSスロット表示状態 / 折りたたみ状態 / 時刻行・小節行表示も復元
     masterPanel.setInsertSlotsVisible(appSettings.masterInsertSlotsVisible);
     masterPanel.setCollapsed(appSettings.masterPanelCollapsed);
+    masterPanel.setGainDb(appSettings.masterGainDb);
+    audioEngine.setMasterGain(juce::Decibels::decibelsToGain(appSettings.masterGainDb, -100.0f));
     masterPanel.setVuReferenceLevel(appSettings.vuReferenceLevel);
     trackHeaderPanel.setVuReferenceLevel(appSettings.vuReferenceLevel);
     trackHeaderPanel.setLoudnessTargetLufs(appSettings.loudnessTargetLufs);
