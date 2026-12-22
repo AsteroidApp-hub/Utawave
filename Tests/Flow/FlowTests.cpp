@@ -29,6 +29,7 @@ namespace peek
 
     FLOW_EXPOSE(trackManager,       TrackManager MainComponent::*)
     FLOW_EXPOSE(audioEngine,        AudioEngine MainComponent::*)
+    FLOW_EXPOSE(recordingMgr,       RecordingManager MainComponent::*)
     FLOW_EXPOSE(appSettings,        AppSettings MainComponent::*)
     FLOW_EXPOSE(appPrefs,           AppPreferences MainComponent::*)
     FLOW_EXPOSE(undoManager,        juce::UndoManager MainComponent::*)
@@ -358,13 +359,19 @@ protected:
         }
     }
 
-    // sec から録り始めたクリップか。録音ファイルの準備が遅いと書き始めが少し遅れ、クリップは
-    // その分だけ後ろに置かれる (音の位置は合ったまま = expectInPlace で見る)
+    // 止めた状態から録音したクリップが、ちょうど sec から始まり、最初の音から入っているか
     void expectStartsAt(AudioClip* c, double sec)
     {
         if (c == nullptr) { expect(false, "no clip"); return; }
-        expect(c->getStartPosition() > sec - 1.0e-6 && c->getStartPosition() < sec + 0.1,
-               "clip starts at " + juce::String(c->getStartPosition(), 4) + " instead of " + juce::String(sec, 4));
+        expectWithinAbsoluteError(c->getStartPosition(), sec, 1.0e-6, "clip start");
+        const auto b = readWav(c->getFile());
+        const int first = (int) std::llround(c->getFileOffset() * kSr);
+        if (first < 0 || first >= b.getNumSamples()) { expect(false, "clip points outside its file"); return; }
+        const int got = FlowDevice::indexOf(b.getSample(0, first));
+        bool match = false;
+        for (auto idx : FlowDevice::get().inputIndicesAt(sec))
+            match = match || (int) (idx % FlowDevice::kPeriod) == got;
+        expect(match, "the very first sound is missing or misplaced");
     }
 
     // 再生して音が出るか
@@ -979,6 +986,93 @@ struct FlowTiming : FlowTest
     }
 };
 static FlowTiming flowTiming;
+
+// ── 録音ファイルの用意に時間がかかるディスク ──
+struct FlowSlowDisk : FlowTest
+{
+    FlowSlowDisk() : FlowTest("slow disk") {}
+    void runTest() override
+    {
+        App app;
+        create(app, projectPath("Slow"));
+        auto* a = app.addTrack();
+        auto* b = app.addTrack(true);
+        app.arm(a); app.arm(b);
+        auto& folder = FLOW_GET(app.mc, recordingMgr).getAudioFolder;
+        folder = [normal = folder] { juce::Thread::sleep(60); return normal(); };   // 1 ファイルごとに 60 ms
+
+        beginTest("recording from a stop: nothing is lost at the start, on any track");
+        app.seek(1.0);
+        app.record(0.4);
+        for (auto* t : { a, b })
+        {
+            expectEquals(clipCount(t, 0), 1);
+            expectStartsAt(mainClip(t), 1.0);
+            expectInPlace(mainClip(t));
+        }
+
+        beginTest("Q: the new take also starts with the very first sound");
+        app.seek(3.0);
+        app.pressRecord();
+        app.waitForPosition(3.2);
+        app.press('q', 0, 'q');
+        expect(app.recording(), "recording again");
+        app.waitForPosition(3.3);
+        app.pressStop();
+        pump(60);
+        for (auto* t : { a, b })
+        {
+            const auto c = sortedClips(t, 0);
+            expectEquals((int) c.size(), 2);
+            if (c.size() == 2) expectStartsAt(c[1], 3.0);
+        }
+
+        beginTest("count-in: the whole lead-in is in the file");
+        app.toolbar().onBpmChanged(240.0);   // 1 小節 = 1 秒
+        app.toolbar().onCountInChanged(1);
+        app.seek(6.0);
+        app.pressRecord();
+        app.waitForPosition(6.2);
+        app.pressStop();
+        pump(60);
+        app.toolbar().onCountInChanged(0);
+        for (auto* t : { a, b })
+        {
+            const auto c = sortedClips(t, 0);
+            expectEquals((int) c.size(), 3);
+            if (c.size() != 3) continue;
+            expectStartsAt(c[2], 6.0);
+            expectWithinAbsoluteError(c[2]->getFileOffset(), 1.0, 1.0e-6, "one full bar before the clip");
+        }
+
+        beginTest("loop recording: the first take starts with the very first sound");
+        app.timeline().getRuler().onSetLoopRange(8.0, 8.6);
+        app.toolbar().onLoopToggle(true);
+        app.seek(8.0);
+        app.pressRecord();
+        expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 1 && app.pos() > 8.3; }), "looped once");
+        app.pressStop();
+        pump(100);
+        for (auto* t : { a, b })
+        {
+            int takes = 0;
+            for (int li = 1; li < t->getLaneCount(); ++li)
+                for (auto* c : sortedClips(t, li))
+                    if (c->getStartPosition() > 7.0)
+                    {
+                        ++takes;
+                        expectInPlace(c);
+                        if (c->getFileOffset() < 1.0e-6)
+                        {
+                            expectStartsAt(c, 8.0);
+                            expectWithinAbsoluteError(c->getDuration(), 0.6, 1.0e-6, "the first take is complete");
+                        }
+                    }
+            expectEquals(takes, 2);
+        }
+    }
+};
+static FlowSlowDisk flowSlowDisk;
 
 // ── 取り込み・別名で保存・フォルダの移動 ──
 struct FlowFiles : FlowTest

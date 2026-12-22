@@ -114,8 +114,9 @@ public:
     juce::uint32 getCallbackCount() const { return callbackCount.load(std::memory_order_relaxed); }
 
     // ── 録音ファイルの実書き込み開始位置 (ファイルのサンプル 0 のタイムライン位置) ──
-    // 書き込みは「ターゲット登録済み + posStart >= writeFrom」で始まるが、登録は play() の
-    // 後に message thread が行うため、再生開始〜登録完了の 0〜数ブロックは書き込まれない。
+    // 書き込みは「ターゲット登録済み + posStart >= writeFrom」で始まる。止めた状態からの録音は
+    // 登録してから再生を始めるので取りこぼさないが、再生中に始めた録音では、登録が済むまでの
+    // 0〜数ブロックは書き込まれない。
     // 配置側が「ファイル先頭 = writeFrom」と仮定すると、この取りこぼし分だけ fileOffset の
     // トリムが過剰になり内容が手前へずれる (テイクごとにランダムなブロック粒度のズレ)。
     // audio thread が新しい録音 config で最初に書き込んだブロックの posStart を記録するので、

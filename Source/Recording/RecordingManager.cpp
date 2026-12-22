@@ -273,7 +273,7 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
             dur = endPositionSeconds - ar.startPosition;
         }
 
-        // ファイル先頭の実タイムライン位置。ターゲット登録は play() 後の message thread で
+        // ファイル先頭の実タイムライン位置。再生中に始めた録音では、ターゲット登録が message thread で
         // 行われるため、書き込みはゲート位置 (ar.fileStartPos = writeFrom) より 0〜数ブロック
         // 遅れて始まることがある。writeFrom 仮定のまま配置すると、その取りこぼし分だけ
         // fileOffset のトリムが過剰になり内容が手前へずれる (テイクごとにランダムな

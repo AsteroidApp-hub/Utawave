@@ -2214,10 +2214,8 @@ void MainComponent::startRecording()
         // すると、停止のたびに再生バーがカウントイン分だけ手前へ戻ってしまう
         playStartPos = recStart;
         audioEngine.setPosition(playFrom);
-        isPlaying = true;
         audioEngine.preparePlayback(trackManager);
-        audioEngine.play();
-        toolbar.setPlaying(true);
+        // 再生を始めるのは、下で録音ファイルを用意し終えてから (先に始めると、用意が済むまでの音が録れない)
     }
 
     // ループラップカウントをリセット（録音開始時点を 0 として測定）
@@ -2255,6 +2253,12 @@ void MainComponent::startRecording()
                                                             loopStartSecs, loopEndSecs);
     // MIDI キーボード録音: アーム済み MIDI トラックがあればキャプチャ開始 (音声と並行可)
     const bool midiRecording = beginMidiCapture(recStart);
+    if (fromStop)
+    {
+        isPlaying = true;
+        audioEngine.play();
+        toolbar.setPlaying(true);
+    }
     isRecording = audioRecording || midiRecording;
     lastRecordingWasLoop = audioRecording && useLoopRec;
     timelineView.setMidiRecordingIndicator(midiRecording, recStart);
