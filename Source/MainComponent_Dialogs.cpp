@@ -17,6 +17,20 @@
 juce::File MainComponent::doImportConversion(const juce::File& src,
                                              const std::function<bool(double)>& onProgress)
 {
+    // doImportConversion はバックグラウンドスレッドからも呼ばれるため、
+    // Component を作る AlertWindow は必ずメッセージスレッドへマーシャルする。
+    auto showFailure = [&src](const juce::String& reason)
+    {
+        juce::MessageManager::callAsync([title = tr(u8"インポート失敗"), msg = src.getFileName() + ": " + reason]
+        {
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                .withIconType(juce::MessageBoxIconType::WarningIcon)
+                .withTitle(title)
+                .withMessage(msg)
+                .withButton("OK", 0), nullptr);
+        });
+    };
+
     double projectSr = appSettings.projectSampleRate;
     if (projectSr < 1.0) projectSr = audioEngine.getSampleRate();
     if (projectSr < 1.0) projectSr = 48000.0;
@@ -28,20 +42,7 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
     if (!r.success)
     {
         if (! r.cancelled)   // キャンセル時はダイアログを出さない (ユーザの明示操作)
-        {
-            // doImportConversion はバックグラウンドスレッドからも呼ばれるため、
-            // Component を作る AlertWindow は必ずメッセージスレッドへマーシャルする。
-            const juce::String title = tr(u8"インポート失敗");
-            const juce::String msg   = src.getFileName() + ": " + r.errorMessage;
-            juce::MessageManager::callAsync([title, msg]
-            {
-                juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::WarningIcon)
-                    .withTitle(title)
-                    .withMessage(msg)
-                    .withButton("OK", 0), nullptr);
-            });
-        }
+            showFailure(r.errorMessage);
         return {};
     }
     if (onProgress && ! onProgress(0.7))
@@ -79,12 +80,16 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
         if (! copied)
             copied = resolved.copyFileTo(dest);
 
-        if (! copied) dest.deleteFile();   // 途中まで書いたファイルを Audio/ に残さない
-        else
+        if (r.wasResampled) resolved.deleteFile();   // Cache 側の一時ファイルは成否に依らず片付ける
+        if (! copied)
         {
-            if (r.wasResampled) resolved.deleteFile();  // Cache 側に残った一時ファイルを片付け
-            resolved = dest;
+            // プロジェクトの外 (または Cache) のファイルを指すクリップを黙って作らない。
+            // 元のファイルを動かす/消すと音が無くなるため、読み込めなかったことを知らせる
+            dest.deleteFile();   // 途中まで書いたファイルを Audio/ に残さない
+            showFailure(tr(u8"プロジェクトのフォルダへコピーできませんでした。\nディスクの空き容量と書き込み権限を確認してください。"));
+            return {};
         }
+        resolved = dest;
     }
     if (onProgress) onProgress(0.9);
     return resolved;

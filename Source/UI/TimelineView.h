@@ -506,8 +506,6 @@ public:
                                  const juce::String& transactionName);
     // <stem>_pitch±N.<ext> から元ファイルとキー変更量を求める (見つからなければ f 自身・0)
     static juce::File findPitchOriginal(const juce::File& f, double& semitonesOut);
-    // 現在の BPM / 拍子から 1 小節の秒数を返す (N/B の小節移動などで使う)
-    double barLengthSecs() const;
     // フォーカスレーンの Solo をトグル（lane 1 以降のみ有効）
     bool toggleFocusLaneSolo();
     TimelineRuler& getRuler() { return ruler; }

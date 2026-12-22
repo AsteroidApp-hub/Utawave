@@ -12,6 +12,7 @@
 
 #include <JuceHeader.h>
 #include "../Source/UI/TimelineView.h"
+#include "../Source/UI/TrackSelection.h"
 #include "../Source/Tracks/TrackManager.h"
 #include "../Source/Tracks/MidiClip.h"
 
@@ -95,6 +96,52 @@ public:
         testCrossfadeDragKeepsEnvelope();
         testRulerClicks();
         testPitchFileNames();
+        testDoubleClickMakesBarClip();
+        testPrimaryAfterClick();
+    }
+
+    // Cmd+クリックで選択を外した後、ショートカットの対象 (主選択) が選択中のトラックになる
+    void testPrimaryAfterClick()
+    {
+        beginTest("deselecting a track moves the main selection to a track that is still selected");
+        using TrackSelection::primaryAfterClick;
+        expectEquals(primaryAfterClick({ 1, 3 }, 3), 3, "still selected: the clicked one");
+        expectEquals(primaryAfterClick({ 1, 5 }, 4), 5, "nearest below");
+        expectEquals(primaryAfterClick({ 1, 5 }, 2), 1, "nearest above");
+        expectEquals(primaryAfterClick({ 1 }, 7), 1, "only one left (above)");
+        expectEquals(primaryAfterClick({ 6 }, 2), 6, "only one left (below)");
+        expectEquals(primaryAfterClick({}, 2), -1, "nothing selected");
+    }
+
+    // MIDI トラックの空きをダブルクリック → ルーラーの小節に合わせたクリップができる
+    void testDoubleClickMakesBarClip()
+    {
+        beginTest("double-clicking an empty bar makes a clip that fits that bar");
+        Scene s(1);
+        auto* t = s.tm.getTrack(0);
+        t->setMidiTrack(true);
+        AppSettings as;
+        as.snapMode = SnapMode::Quarter;
+        as.meterChanges = { { 2, 3, 4 } };   // 3 小節目から 3/4 (120 BPM: 4.0 秒から 1.5 秒ずつ)
+        s.tv.setAppSettings(as);
+        s.tv.refresh();
+
+        s.comp.mouseDoubleClick(s.ev({ s.x(5.8), s.y(0) }));
+        expectEquals(t->getMidiClipCount(), 1, "one clip made");
+        if (t->getMidiClipCount() != 1) return;
+        expectWithinAbsoluteError(t->getMidiClip(0)->getStartPosition(), 5.5, 1.0e-6, "starts at bar 4");
+        expectWithinAbsoluteError(t->getMidiClip(0)->getDuration(), 1.5, 1.0e-6, "one 3/4 bar long");
+
+        // 同じ小節の途中まで既存クリップがある時は、空いている部分だけに作る
+        t->addMidiClip(1.0, 0.5);
+        s.comp.mouseDoubleClick(s.ev({ s.x(1.8), s.y(0) }));
+        expectEquals(t->getMidiClipCount(), 3, "clip made in the gap");
+        const MidiClip* made = nullptr;
+        for (int i = 0; i < t->getMidiClipCount(); ++i)
+            if (std::abs(t->getMidiClip(i)->getStartPosition() - 1.5) < 1.0e-6) made = t->getMidiClip(i);
+        expect(made != nullptr && std::abs(made->getDuration() - 0.5) < 1.0e-6, "fills only the free part");
+        s.undo.undo();
+        expectEquals(t->getMidiClipCount(), 2, "undone");
     }
 
     // キー変更済みファイルの名前から元ファイルを探す

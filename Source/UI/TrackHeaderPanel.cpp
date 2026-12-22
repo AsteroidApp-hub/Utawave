@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "TrackHeaderPanel.h"
+#include "TrackSelection.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
 
@@ -565,7 +566,7 @@ void TrackHeaderPanel::selectTrackForUI(int index, juce::ModifierKeys mods)
         selectionAnchor = index;
     else
         setSelectedTrack(index);
-    if (onTrackSelected) onTrackSelected(index);
+    if (onTrackSelected) onTrackSelected(TrackSelection::primaryAfterClick(selectedIndices, index));
 }
 
 int TrackHeaderPanel::headerViewAtY(int y) const

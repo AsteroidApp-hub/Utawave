@@ -75,14 +75,6 @@ Track* TimelineView::midiTrackAtY(int y, int& outTrackIdx) const
     return nullptr;
 }
 
-double TimelineView::barLengthSecs() const
-{
-    const int num = juce::jmax(1, appSettings.meterNumerator);
-    const int den = juce::jmax(1, appSettings.meterDenominator);
-    // 1 拍 = 4/den 四分音符。1 小節 = num 拍。
-    return (60.0 / juce::jmax(1.0, bpm)) * num * (4.0 / den);
-}
-
 double TimelineView::gridUnitSecs() const
 {
     const double unit = snapModeUnitSecs(appSettings.snapMode, bpm);
@@ -602,12 +594,21 @@ void TimelineView::mouseDoubleClick(const juce::MouseEvent& e)
         int mti = -1;
         if (auto* mt = midiTrackAtY(e.y, mti); mt != nullptr)
         {
-            const double bar = barLengthSecs();
-            const double t   = juce::jmax(0.0, xToPosition(e.x));
-            const double startBar = std::floor(t / bar) * bar;  // 小節頭にスナップ
+            // 小節の位置はルーラーに合わせる (途中で拍子/テンポが変わる曲でもずれない)。
+            // 同じ小節に既存のクリップがあれば、重ならない空き部分だけに作る
+            const double t = juce::jmax(0.0, xToPosition(e.x));
+            const int    bar1 = ruler.barAtTime(t);
+            double from = ruler.barStartSecs(bar1), to = ruler.barStartSecs(bar1 + 1);
+            for (int ci = 0; ci < mt->getMidiClipCount(); ++ci)
+                if (auto* c = mt->getMidiClip(ci))
+                {
+                    if (c->getEndPosition() <= t)        from = juce::jmax(from, c->getEndPosition());
+                    else if (c->getStartPosition() >= t) to   = juce::jmin(to, c->getStartPosition());
+                }
+            if (to - from < 0.01) return;
             EditActions::MidiClipReplaceAction::NewMidiClip np;
-            np.startPos = startBar;
-            np.duration = bar;
+            np.startPos = from;
+            np.duration = to - from;
             np.name     = mt->getName();
             pushMidiReplaceAction(mt, {}, { std::move(np) });  // Undo 対応で作成
             return;

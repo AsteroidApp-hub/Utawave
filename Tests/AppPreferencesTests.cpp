@@ -204,6 +204,16 @@ public:
                    "lyricsWindowState round trips");
         }
 
+        beginTest("lyrics pad lock: default off and round trip");
+        {
+            writeStore("");
+            expect(! AppPreferences::load().lyricsLocked, "off by default");
+            AppPreferences p;
+            p.lyricsLocked = true;
+            p.save();
+            expect(AppPreferences::load().lyricsLocked, "kept after save/load");
+        }
+
         beginTest("save/load round trip for last-used project SR / bit depth");
         {
             // 既定: SR 未設定 (0) / ビット深度 32。作成後の値を保存 → load で引き継がれる

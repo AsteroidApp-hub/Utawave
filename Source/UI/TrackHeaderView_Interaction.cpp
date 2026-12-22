@@ -337,8 +337,8 @@ void TrackHeaderView::handleTrackContextMenuResult(int result)
         if (onPluginRemoveRequest) onPluginRemoveRequest(result - 500);
     }
     else if (result == 600) {
-        // ラウドネスを -18 LUFS に合わせる: lane 0 の全クリップを連結して測定
-        auto* lane = track.getLane(0);
+        // ラウドネスを合わせる: 今鳴っているレーン (テイクの試聴中はそのテイク) の全クリップを連結して測定
+        auto* lane = track.getLane(track.getPlayLaneIndex());
         if (lane == nullptr || lane->clips.empty())
         {
             juce::AlertWindow::showAsync(juce::MessageBoxOptions()

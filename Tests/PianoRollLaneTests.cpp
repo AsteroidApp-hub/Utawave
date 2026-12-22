@@ -586,6 +586,47 @@ public:
                    "clip auto-extends to next bar boundary (2.0 -> 4.0)");
         }
 
+        // 右端を縮めて隠したノートは、複製でクリップが延びても復活しない
+        {
+            MidiClip clip(0.0, 2.0);
+            putNote(clip, 65, 1.0, 0.75);
+            putNote(clip, 40, 2.5, 0.5);      // 隠れている (延びた範囲 2..4 に入る)
+            putNote(clip, 41, 5.0, 0.5);      // 延びた後も隠れたまま
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.keyPressed(cmdA);
+            ed.duplicateSelected();
+            std::vector<juce::MidiMessage> playable;
+            clip.appendPlayableEvents(playable, 0.0);
+            int ons = 0, oldOnes = 0;
+            for (auto& m : playable)
+                if (m.isNoteOn()) { ++ons; if (m.getNoteNumber() < 60) ++oldOnes; }
+            expectEquals(ons, 2, "only the note and its copy sound");
+            expectEquals(oldOnes, 0, "the trimmed-off note does not come back");
+            expectEquals((int) readNotes(clip).size(), 3, "the note further right is still kept hidden");
+        }
+
+        // レーンの範囲選択を残したままノートを選んで Delete → 消えるのはノート
+        {
+            MidiClip clip(0.0, 8.0);
+            putNote(clip, 65, 1.0, 0.75);
+            auto pb = juce::MidiMessage::pitchWheel(1, 12000);
+            pb.setTimeStamp(2.0);
+            clip.getSequence().addEvent(pb);
+            PianoRollEditor ed(clip, 120.0);
+            ed.setSize(900, 520);
+            ed.setCtrlLaneForTests(1);
+            const auto left = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier);
+            auto a = makeMouse(ed, { 60.0f, 470.0f }, left);
+            auto b = makeMouse(ed, { 880.0f, 470.0f }, left);
+            ed.mouseDown(a); ed.mouseDrag(b); ed.mouseUp(b);
+            expect(ed.hasCtrlSelectionForTests(), "lane range selected");
+            ed.keyPressed(cmdA);
+            ed.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+            expectEquals((int) readNotes(clip).size(), 0, "the notes are deleted");
+            expectEquals(countPitchWheelEvents(clip), 1, "the pitch bend stays");
+        }
+
         // 複製の自動延長はタイムラインの小節境界に合わせる (3/4 @120bpm = 1.5s/小節。
         // 旧実装は 4/4 固定で数え、3/4 の曲では小節の途中で止まっていた)
         {

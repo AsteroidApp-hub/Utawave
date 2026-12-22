@@ -739,6 +739,10 @@ void PianoRollEditor::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    // ノート側を触ったら下部レーンの範囲選択は外す (残すと、ノートを選んで Delete を押した時に
+    // ノートではなくレーンの値が消える)
+    ctrlSelActive = false;
+
     // ノートヒット?
     auto hit = hitTestNote(e.getPosition());
 
@@ -1590,6 +1594,7 @@ void PianoRollEditor::deleteSelected()
 void PianoRollEditor::selectAll()
 {
     selected.clear();
+    ctrlSelActive = false;   // 直後の Delete がレーン側に効かないように
     for (int i = 0; i < (int) notes.size(); ++i) selected.insert(i);
     repaint();
 }
@@ -1730,7 +1735,20 @@ void PianoRollEditor::extendClipToFit(double noteEndSec)
     }
     if (nextClipStartAbs)
         newDur = juce::jmin(newDur, nextClipStartAbs() - clip.getStartPosition());
-    clip.setDuration(juce::jmax(newDur, clipLen));
+    newDur = juce::jmax(newDur, clipLen);
+    // 右端を縮めて隠してあったノート/コントロールは、延ばした分に入るなら捨てる
+    // (残すと、消したつもりの音が複製や貼り付けのはずみで鳴り出す。Undo では元に戻る)
+    auto revealed = [clipLen, newDur](const juce::MidiMessage& m)
+    { return m.getTimeStamp() >= clipLen && m.getTimeStamp() < newDur; };
+    ctrlMsgs.erase(std::remove_if(ctrlMsgs.begin(), ctrlMsgs.end(), revealed), ctrlMsgs.end());
+    for (size_t i = 0; i < hiddenNoteMsgs.size();)
+    {
+        if (! hiddenNoteMsgs[i].isNoteOn() || ! revealed(hiddenNoteMsgs[i])) { ++i; continue; }
+        const bool hasOff = i + 1 < hiddenNoteMsgs.size() && hiddenNoteMsgs[i + 1].isNoteOff();   // on の直後が対の off
+        hiddenNoteMsgs.erase(hiddenNoteMsgs.begin() + (std::ptrdiff_t) i,
+                             hiddenNoteMsgs.begin() + (std::ptrdiff_t) (i + (hasOff ? 2 : 1)));
+    }
+    clip.setDuration(newDur);
 }
 
 void PianoRollEditor::fitNewNotesToClip(int firstIdx)
