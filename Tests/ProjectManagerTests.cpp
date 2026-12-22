@@ -55,11 +55,12 @@ public:
 
     void runTest() override
     {
-        dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawavePMTests");
+        dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawavePMTests_" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt64()));
         dir.deleteRecursively();
         dir.createDirectory();
 
         testRoundTrip();
+        testRandomSongs();
         testSettingsFallback();
         testLegacyRootTag();
         testRelativePathAndMissingFile();
@@ -73,6 +74,162 @@ public:
         testMissingPluginsKept();
 
         dir.deleteRecursively();
+    }
+
+    // 数字を文字にして読み戻すと最後の 1 桁が変わることがある (1e-15 ほど)。それは同じとみなす
+    static bool sameLine(const juce::String& a, const juce::String& b)
+    {
+        if (a == b) return true;
+        const auto x = juce::StringArray::fromTokens(a, "\"", ""), y = juce::StringArray::fromTokens(b, "\"", "");
+        if (x.size() != y.size()) return false;
+        for (int i = 0; i < x.size(); ++i)
+            if (x[i] != y[i] && ! (x[i].containsOnly("0123456789.-e") && y[i].containsOnly("0123456789.-e")
+                                   && std::abs(x[i].getDoubleValue() - y[i].getDoubleValue()) <= 1.0e-12 * juce::jmax(1.0, std::abs(x[i].getDoubleValue()))))
+                return false;
+        return true;
+    }
+    // でたらめに作った曲: 開いてもう一度保存すると、まったく同じファイルになる (開くたびに少しずつずれない)。
+    // MIDI で鳴る音と、クリップの位置・切り出し位置も変わらない
+    void testRandomSongs()
+    {
+        beginTest("save/load: random songs come back the same, and saving again writes the same file");
+        const auto projDir = dir.getChildFile("Random");
+        const auto wav = writeWav(projDir.getChildFile("Audio").getChildFile(juce::String::fromUTF8(u8"歌 & <サビ> '1'.wav")), 48000.0, 1.0);
+        int folders = 0, midi = 0, audio = 0;
+        for (int seed = 1; seed <= 60; ++seed)
+        {
+            juce::Random r((juce::int64) ((juce::uint64) seed * 0x9E3779B97F4A7C15ull));   // 続き番号のままだと、似た曲ばかりになる
+            auto rnd = [&r] (double a, double b) { return a + (b - a) * r.nextDouble(); };
+            const juce::StringArray names { juce::String::fromUTF8(u8"主旋律 🎤"), "A & B <C> \"D\" 'E'", "", " spaces  inside ", juce::String::fromUTF8(u8"가사/繁體/简体"), "tab\there", "line\nbreak", "\\back/slash%20" };
+            auto name = [&] { return names[r.nextInt(names.size())]; };
+
+            juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+            TrackManager tm(fmt);
+            Track* folder = nullptr;
+            for (int i = 1 + r.nextInt(6); --i >= 0;)
+            {
+                const int kind = r.nextInt(4);
+                auto* t = kind == 0 ? tm.addFolderTrack() : tm.addTrack("x", r.nextBool());
+                if (kind == 0) folder = t;
+                else if (folder != nullptr && r.nextBool() && tm.getTrack(tm.getTrackCount() - 2) != nullptr) t->setFolderParent(folder);
+                t->setName(name());
+                t->setVolume((float) rnd(-60.0, 6.0)); t->setPan((float) rnd(-1.0, 1.0)); t->setReverbSend((float) rnd(0.0, 1.0));
+                t->setMuted(r.nextBool()); t->setSoloed(r.nextBool()); t->setCustomHeight(30 + r.nextInt(160)); t->setLanesCollapsed(r.nextBool());
+                if (kind == 1)
+                {
+                    t->setMidiTrack(true);
+                    t->setSynthWaveform(r.nextInt(3)); t->setSynthEnabled(r.nextBool()); t->setOctaveShift(r.nextInt(9) - 4); t->setSemitoneTranspose(r.nextInt(25) - 12);
+                    double pos = rnd(0.0, 3.0);
+                    for (int c = r.nextInt(4); --c >= 0;)
+                    {
+                        const double len = rnd(0.1, 8.0), u = 60.0 / rnd(60.0, 200.0) / 4.0;
+                        auto* mc = t->addMidiClip(pos, len);
+                        mc->setChannel(r.nextInt(16)); mc->setName(name());
+                        for (int k = 0; k < 12; ++k)         // 同じ高さの連打 (終わり = 次の始まり)
+                        {
+                            mc->getSequence().addEvent(juce::MidiMessage::noteOn (1, 60 + r.nextInt(2), (juce::uint8) (1 + r.nextInt(127))), k * u);
+                            mc->getSequence().addEvent(juce::MidiMessage::noteOff(1, mc->getSequence().getEventPointer(mc->getSequence().getNumEvents() - 1)->message.getNoteNumber()), (k + 1) * u);
+                        }
+                        mc->getSequence().addEvent(juce::MidiMessage::controllerEvent(1, 64, r.nextInt(128)), rnd(0.0, len));
+                        mc->getSequence().addEvent(juce::MidiMessage::pitchWheel(1, r.nextInt(16384)), 0.0);
+                        mc->getSequence().updateMatchedPairs();
+                        pos += len + (r.nextBool() ? rnd(0.0, 2.0) : 0.0);
+                    }
+                }
+                else if (kind > 1)
+                    for (int l = 0; l < 1 + r.nextInt(3); ++l)
+                        for (int c = r.nextInt(5); --c >= 0;)
+                        {
+                            auto* a = t->ensureLane(l)->addClip(wav, rnd(0.0, 300.0), rnd(0.02, 30.0), t->getFormatManager(), t->getThumbnailCache());
+                            a->setFileOffset(rnd(0.0, 5.0)); a->setGain((float) rnd(0.0, 4.0)); a->setName(name());
+                            a->setFadeInSecs(rnd(0.0, 0.4)); a->setFadeOutSecs(rnd(0.0, 0.4));
+                            a->setFadeInCurve((FadeCurve) r.nextInt(4)); a->setFadeOutCurve((FadeCurve) r.nextInt(4));
+                            if (r.nextBool()) a->setColour(juce::Colour((juce::uint32) r.nextInt() | 0xff000000u));
+                            double pt = 0.0;
+                            for (int k = r.nextInt(4); --k >= 0;) a->getGainPointsRW().push_back({ pt += rnd(0.0, 1.0), (float) rnd(-40.0, 12.0) });
+                            if (r.nextInt(3) == 0) { ClipStretch st; st.ratio = rnd(0.5, 2.0); st.source = wav; st.srcStart = rnd(0.0, 9.0); st.semitones = r.nextInt(13) - 6; a->setStretch(st); }
+                        }
+            }
+            tm.normalizeFolderContiguity();
+            for (int i = 0; i < tm.getTrackCount(); ++i)
+            {
+                auto* t = tm.getTrack(i);
+                if (t->getFolderParent() != nullptr) ++folders;
+                midi += t->getMidiClipCount();
+                for (int l = 0; l < t->getLaneCount(); ++l) audio += (int) t->getLane(l)->clips.size();
+            }
+            AppSettings set;
+            set.initialBpm = rnd(40.0, 240.0); set.meterNumerator = 1 + r.nextInt(12); set.masterGainDb = (float) rnd(-30.0, 6.0);
+            for (int k = r.nextInt(4), t = 0; --k >= 0;) set.bpmChanges.push_back({ (t += 1 + r.nextInt(9)) + r.nextDouble(), rnd(40.0, 240.0) });
+            for (int k = r.nextInt(4), b = 0; --k >= 0;) set.meterChanges.push_back({ b += 1 + r.nextInt(9), 1 + r.nextInt(12), 4 });
+            set.lyrics = names.joinIntoString("\n").toStdString();
+            std::vector<Marker> markers;
+            for (int k = r.nextInt(5); --k >= 0;) markers.push_back({ rnd(0.0, 200.0), name(), juce::Colour((juce::uint32) r.nextInt() | 0xff000000u) });
+            std::sort(markers.begin(), markers.end(), [] (const Marker& a, const Marker& b) { return a.time < b.time; });
+            double bpm = set.initialBpm, loopS = rnd(0.0, 9.0), loopE = loopS + rnd(0.0, 9.0), head = rnd(0.0, 99.0);
+            bool loop = r.nextBool();
+
+            // 鳴る音と置き場所を、丸めずに並べたもの
+            auto listing = [] (TrackManager& m)
+            {
+                juce::String o;
+                for (int i = 0; i < m.getTrackCount(); ++i)
+                {
+                    auto* t = m.getTrack(i);
+                    o << "T" << i << " [" << t->getName() << "] " << t->getVolume() << " " << t->getPan() << " " << t->getReverbSend() << " parent " << m.indexOf(t->getFolderParent()) << "\n";
+                    for (int l = 0; l < t->getLaneCount(); ++l)
+                        for (auto& c : t->getLane(l)->clips)
+                        {
+                            o << " L" << l << " [" << c->getName() << "] " << juce::String(c->getStartPosition(), 9) << " " << juce::String(c->getDuration(), 9) << " " << juce::String(c->getFileOffset(), 9)
+                              << " g" << c->getGain() << " f" << juce::String(c->getFadeInSecs(), 6) << "/" << juce::String(c->getFadeOutSecs(), 6) << " st" << juce::String(c->getStretch().ratio, 9) << " " << c->getFile().getFileName();
+                            for (auto& p : c->getGainPoints()) o << " " << juce::String(p.time, 6) << ":" << p.dB;
+                            o << "\n";
+                        }
+                    for (int k = 0; k < t->getMidiClipCount(); ++k)
+                    {
+                        std::vector<juce::MidiMessage> ev;
+                        auto* c = t->getMidiClip(k);
+                        c->appendPlayableEvents(ev, c->getStartPosition());
+                        o << " M [" << c->getName() << "] ch" << c->getChannel();
+                        for (auto& e : ev) o << " " << juce::String::toHexString(e.getRawData(), e.getRawDataSize(), 0) << "@" << juce::String(e.getTimeStamp(), 7);
+                        o << "\n";
+                    }
+                }
+                return o;
+            };
+            const auto what = "seed " + juce::String(seed);
+            const auto first = projDir.getChildFile("first.uta"), second = projDir.getChildFile("second.uta");
+            const auto before = listing(tm);
+            ProjectManager::State a;
+            a.trackManager = &tm; a.appSettings = &set; a.markers = &markers; a.bpm = &bpm; a.loopStartSecs = &loopS; a.loopEndSecs = &loopE; a.loopActive = &loop; a.playheadSecs = &head;
+            expect(ProjectManager::save(first, a), what + ": save");
+
+            juce::AudioFormatManager fmt2; fmt2.registerBasicFormats();
+            TrackManager tm2(fmt2);
+            AppSettings set2; std::vector<Marker> markers2; double bpm2 = 0, ls2 = 0, le2 = 0, head2 = 0; bool loop2 = false;
+            ProjectManager::State b;
+            b.trackManager = &tm2; b.appSettings = &set2; b.markers = &markers2; b.bpm = &bpm2; b.loopStartSecs = &ls2; b.loopEndSecs = &le2; b.loopActive = &loop2; b.playheadSecs = &head2;
+            expect(ProjectManager::load(first, b), what + ": load");
+            const auto after = listing(tm2);
+            if (after != before)
+            {
+                const auto x = juce::StringArray::fromLines(before), y = juce::StringArray::fromLines(after);
+                for (int i = 0; i < juce::jmax(x.size(), y.size()); ++i)
+                    if (x[i] != y[i]) { expect(false, what + " line " + juce::String(i) + "\n  saved  " + x[i].substring(0, 400) + "\n  loaded " + y[i].substring(0, 400)); break; }
+            }
+            expect(set2.lyrics == set.lyrics, what + ": lyrics");
+            expectEquals((int) markers2.size(), (int) markers.size(), what + ": markers");
+            for (size_t i = 0; i < markers.size() && i < markers2.size(); ++i) expect(markers2[i].name == markers[i].name && markers2[i].colour == markers[i].colour, what + ": marker name");
+            expect(ProjectManager::save(second, b), what + ": save again");
+            const auto t1 = first.loadFileAsString(), t2 = second.loadFileAsString();
+            if (t1 != t2)
+            {
+                const auto x = juce::StringArray::fromLines(t1), y = juce::StringArray::fromLines(t2);
+                for (int i = 0; i < juce::jmax(x.size(), y.size()); ++i)
+                    if (! sameLine(x[i], y[i])) { expect(false, what + ": saving again differs, line " + juce::String(i) + "\n  1st " + x[i].substring(0, 400) + "\n  2nd " + y[i].substring(0, 400)); break; }
+            }
+        }
+        expect(folders > 20 && midi > 40 && audio > 100, "setup: enough variety, " + juce::String(folders) + " " + juce::String(midi) + " " + juce::String(audio));
     }
 
     // ── 全フィールド往復 ──
