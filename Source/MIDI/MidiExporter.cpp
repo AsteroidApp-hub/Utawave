@@ -120,21 +120,14 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
     }
 
     // ── ファイルへ書き出し (上書き) ──
-    if (dest.existsAsFile())
-        dest.deleteFile();
-
-    juce::FileOutputStream out(dest);
-    if (!out.openedOk())
-    {
-        r.error = tr(u8"ファイルを開けません");
-        return r;
-    }
-    if (!mf.writeTo(out, 1))   // Type 1 = マルチトラック
+    // 一時ファイルに書いてから差し替える (失敗した時に、上書き先の元のファイルを失わない)
+    juce::MemoryOutputStream out;
+    if (!mf.writeTo(out, 1)   // Type 1 = マルチトラック
+        || !dest.replaceWithData(out.getData(), out.getDataSize()))
     {
         r.error = tr(u8"書き出しに失敗しました");
         return r;
     }
-    out.flush();
     r.ok = true;
     return r;
 }

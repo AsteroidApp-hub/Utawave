@@ -313,6 +313,15 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
         return false;
     }
     writer->flush();
+    writer.reset();
+    // 最後に溜まっていた分が書けなかった場合 (ディスク容量不足など) は上の書き込みが成功を返すため、
+    // 実際のファイルの大きさで確かめる (末尾の欠けたファイルを成功として渡さない)
+    if (outFile.getSize() < (juce::int64) buffer.getNumSamples() * outChannels * (opts.bitDepth / 8))
+    {
+        outFile.deleteFile();
+        setErr(tr(u8"書き出しに失敗しました"));
+        return false;
+    }
 
     if (progress) progress(1.0);
     return true;

@@ -222,8 +222,10 @@ void MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile
     juce::StringArray failed;
     auto migrateFile = [&](const juce::File& src) -> juce::File
     {
-        // 既に新プロジェクトフォルダ配下、または見つからないファイルはそのまま
-        if (src == juce::File() || ! src.existsAsFile() || src.isAChildOf(newProjectDir)) return src;
+        // 既に新プロジェクトの Audio フォルダ内、または見つからないファイルはそのまま。
+        // (「プロジェクトフォルダ配下」で見ると、1 つ上のフォルダへ別名で保存した時に元のプロジェクトの
+        //  フォルダの中を指し続け、元のフォルダを消すと音声が無くなる)
+        if (src == juce::File() || ! src.existsAsFile() || src.isAChildOf(newAudio)) return src;
         if (auto it = copied.find(src.getFullPathName()); it != copied.end()) return it->second;
 
         auto dest = newAudio.getChildFile(src.getFileName());
@@ -293,10 +295,10 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
     // 遅延復元が残っていたら先に確定する (欠けたチェーンを保存するとプラグインが消えるため)
     flushPendingPluginRestores();
     // 保存先が現在のプロジェクトと異なる場合は、Audio/Cache を新フォルダへ移行。
-    // 同じ保存先でも、プロジェクトのフォルダの外を指すクリップがあれば同じく取り込む
+    // 同じ保存先でも、プロジェクトの Audio フォルダの外を指すクリップがあれば同じく取り込む
     // (別名で保存して別フォルダへ移った後に Undo すると、クリップが前のフォルダのファイルに戻る。
     //  そのまま保存すると前のフォルダを消した時に音声が無くなるため)
-    auto pointsOutside = [dir = f.getParentDirectory()](const juce::File& af)
+    auto pointsOutside = [dir = f.getParentDirectory().getChildFile("Audio")](const juce::File& af)
     { return af != juce::File() && af.existsAsFile() && ! af.isAChildOf(dir); };
     bool outside = false;
     trackManager.forEachAudioClip([&](AudioClip& c)

@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "MainComponent.h"
+#include "MIDI/MidiRecorder.h"
 #include "Localisation.h"
 #include "AppColours.h"
 #include "Project/RecentProjects.h"
@@ -2529,6 +2530,8 @@ void MainComponent::finalizeMidiRecording(double stopPos, bool discard)
     auto targets = std::move(midiCaptureTracks);
     midiCaptureTracks.clear();
     if (discard || events.empty()) return;
+    MidiRecorder::closeNotesAtLoopWrap(events, loopActive ? loopStartSecs : 0.0,
+                                       loopActive ? loopEndSecs : 0.0, stopPos);
 
     for (auto* t : targets)
     {

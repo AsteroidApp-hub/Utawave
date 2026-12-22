@@ -110,6 +110,7 @@ public:
         testImporterDirectSmf();
         testImporterTrailingChunks();
         testImporterExtremeTempoMeter();
+        testImporterLateFirstTempo();
         testImporterChannelSplit();
         testImporterMissingFile();
         testHasMidiTrackPredicate();
@@ -667,6 +668,36 @@ public:
             expect(tc.second > 0.0 && tc.second < 1000.0, "tempo change within (0, 1000)");
         expect(imp.meterNumerator >= 1 && imp.meterNumerator <= 64, "numerator within 1..64");
         expect(imp.meterDenominator >= 1 && imp.meterDenominator <= 64, "denominator within 1..64");
+    }
+
+    // ── importer: 途中から始まるテンポは「変化」として取り込む (それまでは SMF の既定 120) ──
+    void testImporterLateFirstTempo()
+    {
+        beginTest("importer: a tempo that starts later keeps 120 before it; duplicates collapse in time order");
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote(480);
+        juce::MidiMessageSequence a, b, lead;
+        a.addEvent(juce::MidiMessage::tempoMetaEvent(1000000), 480.0 * 8);   // 8 拍目 (4 秒) から 60 BPM
+        b.addEvent(juce::MidiMessage::tempoMetaEvent(600000), 480.0 * 4);    // 別トラックに 4 拍目から 100 BPM
+        b.addEvent(juce::MidiMessage::tempoMetaEvent(1000000), 480.0 * 8);   // 同じ位置の重複
+        lead.addEvent(juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 480.0 * 4);
+        lead.addEvent(juce::MidiMessage::noteOff(1, 60), 480.0 * 5);
+        mf.addTrack(a); mf.addTrack(b); mf.addTrack(lead);
+        auto f = outFile("late_tempo.mid");
+        f.deleteFile();
+        {
+            juce::FileOutputStream os(f);
+            expect(mf.writeTo(os), "writeTo ok");
+        }
+        auto imp = MidiImporter::load(f);
+        expect(imp.ok, "import ok");
+        expectWithinAbsoluteError(imp.initialBpm, 120.0, 1e-9, "120 until the first tempo event");
+        expectEquals((int) imp.tempoChanges.size(), 2, "sorted and de-duplicated");
+        AppSettings s;
+        MidiImporter::applyTempoMeterToSettings(imp, s);
+        const double onSec = imp.tracks[0].sequence.getEventPointer(0)->message.getTimeStamp();
+        expectWithinAbsoluteError(s.beatsAtTime(onSec), 4.0, 0.001, "note stays on beat 4 of the ruler");
+        expectWithinAbsoluteError(s.bpmAtTime(imp.tempoChanges.back().first + 0.1), 60.0, 0.001);
     }
 
     // ── importer: 末尾に独自チャンク (Yamaha XF の XFIH/XFKM 等) を持つ SMF を救済する ──

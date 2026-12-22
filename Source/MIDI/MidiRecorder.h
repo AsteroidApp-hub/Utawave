@@ -13,6 +13,56 @@
 // テストは Tests/RecordingTests.cpp (testMidiRecorderBuildSequence)。
 namespace MidiRecorder
 {
+    // ループ録音のキャプチャ列 (到着順) を、時刻順に並べ替えても壊れない形へ直す。
+    //  - 折り返しをまたいで押さえていた音: 離した時刻 (次の周回の頭) が押した時刻より前になり、
+    //    並べ替えると対応が付かず消える → ループの終わりで閉じる
+    //  - 時刻は「聞こえた音」に合わせて少し手前へずらしてあるので、折り返した直後のイベントは
+    //    ループの頭より前になる → 前の周回の終わりへ戻す
+    // loopEnd <= loopStart はループなし (時刻が負のものを 0 に揃えるだけ)
+    inline void closeNotesAtLoopWrap(std::vector<juce::MidiMessage>& events,
+                                     double loopStart, double loopEnd, double stopPos)
+    {
+        if (loopEnd > loopStart)
+        {
+            bool   wrapped = false;
+            double prev = -1.0e9;
+            std::vector<double> openAt((size_t) 16 * 128, -1.0e9);   // 押した時刻 (-1e9 = 押していない)
+            std::vector<juce::MidiMessage> out;
+            out.reserve(events.size() + 8);
+            auto closeAtEnd = [&](int idx)
+            {
+                auto off = juce::MidiMessage::noteOff(idx / 128 + 1, idx % 128);
+                off.setTimeStamp(loopEnd);
+                out.push_back(off);
+                openAt[(size_t) idx] = -1.0e9;
+            };
+            for (auto m : events)
+            {
+                double t = m.getTimeStamp();
+                if (t < prev - 1.0e-6) wrapped = true;
+                if (wrapped && t < loopStart) t += loopEnd - loopStart;
+                prev = t;
+                m.setTimeStamp(t);
+                if (m.isNoteOnOrOff())
+                {
+                    const int idx = (m.getChannel() - 1) * 128 + m.getNoteNumber();
+                    if (openAt[(size_t) idx] > t + 1.0e-6)
+                    {
+                        closeAtEnd(idx);
+                        if (m.isNoteOff()) continue;   // 離したのは次の周回 = もう閉じてある
+                    }
+                    openAt[(size_t) idx] = m.isNoteOn() ? t : -1.0e9;
+                }
+                out.push_back(m);
+            }
+            for (int idx = 0; idx < (int) openAt.size(); ++idx)   // 押さえたまま折り返して停止した音
+                if (openAt[(size_t) idx] > stopPos + 1.0e-6) closeAtEnd(idx);
+            events.swap(out);
+        }
+        for (auto& m : events)
+            if (m.getTimeStamp() < 0.0) m.setTimeStamp(0.0);
+    }
+
     // キャプチャ列からノートの時間範囲 [最初の note-on, 最後のノート終端] を求める。
     // ノートが 1 つも無ければ false (クリップを作らない判定に使う)。
     // 押しっぱなしノートの終端は stopPos。

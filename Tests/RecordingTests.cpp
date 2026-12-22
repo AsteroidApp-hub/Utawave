@@ -193,6 +193,42 @@ public:
             ccOnly.push_back(cc);
             expect(!MidiRecorder::noteSpan(ccOnly, 2.0, a, b), "CC-only -> no span");
         }
+
+        beginTest("MIDI loop recording: a note held across the wrap is not lost");
+        {
+            auto on  = [](double t, int n) { auto m = juce::MidiMessage::noteOn(1, n, 0.8f); m.setTimeStamp(t); return m; };
+            auto off = [](double t, int n) { auto m = juce::MidiMessage::noteOff(1, n);      m.setTimeStamp(t); return m; };
+            // ループ 4..8 秒。60 は 7.5 で押して次の周回の 4.5 で離す / 62 は 2 周目の普通の音 /
+            // 64 は折り返した直後 (時刻の補正でループの頭より前 = 3.98) / 65 は押したまま 6.0 で停止
+            std::vector<juce::MidiMessage> ev { on(7.5, 60), on(3.98, 64), off(4.5, 60), off(4.6, 64),
+                                                on(5.0, 62), off(5.5, 62), on(7.9, 65) };
+            MidiRecorder::closeNotesAtLoopWrap(ev, 4.0, 8.0, 6.0);
+            double a = 0, b = 0;
+            expect(MidiRecorder::noteSpan(ev, 6.0, a, b), "span");
+            expectWithinAbsoluteError(a, 5.0, 1e-9);
+            expectWithinAbsoluteError(b, 8.0, 1e-9);
+            auto seq = MidiRecorder::buildClipSequence(ev, 4.0, 8.0, 6.0);
+            std::map<int, std::pair<double, double>> notes;
+            for (int i = 0; i < seq.getNumEvents(); ++i)
+                if (const auto& m = seq.getEventPointer(i)->message; m.isNoteOn())
+                    notes[m.getNoteNumber()] = { m.getTimeStamp(), seq.getTimeOfMatchingKeyUp(i) };
+            expectEquals((int) notes.size(), 4, "all notes kept");
+            auto check = [&](int n, double s, double e)
+            {
+                expectWithinAbsoluteError(notes[n].first, s, 1e-6);
+                expectWithinAbsoluteError(notes[n].second, e, 1e-6);
+            };
+            check(60, 3.5, 4.0);
+            check(62, 1.0, 1.5);
+            check(64, 3.98, 4.0);
+            check(65, 3.9, 4.0);
+
+            // ループなし: 並びはそのまま・負の時刻だけ 0 に揃える
+            std::vector<juce::MidiMessage> plain { on(-0.01, 60), off(0.5, 60) };
+            MidiRecorder::closeNotesAtLoopWrap(plain, 0.0, 0.0, 1.0);
+            expectEquals((int) plain.size(), 2);
+            expectWithinAbsoluteError(plain[0].getTimeStamp(), 0.0, 1e-12);
+        }
     }
 
     // lane0 に直接クリップを足す (overlaps チェック無しでそのまま lane0 に入る)

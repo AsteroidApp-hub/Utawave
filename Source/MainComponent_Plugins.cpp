@@ -455,9 +455,9 @@ void MainComponent::MidiKeyboardCallback::handleIncomingMidiMessage(
     if (mc->midiCaptureActive.load())
     {
         auto stamped = m;
-        stamped.setTimeStamp(juce::jmax(0.0,
-            mc->audioEngine.getCurrentPositionSeconds()
-            - mc->audioEngine.getOutputLatencySecs()));
+        // (0 秒より前になった分は停止時に closeNotesAtLoopWrap が整える)
+        stamped.setTimeStamp(mc->audioEngine.getCurrentPositionSeconds()
+                             - mc->audioEngine.getOutputLatencySecs());
         const juce::ScopedLock sl(mc->midiCaptureLock);
         if (mc->capturedMidi.size() < 200000)   // 暴走ガード (~1 時間の連打でも届かない)
             mc->capturedMidi.push_back(std::move(stamped));

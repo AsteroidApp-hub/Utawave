@@ -387,6 +387,11 @@ private:
     juce::File doImportConversion(const juce::File& src,
                                   const std::function<bool(double)>& onProgress);
 
+    // 取り込んだファイルの配置 (Undo 対象)。placeImportedItem を並べた後に finishImportPlacement
+    struct ImportedItem;
+    void placeImportedItem(const ImportedItem& it, Track* target, double startSecs);
+    void finishImportPlacement();
+
     // 複数ファイルをまとめて変換した結果 (UI スレッドでクリップ化する)。
     struct ImportedItem
     {

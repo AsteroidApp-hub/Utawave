@@ -209,10 +209,9 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
     mf.convertTimestampTicksToSeconds();
 
     // ── テンポ / マーカーを秒で収集（変換後）──
-    // 最初のテンポを initialBpm に、それ以降を tempoChanges に積む。
+    // 曲頭のテンポを initialBpm に、それ以降を tempoChanges に積む。
     // (SMF Type 1 ではテンポマップは通常トラック 0 にあるが、念のため全トラック走査)
     {
-        bool firstTempoSeen = false;
         for (int t = 0; t < mf.getNumTracks(); ++t)
             if (auto* seq = mf.getTrack(t))
                 for (int i = 0; i < seq->getNumEvents(); ++i)
@@ -226,16 +225,30 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
                         // 膨大な回数になるうえ、保存→開き直しで 120 に戻って位置がずれる
                         const double bpm = secsPerQuarter > 0.0 ? 60.0 / secsPerQuarter : 0.0;
                         if (bpm > 0.0 && bpm < 1000.0)
-                        {
-                            if (! firstTempoSeen) { result.initialBpm = bpm; firstTempoSeen = true; }
-                            else                   result.tempoChanges.push_back({ m.getTimeStamp(), bpm });
-                        }
+                            result.tempoChanges.push_back({ m.getTimeStamp(), bpm });
                     }
                     else if (m.isTextMetaEvent() && m.getMetaEventType() == 0x06)  // Marker
                     {
                         result.markers.push_back({ m.getTimeStamp(), m.getTextFromTextMetaEvent() });
                     }
                 }
+
+        // 時刻順に整え (複数トラックに入っている場合)、同じ時刻の重複は後のものを残す
+        auto& tc = result.tempoChanges;
+        std::stable_sort(tc.begin(), tc.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (size_t i = 1; i < tc.size();)
+        {
+            if (tc[i].first - tc[i - 1].first < 1.0e-6) tc.erase(tc.begin() + (std::ptrdiff_t) i - 1);
+            else ++i;
+        }
+        // 曲頭にあるテンポだけを曲頭のテンポとする。途中から始まるテンポは「変化」のまま
+        // (SMF はそれまで 120。曲頭のテンポにすると、音の位置は 120 のままで小節線だけがずれる)
+        if (! tc.empty() && tc.front().first < 1.0e-6)
+        {
+            result.initialBpm = tc.front().second;
+            tc.erase(tc.begin());
+        }
     }
 
     double maxEnd = 0.0;

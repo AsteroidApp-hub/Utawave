@@ -133,5 +133,10 @@ bool Mp3EncoderWriter::encodeBuffer(const juce::AudioBuffer<float>& buffer,
         out.write(infoBuf.data(), infoSize);
     }
     out.flush();
+    if (out.getStatus().failed())   // 最後に溜まっていた分が書けなかった (ディスク容量不足など)
+    {
+        setErr(tr(u8"出力ファイルへの書き込みに失敗しました (ディスク容量を確認してください)"));
+        return false;
+    }
     return true;
 }

@@ -79,7 +79,8 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
         if (! copied)
             copied = resolved.copyFileTo(dest);
 
-        if (copied)
+        if (! copied) dest.deleteFile();   // 途中まで書いたファイルを Audio/ に残さない
+        else
         {
             if (r.wasResampled) resolved.deleteFile();  // Cache 側に残った一時ファイルを片付け
             resolved = dest;
@@ -144,33 +145,58 @@ void MainComponent::importAudioFilesAtDrop(const juce::Array<juce::File>& source
         && targetTrackIdx >= 0 && targetTrackIdx < trackManager.getTrackCount())
     {
         Track* t = trackManager.getTrack(targetTrackIdx);
-        if (t && !t->isClickTrack() && !t->isMidiTrack())
+        if (t && !t->isClickTrack() && !t->isMidiTrack() && !t->isFolderTrack() && !t->isAppCaptureTrack())
             targetTrack = t;
     }
 
-    bool added = false;
+    // 既存トラックへは Lane 0 のドロップ位置へ (頭固定にせずドロップ位置を尊重)。
+    // 新規トラックは先頭 (0 秒) に揃える (カラオケ音源 / マルチトラックの定番)
+    undoManager.beginNewTransaction();
     for (auto& it : items)
+        placeImportedItem(it, targetTrack, targetTrack != nullptr ? juce::jmax(0.0, dropTime) : 0.0);
+    finishImportPlacement();
+}
+
+// 取り込んだ 1 ファイルを置く (target が無ければ新しいトラックを作る)。Undo の対象にする:
+// 対象にしないと、取り込みの後の Undo が 1 つ前の編集を戻し、その編集が録音やテイク採用だと
+// レーンごと戻すため、取り込んだクリップまで消えて Redo でも戻らない
+void MainComponent::placeImportedItem(const ImportedItem& it, Track* target, double startSecs)
+{
+    if (target != nullptr)
     {
-        if (targetTrack)
-        {
-            // 既存トラックの Lane 0 のドロップ位置へ (頭固定にせずドロップ位置を尊重)
-            // 既存トラックのフェーダーは書き換えない (音量の自動調整は新しいトラックだけ)
-            targetTrack->addClipToLane0(it.file, juce::jmax(0.0, dropTime), it.dur);
-            added = true;
-        }
-        else if (Track* t = trackManager.addTrack(it.name, it.stereo))
-        {
-            // 新規トラックは先頭 (0 秒) に揃える (カラオケ音源 / マルチトラックの定番)
-            t->addClip(it.file, 0.0, it.dur);
-            if (it.hasVol) t->setVolume(it.volDb);   // ラウドネス調整 (変換時に測定済み)
-            added = true;
-        }
+        // 既存トラックのフェーダーは書き換えない (音量の自動調整は新しいトラックだけ)
+        EditActions::ClipParams p;
+        p.file     = it.file;
+        p.startPos = startSecs;
+        p.duration = it.dur;
+        undoManager.perform(new EditActions::ClipAddAction(
+            target->ensureLane(0), p, target->getFormatManager(), target->getThumbnailCache(), [this]
+            {
+                markProjectDirty();
+                trackHeaderPanel.refresh();
+                timelineView.refresh();
+                audioEngine.invalidatePlayback();
+                scheduleWaveformRefresh();
+            }));
     }
+    else if (Track* t = trackManager.addTrack(it.name, it.stereo))
+    {
+        t->addClip(it.file, startSecs, it.dur);
+        if (it.hasVol) t->setVolume(it.volDb);   // ラウドネス調整 (変換時に測定済み)
+        pushTrackAddUndo(t, /*newTransaction=*/false);
+    }
+}
+
+void MainComponent::finishImportPlacement()
+{
     timelineView.refresh();
     trackHeaderPanel.refresh();
     audioEngine.preparePlayback(trackManager);
-    if (added) scheduleWaveformRefresh();
-    if (added) markProjectDirty();
+    // AudioThumbnail はバックグラウンドで非同期にロードされるので、
+    // 完了するまで定期的に repaint をかけないと大きいファイルで波形が途中までしか描かれない。
+    scheduleWaveformRefresh();
+    statusBar.setTrackCount(trackManager.getTrackCount());
+    markProjectDirty();
 }
 
 void MainComponent::moveClipToNewTrack(const EditActions::ClipParams& p, bool stereo,
@@ -438,8 +464,9 @@ void MainComponent::placeImportedAudioFiles(const juce::Array<juce::File>& audio
     // 埋まっているとテイクレーンに入り (採用するまで鳴らない)、読み込んだのに音が出ない。
     // それ以外 (複数ファイル / 先頭に音声がある) は 1 ファイルずつ新しいトラックへ。
     // 音量の自動調整は新しいトラックにだけかける (既存トラックのフェーダーを書き換えない)
+    if (items.empty()) return;
     const double dropTime = 0.0;
-    bool added = false;
+    undoManager.beginNewTransaction();
     for (auto& it : items)
     {
         Track* t = (items.size() == 1 && selectedTrackIndex >= 0
@@ -449,25 +476,9 @@ void MainComponent::placeImportedAudioFiles(const juce::Array<juce::File>& audio
                              || t->isMidiTrack()
                              || (t->getLane(0) != nullptr && t->getLane(0)->overlaps(dropTime, dropTime + it.dur))))
             t = nullptr;
-        if (t != nullptr)
-        {
-            t->addClipToLane0(it.file, dropTime, it.dur);
-            added = true;
-        }
-        else if ((t = trackManager.addTrack(it.name, it.stereo)) != nullptr)
-        {
-            t->addClip(it.file, dropTime, it.dur);
-            if (it.hasVol) t->setVolume(it.volDb);   // ラウドネス調整 (変換時に測定済み)
-            added = true;
-        }
+        placeImportedItem(it, t, dropTime);
     }
-    timelineView.refresh();
-    trackHeaderPanel.refresh();
-    audioEngine.preparePlayback(trackManager);
-    // AudioThumbnail はバックグラウンドで非同期にロードされるので、
-    // 完了するまで定期的に repaint をかけないと大きいファイルで波形が途中までしか描かれない。
-    if (added) scheduleWaveformRefresh();
-    if (added) markProjectDirty();
+    finishImportPlacement();
 }
 
 // ツールバー IMPORT ボタン: オーディオ + MIDI を 1 つのピッカーで選び、拡張子で振り分ける。

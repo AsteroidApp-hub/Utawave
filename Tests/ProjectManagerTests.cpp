@@ -474,6 +474,15 @@ public:
         expect(missing.size() == 1, "missing file recorded");
         expect(tm2.getTrack(0) != nullptr && ! tm2.getTrack(0)->getLane(0)->clips.empty(),
                "placeholder clip still created for missing file");
+
+        // 見つからないまま保存しても相対パスのまま (フォルダを移してから Audio/ に戻しても見つかるように)
+        s2.missingFiles = nullptr;
+        expect(ProjectManager::save(projFile, s2), "save with missing audio");
+        expect(projFile.loadFileAsString().contains("file=\"Audio/a.wav\""), "still relative");
+        auto backup = projDir.getChildFile("Backup").getChildFile("b.uta");
+        backup.getParentDirectory().createDirectory();
+        expect(ProjectManager::save(backup, s2), "backup with missing audio");
+        expect(backup.loadFileAsString().contains("file=\"../Audio/a.wav\""), "relative from the backup folder");
     }
 
     // ── Windows で保存した区切り (バックスラッシュ) のプロジェクトも読める ──

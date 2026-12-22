@@ -12,7 +12,10 @@
 namespace {
 juce::String relPath(const juce::File& projectDir, const juce::File& f)
 {
-    if (!f.exists()) return f.getFullPathName();
+    // 見つからない音声でもプロジェクトのフォルダ内 (バックアップは 1 つ上) なら相対のまま保存する。
+    // 絶対パスにすると、フォルダを移した後で Audio/ にファイルを戻しても見つからなくなる
+    if (!f.exists() && ! f.isAChildOf(projectDir) && ! f.isAChildOf(projectDir.getParentDirectory()))
+        return f.getFullPathName();
     auto rel = f.getRelativePathFrom(projectDir);
     // Windows では区切りがバックスラッシュになり、Mac で開くとファイル名の一部とみなされ見つからないため '/' で保存する
     return rel.isEmpty() ? f.getFullPathName() : rel.replaceCharacter('\\', '/');
@@ -564,6 +567,12 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
         if (s.loopStartSecs) *s.loopStartSecs = timeAttr(loop, "startSecs", 0.0);
         if (s.loopEndSecs)   *s.loopEndSecs   = timeAttr(loop, "endSecs",   0.0);
         if (s.loopActive)    *s.loopActive    = loop->getIntAttribute("active", 0) != 0;
+    }
+    else   // 記録が無ければ範囲なし (前に開いていたプロジェクトの範囲を残さない)
+    {
+        if (s.loopStartSecs) *s.loopStartSecs = 0.0;
+        if (s.loopEndSecs)   *s.loopEndSecs   = 0.0;
+        if (s.loopActive)    *s.loopActive    = false;
     }
 
     // Markers
