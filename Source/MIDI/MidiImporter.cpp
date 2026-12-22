@@ -141,6 +141,12 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
     //    秒へ変換してから initialBpm で拍数換算すると、途中にテンポ変化があると小節番号が
     //    ずれてしまう (旧実装のバグ)。ティックから直接求めればテンポ非依存で正確になる。 ──
     const short  timeFormat = mf.getTimeFormat();
+    // 時間の単位が 0 (壊れたファイル) だと、秒への変換が 0 除算で NaN / 無限大になり、小節の計算まで壊れる
+    if (timeFormat == 0 || (timeFormat < 0 && (timeFormat & 0xff) == 0))
+    {
+        result.error = tr(u8"SMF を解析できません");
+        return result;
+    }
     const double ppq = (timeFormat > 0) ? (double) timeFormat : 0.0;  // 正なら PPQ、負は SMPTE
     {
         struct MeterTick { double tick; int num; int den; };

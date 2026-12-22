@@ -111,6 +111,7 @@ public:
         testImporterTrailingChunks();
         testImporterExtremeTempoMeter();
         testImporterLateFirstTempo();
+        testImporterZeroTimeDivision();
         testImporterChannelSplit();
         testImporterMissingFile();
         testHasMidiTrackPredicate();
@@ -698,6 +699,38 @@ public:
         const double onSec = imp.tracks[0].sequence.getEventPointer(0)->message.getTimeStamp();
         expectWithinAbsoluteError(s.beatsAtTime(onSec), 4.0, 0.001, "note stays on beat 4 of the ruler");
         expectWithinAbsoluteError(s.bpmAtTime(imp.tempoChanges.back().first + 0.1), 60.0, 0.001);
+    }
+
+    // ── importer: 時間の単位が 0 の壊れた SMF を断る (時刻が NaN になり小節の計算が壊れる) ──
+    void testImporterZeroTimeDivision()
+    {
+        beginTest("importer: a file whose time division is zero is refused");
+        juce::MidiFile mf;
+        mf.setTicksPerQuarterNote(480);
+        juce::MidiMessageSequence a;
+        a.addEvent(juce::MidiMessage::tempoMetaEvent(500000), 0.0);
+        a.addEvent(juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0.0);
+        a.addEvent(juce::MidiMessage::noteOff(1, 60), 480.0);
+        mf.addTrack(a);
+        juce::MemoryOutputStream good;
+        expect(mf.writeTo(good), "writeTo ok");
+
+        auto loadWithDivision = [&](juce::uint8 hi, juce::uint8 lo)
+        {
+            juce::MemoryBlock bytes(good.getData(), good.getDataSize());
+            bytes[12] = (char) hi; bytes[13] = (char) lo;   // ヘッダの時間の単位
+            auto f = outFile("zero_division.mid");
+            f.replaceWithData(bytes.getData(), bytes.getSize());
+            return MidiImporter::load(f);
+        };
+        expect(loadWithDivision(0x01, 0xe0).ok, "480 ticks per beat");
+        expect(loadWithDivision(0xe7, 0x28).ok, "SMPTE 25 fps x 40");
+        for (juce::uint8 hi : { (juce::uint8) 0x00, (juce::uint8) 0xe7 })
+        {
+            const auto bad = loadWithDivision(hi, 0x00);
+            expect(! bad.ok, "refused");
+            expect(bad.error.isNotEmpty(), "tells why");
+        }
     }
 
     // ── importer: 末尾に独自チャンク (Yamaha XF の XFIH/XFKM 等) を持つ SMF を救済する ──
