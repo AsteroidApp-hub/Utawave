@@ -144,12 +144,7 @@ void PluginManager::initialise()
     // VST3 のみ登録 (AU は JUCE_PLUGINHOST_AU=0 のためビルドに含まれない)。
     juce::addDefaultFormatsToManager(formatManager);
 
-    propsOptions.applicationName     = "Utawave";
-    propsOptions.filenameSuffix      = "settings";
-    propsOptions.folderName          = "Utawave";
-    propsOptions.osxLibrarySubFolder = "Application Support";
-    props = std::make_unique<juce::PropertiesFile>(getStoreFile(), propsOptions);
-
+    settings();   // スキャンスレッドから読む前に、ここ (message thread) で作っておく
     load();
 
     // スキャン中のプラグイン読み込みを別プロセスへ隔離する (クラッシュ耐性)。
@@ -261,22 +256,37 @@ juce::FileSearchPath PluginManager::getDefaultSearchPathsForFormat(const juce::S
 
 juce::FileSearchPath PluginManager::getSearchPathsForFormat(const juce::String& formatName) const
 {
-    if (props)
-    {
-        auto stored = props->getValue("scanPaths." + formatName);
-        if (stored.isNotEmpty())
-            return juce::FileSearchPath(stored);
-    }
+    const auto stored = settings().getValue("scanPaths." + formatName);
+    if (stored.isNotEmpty())
+        return juce::FileSearchPath(stored);
     return getDefaultSearchPathsForFormat(formatName);
 }
 
 void PluginManager::setSearchPathsForFormat(const juce::String& formatName, const juce::FileSearchPath& p)
 {
-    if (props)
+    settings().setValue("scanPaths." + formatName, p.toString());
+    settings().saveIfNeeded();
+}
+
+// スキャンする場所の設定。プラグイン一覧 (plugin_list.xml) とは別のファイルに置く。以前は同じファイルに
+// 書いていて、場所を追加すると一覧が消え、次のスキャンで一覧を保存すると追加した場所が消えていた
+juce::PropertiesFile& PluginManager::settings() const
+{
+    if (props == nullptr)
     {
-        props->setValue("scanPaths." + formatName, p.toString());
-        props->save();
+        const auto file = getStoreFile().getSiblingFile("plugin_settings.xml");
+        // 以前の版で一覧のファイルが設定で上書きされたままなら、追加した場所を引き継ぐ
+        if (! file.existsAsFile())
+            if (auto xml = juce::XmlDocument::parse(getStoreFile()); xml != nullptr && xml->hasTagName("PROPERTIES"))
+                getStoreFile().copyFileTo(file);
+        juce::PropertiesFile::Options o;
+        o.applicationName     = "Utawave";
+        o.filenameSuffix      = "xml";
+        o.folderName          = "Utawave";
+        o.osxLibrarySubFolder = "Application Support";
+        props = std::make_unique<juce::PropertiesFile>(file, o);
     }
+    return *props;
 }
 
 namespace { juce::File& storeOverride() { static juce::File f; return f; } }

@@ -8,6 +8,7 @@
 #include "../Tracks/Track.h"
 #include "../Audio/ExternalClipRenderer.h"
 #include "AraMusicMath.h"
+#include "AraArchiveFile.h"
 
 #if UTAWAVE_ARA_ENABLED && JUCE_PLUGINHOST_ARA
  #include <ARA_Library/Dispatch/ARAHostDispatch.h>
@@ -224,6 +225,7 @@ struct AraStats
 {
     std::atomic<int> readersCreated { 0 }, readerOpenFailures { 0 }, reads { 0 }, readFailures { 0 };
     std::atomic<int> clonesStored { 0 }, clonesRestored { 0 }, cloneFailures { 0 };
+    std::atomic<int> archiveRestores { 0 };   // 保存データをプラグインへ渡した回数
     std::atomic<int> staleSourcesSkipped { 0 };   // 開き直したとき中身が変わっていて戻さなかった保存データの数
 };
 AraStats& araStats() { static AraStats s; return s; }
@@ -526,17 +528,11 @@ struct Doc
     std::map<juce::String, std::unique_ptr<FileSource>> sources;   // key = 絶対パス
     std::map<juce::String, std::unique_ptr<ModEntry>>   mods;      // key = uid + "|" + 絶対パス
     std::map<Track*, std::unique_ptr<TrackAra>>         tracks;
-    // 保存データ (読み込んだが、まだプラグインへ流し込んでいないもの)。sourceSigs が空 = 旧形式 (照合なし)
-    struct Pending
-    {
-        std::string archiveId;
-        MemoryBlock data;
-        std::map<std::string, int64> sourceSigs;   // 音声ソースの persistentID → 中身の指紋
-        std::set<std::string> modIds;               // 保存した修正の persistentID
-        MemoryBlock rawFile;                        // ファイルそのもの (プラグインが無い等でそのまま書き戻す用)
-        bool hasMeta { false };
-    };
-    Pending pendingArchive;
+    // 読み込んだ保存データ ([0] = 本体、以降 = 預かり分)。修正が後から作られた時 (テイクを鳴らす・
+    // 見つからなかった音声が戻る) にも戻せるよう、まだ渡していない修正がある間は持ち続ける
+    std::vector<AraArchiveFile::Entry> archives;
+    MemoryBlock unappliedRaw;                  // 1 度もプラグインへ渡していない間のファイルそのもの
+    std::set<std::string> handledMods, handledSources;   // 保存データを渡し終えた (または無かった) persistentID
     // 別のトラックの同じファイルの修正を、新しく作る修正へ引き継ぐ用 (mods と同じ key)。
     // 書き出しは編集の外、読み込みは修正を作った直後 (編集の中) に行う決まりのため 2 段階
     struct PendingClone { MemoryBlock data; std::string fromPid; };
@@ -549,9 +545,6 @@ juce::String sanitiseForFile(const juce::String& s)
 {
     return File::createLegalFileName(s).replace(" ", "_").substring(0, 80);
 }
-
-constexpr const char* kArchiveMagicV1 = "UTAWAVE-ARA-1";   // 照合用の情報なし (読み込みのみ)
-constexpr const char* kArchiveMagic   = "UTAWAVE-ARA-2";   // 音声ソースの中身の指紋と修正の一覧つき
 
 // レンダー用: 「再生中・この位置」だけを返す再生位置 (ARA の再生役は再生時間で region を描く)
 class RenderPlayHead final : public AudioPlayHead
@@ -580,7 +573,7 @@ struct AraHost::Impl
     std::map<juce::String, std::unique_ptr<Doc>> docs;
     std::set<juce::String> failedPlugins;
     // loadArchives で読んだ (pluginId → archiveId, data)。ドキュメント生成時に流し込む
-    std::map<juce::String, Doc::Pending> pendingArchives;
+    std::map<juce::String, AraArchiveFile::Contents> pendingArchives;
     TransportRequestsPtr transport = std::make_shared<AraHost::TransportRequests>();
 
     Impl(PluginManager& p, TrackManager& t, AraHost& o) : pm(p), tm(t), owner(o) {}
@@ -663,7 +656,8 @@ struct AraHost::Impl
 
         if (auto it = pendingArchives.find(pluginId); it != pendingArchives.end())
         {
-            doc->pendingArchive = std::move(it->second);
+            doc->archives = std::move(it->second.entries);
+            doc->unappliedRaw = std::move(it->second.raw);
             pendingArchives.erase(it);
         }
 
@@ -678,6 +672,7 @@ struct AraHost::Impl
     {
         if (auto it = doc.tracks.find(track); it != doc.tracks.end()) return it->second.get();
 
+        if (failedPlugins.count(doc.pluginId) != 0) return nullptr;   // 失敗した生成を毎回の同期で繰り返さない
         if (instance == nullptr)
         {
             String err;
@@ -764,13 +759,26 @@ struct AraHost::Impl
         return raw;
     }
 
+    static std::string modPid(const juce::String& uid, const File& file)
+    {
+        return ("mod:" + uid + ":" + file.getFileName()).toStdString();
+    }
+    // この修正を戻せる保存データがまだ残っているか
+    static bool archiveHasPending(const Doc& doc, const std::string& pid)
+    {
+        if (doc.handledMods.count(pid) != 0) return false;
+        for (auto& e : doc.archives)
+            if (! e.hasMeta || e.modIds.count(pid) != 0) return true;
+        return false;
+    }
+
     ModEntry* ensureMod(Doc& doc, const juce::String& uid, FileSource& src)
     {
         const auto key = uid + "|" + src.file.getFullPathName();
         if (auto it = doc.mods.find(key); it != doc.mods.end()) return it->second.get();
 
         auto me = std::make_unique<ModEntry>();
-        me->pid = ("mod:" + uid + ":" + src.file.getFileName()).toStdString();
+        me->pid = modPid(uid, src.file);
         me->source = &src;
         auto props = AHM::AudioModification::getEmptyProperties();
         props.name = src.name.c_str();
@@ -806,12 +814,12 @@ struct AraHost::Impl
     // 別のトラックに同じファイルの修正があればその内容を書き出しておく (ensureMod が引き継ぐ)
     void prepareClones(Doc& doc, TrackAra& ta, const std::vector<AudioClip*>& clips)
     {
-        if (doc.pendingArchive.data.getSize() > 0) return;   // 読み込み直後は保存データの復元に任せる
         for (auto* c : clips)
         {
             const auto path = c->getFile().getFullPathName();
             const auto key = ta.uid + "|" + path;
             if (doc.mods.count(key) != 0 || doc.pendingClones.count(key) != 0) continue;
+            if (archiveHasPending(doc, modPid(ta.uid, c->getFile()))) continue;   // 保存データの復元に任せる
             ModEntry* from = nullptr;
             for (auto& [k, m] : doc.mods)
                 if (m->source != nullptr && m->source->file == c->getFile() && m->mod != nullptr) { from = m.get(); break; }
@@ -1062,12 +1070,8 @@ struct AraHost::Impl
             // message thread で定期的に呼ぶ決まり
             doc->controller().notifyModelUpdates();
 
-            // 保存されていた編集データの流し込み (オブジェクトが揃った最初の sync で 1 回)
-            if (doc->pendingArchive.data.getSize() > 0)
-            {
-                restorePendingArchive(*doc);
-                doc->pendingArchive = {};
-            }
+            // 保存されていた編集データの流し込み (修正が新しく作られた時だけ働く)
+            restoreFromArchives(*doc);
         }
         return rendererChanged;
     }
@@ -1112,69 +1116,106 @@ struct AraHost::Impl
             it = changed.count(it->second.get()) != 0 ? doc.sources.erase(it) : std::next(it);
     }
 
-    // 保存データをプラグインへ流し込む。指紋つきの保存データなら、中身が保存時と同じ音声ソースと
-    // その修正だけを戻す (上書きされたファイルに古い解析/編集を当てない)
-    void restorePendingArchive(Doc& doc)
+    // 保存データをプラグインへ流し込む。対象はまだ渡していない修正だけ (渡し終えた修正に古い内容を
+    // 重ねない)。指紋つきの保存データなら、中身が保存時と同じ音声ソースとその修正だけを戻す
+    // (上書きされたファイルに古い解析/編集を当てない)
+    void restoreFromArchives(Doc& doc)
     {
-        auto& p = doc.pendingArchive;
-        doc.archiving->archiveId = p.archiveId;
-        const ARAEditGuard g(doc.controller());
-        bool allMatch = true;
-        std::vector<const char*> srcIds, modIds;
-        std::set<FileSource*> okSources;
-        if (p.hasMeta)
+        if (doc.archives.empty()) return;
+        std::vector<ModEntry*> fresh;
+        for (auto& [k, me] : doc.mods)
+            if (doc.handledMods.count(me->pid) == 0) fresh.push_back(me.get());
+        if (fresh.empty()) return;
+
+        const bool first = doc.unappliedRaw.getSize() > 0;
+        std::set<ModEntry*> restored;
+        bool stale = false;
         {
-            for (auto& [k, fs] : doc.sources)
+            const ARAEditGuard g(doc.controller());
+            for (size_t i = 0; i < doc.archives.size(); ++i)
             {
-                auto it = p.sourceSigs.find(fs->pid);
-                if (it == p.sourceSigs.end()) continue;
-                if (it->second == fs->signature) { okSources.insert(fs.get()); srcIds.push_back(fs->pid.c_str()); }
-                else allMatch = false;
+                auto& e = doc.archives[i];
+                if (! e.hasMeta && ! first) continue;
+                bool allMatch = true;
+                std::vector<const char*> srcIds, modIds;
+                std::set<FileSource*> srcs;
+                std::vector<ModEntry*> mods;
+                for (auto* me : fresh)
+                {
+                    if (restored.count(me) != 0) continue;
+                    if (e.hasMeta)
+                    {
+                        if (e.modIds.count(me->pid) == 0) continue;
+                        auto sig = e.sourceSigs.find(me->source->pid);
+                        if (sig == e.sourceSigs.end() || sig->second != me->source->signature)
+                        {
+                            allMatch = false;
+                            continue;
+                        }
+                    }
+                    mods.push_back(me);
+                    modIds.push_back(me->pid.c_str());
+                    if (doc.handledSources.count(me->source->pid) == 0 && srcs.insert(me->source).second)
+                        srcIds.push_back(me->source->pid.c_str());
+                }
+                stale = stale || ! allMatch;
+                const bool whole = first && i == 0 && allMatch;   // 開いた直後の本体は丸ごと渡す
+                if (! whole && mods.empty() && ! (first && i == 0)) continue;
+
+                auto filter = juce::makeARASizedStruct(&ARA::ARARestoreObjectsFilter::audioModificationCurrentIDs);
+                filter.documentData = (first && i == 0) ? ARA::kARATrue : ARA::kARAFalse;
+                filter.audioSourceIDsCount   = (ARA::ARASize) srcIds.size();
+                filter.audioSourceArchiveIDs = srcIds.empty() ? nullptr : srcIds.data();
+                filter.audioSourceCurrentIDs = srcIds.empty() ? nullptr : srcIds.data();
+                filter.audioModificationIDsCount   = (ARA::ARASize) modIds.size();
+                filter.audioModificationArchiveIDs = modIds.empty() ? nullptr : modIds.data();
+                filter.audioModificationCurrentIDs = modIds.empty() ? nullptr : modIds.data();
+                doc.archiving->archiveId = e.archiveId;
+                doc.controller().restoreObjectsFromArchive(Archiving::ReaderConv::toHostRef(&e.data),
+                                                           whole ? nullptr : &filter);
+                araStats().archiveRestores++;
+                restored.insert(mods.begin(), mods.end());
             }
-            for (auto& [k, me] : doc.mods)
-            {
-                if (p.modIds.count(me->pid) == 0) continue;
-                if (okSources.count(me->source) != 0) modIds.push_back(me->pid.c_str());
-                else allMatch = false;
-            }
-        }
-        if (! p.hasMeta || allMatch)
-        {
-            doc.controller().restoreObjectsFromArchive(Archiving::ReaderConv::toHostRef(&p.data), nullptr);
-        }
-        else
-        {
-            auto filter = juce::makeARASizedStruct(&ARA::ARARestoreObjectsFilter::audioModificationCurrentIDs);
-            filter.documentData = ARA::kARATrue;
-            filter.audioSourceIDsCount   = (ARA::ARASize) srcIds.size();
-            filter.audioSourceArchiveIDs = srcIds.empty() ? nullptr : srcIds.data();
-            filter.audioSourceCurrentIDs = srcIds.empty() ? nullptr : srcIds.data();
-            filter.audioModificationIDsCount   = (ARA::ARASize) modIds.size();
-            filter.audioModificationArchiveIDs = modIds.empty() ? nullptr : modIds.data();
-            filter.audioModificationCurrentIDs = modIds.empty() ? nullptr : modIds.data();
-            doc.controller().restoreObjectsFromArchive(Archiving::ReaderConv::toHostRef(&p.data), &filter);
-            araStats().staleSourcesSkipped++;
         }
         doc.archiving->archiveId.clear();
+        if (stale) araStats().staleSourcesSkipped++;
+
+        for (auto* me : fresh)
+        {
+            doc.handledMods.insert(me->pid);
+            doc.handledSources.insert(me->source->pid);
+        }
+        doc.unappliedRaw.reset();
+        // 渡し終えた保存データは手放す (形式 1 は中身の一覧が無いので最初の 1 回だけ)
+        doc.archives.erase(std::remove_if(doc.archives.begin(), doc.archives.end(), [&](auto& e)
+        {
+            return std::all_of(e.modIds.begin(), e.modIds.end(),
+                               [&](auto& id) { return doc.handledMods.count(id) != 0; });
+        }), doc.archives.end());
     }
 
-    // ファイルが無くなった (別名で保存による移動 / 削除) ソースと、どの region からも使われて
-    // いないその修正を外す。persistentID (ファイル名ベース) の重複を防ぐため
+    // ファイルが無くなり、同じ名前の別の場所のファイルに置き換わったソースと、どの region からも
+    // 使われていないその修正を外す。persistentID (ファイル名ベース) の重複を防ぐため。置き換わって
+    // いなければ残す (外付けディスクが一時的に外れた等で、戻った時に編集が消えているのを防ぐ)
     void pruneMissingSources(Doc& doc)
     {
         std::set<ModEntry*> used;
         for (auto& [t, ta] : doc.tracks)
             for (auto& [c, re] : ta->regions) used.insert(re->mod);
 
+        std::map<std::string, int> pidCount;
+        for (auto& [k, fs] : doc.sources) ++pidCount[fs->pid];
+        auto replaced = [&](const FileSource& fs) { return pidCount[fs.pid] > 1 && ! fs.file.existsAsFile(); };
+
         std::vector<juce::String> deadMods, deadSources;
         std::set<FileSource*> stillNeeded;
         for (auto& [k, me] : doc.mods)
         {
-            if (used.count(me.get()) == 0 && ! me->source->file.existsAsFile()) deadMods.push_back(k);
+            if (used.count(me.get()) == 0 && replaced(*me->source)) deadMods.push_back(k);
             else stillNeeded.insert(me->source);
         }
         for (auto& [k, fs] : doc.sources)
-            if (stillNeeded.count(fs.get()) == 0 && ! fs->file.existsAsFile()) deadSources.push_back(k);
+            if (stillNeeded.count(fs.get()) == 0 && replaced(*fs)) deadSources.push_back(k);
         if (deadMods.empty() && deadSources.empty()) return;
 
         // 音声アクセスの無効化は編集状態の外で行う (プラグインがここで reader を閉じる)
@@ -1215,6 +1256,82 @@ struct AraHost::Impl
         return false;
     }
 
+    // 今プロジェクトにあるクリップが使う編集データをファイルの形にする。使っていなければ空。
+    // プラグインに載っていない編集 (鳴らしていないテイク・音声が見つからないクリップ) は、
+    // 読み込んだ保存データを預かり分として一緒に残す
+    bool buildArchive(Doc& doc, MemoryBlock& out)
+    {
+        out.reset();
+        const auto keys = modKeysInProject(doc.pluginId);
+        if (keys.empty()) return true;
+        // まだ流し込んでいない (読み込み直後で同期前) ならそのまま
+        if (doc.unappliedRaw.getSize() > 0) { out = doc.unappliedRaw; return true; }
+
+        std::vector<ARA::ARAAudioModificationRef> modRefs;
+        std::vector<ARA::ARAAudioSourceRef> srcRefs;
+        std::map<std::string, int64> sigs;
+        std::set<std::string> modIds, missing;
+        std::set<FileSource*> srcs;
+        for (auto& k : keys)
+        {
+            auto it = doc.mods.find(k);
+            if (it != doc.mods.end())
+            {
+                auto& me = *it->second;
+                if (me.mod == nullptr || me.source == nullptr || me.source->source == nullptr) continue;
+                modRefs.push_back(me.mod->getPluginRef());
+                modIds.insert(me.pid);
+                if (srcs.insert(me.source).second) srcRefs.push_back(me.source->source->getPluginRef());
+                sigs[me.source->pid] = me.source->signature;
+            }
+            else
+            {
+                const auto pid = modPid(k.upToFirstOccurrenceOf("|", false, false),
+                                        File(k.fromFirstOccurrenceOf("|", false, false)));
+                if (doc.handledMods.count(pid) == 0) missing.insert(pid);
+            }
+        }
+
+        std::vector<MemoryBlock> cores;
+        if (! modRefs.empty())
+        {
+            auto filter = juce::makeARASizedStruct(&ARA::ARAStoreObjectsFilter::audioModificationRefs);
+            filter.documentData = ARA::kARATrue;
+            filter.audioSourceRefsCount = (ARA::ARASize) srcRefs.size();
+            filter.audioSourceRefs = srcRefs.data();
+            filter.audioModificationRefsCount = (ARA::ARASize) modRefs.size();
+            filter.audioModificationRefs = modRefs.data();
+            MemoryOutputStream data;
+            if (! doc.controller().storeObjectsToArchive(Archiving::WriterConv::toHostRef(&data), &filter))
+                return false;
+            const auto* f = doc.factory.get();
+            cores.push_back(AraArchiveFile::writeCore(doc.pluginId,
+                f != nullptr && f->documentArchiveID != nullptr ? juce::String(f->documentArchiveID) : juce::String(),
+                sigs, modIds, data.getMemoryBlock()));
+        }
+        for (auto& c : AraArchiveFile::coresToKeep(doc.archives, missing)) cores.push_back(c);
+        out = AraArchiveFile::combine(cores);
+        return true;
+    }
+
+    // クリップの音声ファイルを別のフォルダへ移す (別名で保存) 直前に呼ぶ。編集データを手元に取り出して
+    // ドキュメントを作り直させ、次の同期で新しい場所のファイルに戻す (修正は場所つきのファイルで
+    // 管理しているため、そのまま移すと別のファイルとみなされて編集が白紙になる)
+    void prepareForFileMove()
+    {
+        std::map<juce::String, AraArchiveFile::Contents> kept;
+        for (auto& [pid, doc] : docs)
+        {
+            MemoryBlock bytes;
+            AraArchiveFile::Contents c;
+            if (doc->dc != nullptr && buildArchive(*doc, bytes) && AraArchiveFile::parse(bytes, c))
+                kept[pid] = std::move(c);
+        }
+        if (docs.empty()) return;
+        clearAll();
+        for (auto& [pid, c] : kept) pendingArchives[pid] = std::move(c);
+    }
+
     // 編集データの保存。書くのは「今プロジェクトにあるクリップが使っている」音声ソースと修正だけ
     // (消したクリップの分は書かない = ファイルが膨らまない・挿し直しで古い編集が復活しない)。
     // 開いている間のメモリ上は残すので Undo では戻せる (Undo 履歴は開き直すと消えるので保存は不要)。
@@ -1241,59 +1358,21 @@ struct AraHost::Impl
         for (auto& [pid, doc] : docs)
         {
             if (doc->dc == nullptr) continue;
-            // まだ流し込んでいない (読み込み直後で同期前) ならそのまま書き戻す
-            if (doc->pendingArchive.rawFile.getSize() > 0)
-            {
-                if (projectUsesPlugin(pid)) writeFile(pid, doc->pendingArchive.rawFile);
-                continue;
-            }
-            const auto keys = modKeysInProject(pid);
-            std::vector<ARA::ARAAudioModificationRef> modRefs;
-            std::vector<ARA::ARAAudioSourceRef> srcRefs;
-            std::set<FileSource*> srcs;
-            std::vector<const ModEntry*> mods;
-            for (auto& [k, me] : doc->mods)
-                if (keys.count(k) != 0 && me->mod != nullptr && me->source != nullptr && me->source->source != nullptr)
-                {
-                    modRefs.push_back(me->mod->getPluginRef());
-                    mods.push_back(me.get());
-                    if (srcs.insert(me->source).second) srcRefs.push_back(me->source->source->getPluginRef());
-                }
-            if (modRefs.empty()) continue;   // 使っていない = 書かない (下で古いファイルを消す)
-
-            auto filter = juce::makeARASizedStruct(&ARA::ARAStoreObjectsFilter::audioModificationRefs);
-            filter.documentData = ARA::kARATrue;
-            filter.audioSourceRefsCount = (ARA::ARASize) srcRefs.size();
-            filter.audioSourceRefs = srcRefs.data();
-            filter.audioModificationRefsCount = (ARA::ARASize) modRefs.size();
-            filter.audioModificationRefs = modRefs.data();
-            MemoryOutputStream data;
-            if (! doc->controller().storeObjectsToArchive(Archiving::WriterConv::toHostRef(&data), &filter))
+            MemoryBlock bytes;
+            if (! buildArchive(*doc, bytes))
             {
                 ok = false;
                 written.insert(sanitiseForFile(pid));   // 失敗時は既存ファイルを消さずに残す
                 continue;
             }
-
-            const auto* f = doc->factory.get();
-            MemoryOutputStream out;
-            out.writeString(kArchiveMagic);
-            out.writeString(pid);
-            out.writeString(f != nullptr && f->documentArchiveID != nullptr ? juce::String(f->documentArchiveID) : juce::String());
-            out.writeInt((int) srcs.size());
-            for (auto* fs : srcs) { out.writeString(juce::String(fs->pid)); out.writeInt64(fs->signature); }
-            out.writeInt((int) mods.size());
-            for (auto* me : mods) out.writeString(juce::String(me->pid));
-            out.writeInt64((int64) data.getDataSize());
-            out.write(data.getData(), data.getDataSize());
-            writeFile(pid, out.getMemoryBlock());
+            if (bytes.getSize() > 0) writeFile(pid, bytes);   // 空 = 使っていない (下で古いファイルを消す)
         }
 
         // プラグインを読み込めなかった等でドキュメントが無いが、まだクリップが使っている保存データは書き戻す
         // (別名で保存の新しいフォルダへも引き継ぐ)
         for (auto& [pid, p] : pendingArchives)
-            if (written.count(sanitiseForFile(pid)) == 0 && p.rawFile.getSize() > 0 && projectUsesPlugin(pid))
-                writeFile(pid, p.rawFile);
+            if (written.count(sanitiseForFile(pid)) == 0 && p.raw.getSize() > 0 && projectUsesPlugin(pid))
+                writeFile(pid, p.raw);
 
         // 書かなかった保存ファイル = 使っていないプラグインの分 → 消す。書き込み途中で落ちた一時ファイルも消す
         if (dir.isDirectory())
@@ -1307,36 +1386,6 @@ struct AraHost::Impl
         return ok;
     }
 
-    static bool parseArchive(const MemoryBlock& mb, juce::String& pidOut, Doc::Pending& out)
-    {
-        MemoryInputStream in(mb, false);
-        const auto magic = in.readString();
-        const bool v2 = magic == kArchiveMagic;
-        if (! v2 && magic != kArchiveMagicV1) return false;
-        pidOut = in.readString();
-        out.archiveId = in.readString().toStdString();
-        if (v2)
-        {
-            const int ns = in.readInt();
-            if (ns < 0 || ns > 100000) return false;
-            for (int i = 0; i < ns; ++i)
-            {
-                const auto id = in.readString().toStdString();
-                out.sourceSigs[id] = in.readInt64();
-            }
-            const int nm = in.readInt();
-            if (nm < 0 || nm > 100000) return false;
-            for (int i = 0; i < nm; ++i) out.modIds.insert(in.readString().toStdString());
-            out.hasMeta = true;
-        }
-        const auto len = in.readInt64();
-        if (pidOut.isEmpty() || len <= 0 || len > in.getNumBytesRemaining()) return false;
-        out.data.setSize((size_t) len);
-        if (in.read(out.data.getData(), (int) len) != (int) len) return false;
-        out.rawFile = mb;
-        return true;
-    }
-
     void loadArchives(const File& dir)
     {
         pendingArchives.clear();
@@ -1345,9 +1394,8 @@ struct AraHost::Impl
         {
             MemoryBlock mb;
             if (! f.loadFileAsData(mb)) continue;
-            juce::String pid;
-            Doc::Pending p;
-            if (parseArchive(mb, pid, p)) pendingArchives[pid] = std::move(p);
+            AraArchiveFile::Contents c;
+            if (AraArchiveFile::parse(mb, c)) pendingArchives[c.pluginId] = std::move(c);
         }
     }
 
@@ -1384,7 +1432,7 @@ struct AraHost::Impl
             << " reads=" << st.reads.load() << " readFail=" << st.readFailures.load()
             << " clonesStored=" << st.clonesStored.load() << " clonesRestored=" << st.clonesRestored.load()
             << " cloneFail=" << st.cloneFailures.load()
-            << " staleSkipped=" << st.staleSourcesSkipped.load();
+            << " archiveRestores=" << st.archiveRestores.load() << " staleSkipped=" << st.staleSourcesSkipped.load();
         for (auto& [pid, doc] : docs)
         {
             out << "\n[" << doc->desc.name << "] sources=" << (int) doc->sources.size()
@@ -1612,6 +1660,7 @@ void AraHost::selectForEditor(Track* t, AudioClip* c) { impl->selectForEditor(t,
 juce::String AraHost::getDebugStatus() { return impl->debugStatus(); }
 void AraHost::clear() { impl->clearAll(); impl->pendingArchives.clear(); }
 bool AraHost::saveArchives(const juce::File& d) { return impl->saveArchives(d); }
+void AraHost::prepareForFileMove() { impl->prepareForFileMove(); }
 void AraHost::loadArchives(const juce::File& d) { impl->loadArchives(d); }
 bool AraHost::isAnalysisPending() { return impl->analysisPending(); }
 std::map<juce::String, float> AraHost::getAnalysingFiles() { return impl->analysingFiles(); }
@@ -1635,6 +1684,7 @@ void AraHost::selectForEditor(Track*, AudioClip*) {}
 juce::String AraHost::getDebugStatus() { return {}; }
 void AraHost::clear() {}
 bool AraHost::saveArchives(const juce::File&) { return true; }
+void AraHost::prepareForFileMove() {}
 void AraHost::loadArchives(const juce::File&) {}
 bool AraHost::isAnalysisPending() { return false; }
 std::map<juce::String, float> AraHost::getAnalysingFiles() { return {}; }

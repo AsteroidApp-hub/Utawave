@@ -20,6 +20,7 @@
 #include <cmath>
 #include "../Source/Audio/AudioEngine.h"
 #include "../Source/Audio/ExternalClipRenderer.h"
+#include "../Source/ARA/AraArchiveFile.h"
 #include "../Source/ARA/AraHost.h"
 #include "../Source/ARA/AraMusicMath.h"
 #include "../Source/Edit/EditActions.h"
@@ -158,7 +159,8 @@ public:
 
     void runTest() override
     {
-        tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveAraTests");
+        tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                      .getChildFile("UtawaveAraTest_" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt64()));
         tempDir.deleteRecursively();
         tempDir.createDirectory();
 
@@ -176,7 +178,10 @@ public:
         testMusicMath();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
+        testArchiveFile();
+        testScanFolderSettings();
         testRealPluginArchiveOptIn();
+        testRealPluginKeepsEditsOptIn();
         testAraRecheckOptIn();
 
         tempDir.deleteRecursively();
@@ -753,6 +758,89 @@ private:
         return true;
     }
 
+    // スキャンする場所の追加がプラグイン一覧を消さない / 一覧の保存が追加した場所を消さない
+    void testScanFolderSettings()
+    {
+        beginTest("plug-in list and scan folders do not overwrite each other");
+        auto dir = tempDir.getChildFile("plugin_store"); dir.createDirectory();
+        const auto store = dir.getChildFile("plugin_list.xml");
+        const auto settingsFile = dir.getChildFile("plugin_settings.xml");
+        PluginManager::setStoreFileOverrideForTests(store);
+        struct Restore { ~Restore() { PluginManager::setStoreFileOverrideForTests({}); } } restore;
+
+        juce::PluginDescription d;
+        d.name = "Some EQ"; d.pluginFormatName = "VST3"; d.fileOrIdentifier = "/tmp/SomeEQ.vst3"; d.uniqueId = 7;
+        const juce::FileSearchPath folders("/tmp/My Plugins;/tmp/More");
+        auto listed = [&] { PluginManager m; m.load(); return m.getKnownPluginList().getNumTypes(); };
+        auto saved  = [&] { PluginManager m; return m.getSearchPathsForFormat("VST3").toString(); };
+        {
+            PluginManager pm;
+            pm.getKnownPluginListRW().addType(d);
+            pm.save();
+            pm.setSearchPathsForFormat("VST3", folders);
+            expectEquals(listed(), 1, "adding a folder keeps the plug-in list");
+            expectEquals(saved(), folders.toString(), "the folder is remembered");
+            pm.save();   // スキャンの後の保存
+            expectEquals(saved(), folders.toString(), "and still is after the list is saved again");
+            expectEquals(listed(), 1, "with the list intact");
+        }
+
+        // 以前の版が一覧のファイルを場所の設定で上書きした状態 → 追加した場所は引き継ぐ
+        settingsFile.copyFileTo(store);
+        settingsFile.deleteFile();
+        expectEquals(saved(), folders.toString(), "folders stored by an older version are taken over");
+        expect(settingsFile.existsAsFile(), "in their own file");
+    }
+
+    void testArchiveFile()
+    {
+        beginTest("archive file: kept parts survive a round trip, old and damaged files are handled");
+        using namespace AraArchiveFile;
+        auto bytes = [](const char* t) { return juce::MemoryBlock(t, std::strlen(t)); };
+        const auto a = writeCore("plug", "doc.1", { { "src:a.wav", 11 } }, { "mod:u:a.wav" }, bytes("AAAA"));
+        const auto b = writeCore("plug", "doc.1", { { "src:b.wav", 22 }, { "src:a.wav", 11 } },
+                                 { "mod:u:b.wav", "mod:u:a.wav" }, bytes("BBBBBB"));
+
+        Contents c;
+        expect(parse(combine({ a }), c), "a file without kept parts");
+        expect(combine({ a }) == a, "it is the same bytes as before the kept parts were introduced");
+        expect(c.pluginId == "plug" && c.entries.size() == 1 && c.entries[0].hasMeta, "main part only");
+        expect(c.entries[0].archiveId == "doc.1" && c.entries[0].data == bytes("AAAA"), "main data");
+        expect(c.entries[0].sourceSigs.at("src:a.wav") == 11 && c.entries[0].modIds.count("mod:u:a.wav") == 1, "ids");
+
+        const auto both = combine({ a, b });
+        Contents d;
+        expect(parse(both, d) && d.entries.size() == 2, "main + kept");
+        if (d.entries.size() == 2)
+        {
+            expect(d.entries[1].data == bytes("BBBBBB") && d.entries[1].core == b, "the kept part is unchanged");
+            expect(d.entries[0].core == a, "the main part does not carry the kept parts with it");
+        }
+        expect(d.raw == both, "raw bytes are available to write back as is");
+
+        // 載っていない修正を含む分だけを残す。新しい方にあれば古い方は要らない
+        expect(coresToKeep(d.entries, {}).empty(), "nothing is kept when nothing is missing");
+        auto keep = coresToKeep(d.entries, { "mod:u:b.wav" });
+        expect(keep.size() == 1 && keep[0] == b, "only the part with the missing edit is kept");
+        keep = coresToKeep(d.entries, { "mod:u:a.wav" });
+        expect(keep.size() == 1 && keep[0] == a, "the newest part wins");
+        expect(coresToKeep(d.entries, { "mod:u:zzz.wav" }).empty(), "unknown edits keep nothing");
+
+        // 壊れたファイル: 途中で切れた預かり分は無視して本体を使う / 本体が切れていれば読まない
+        Contents e;
+        expect(parse(juce::MemoryBlock(both.getData(), both.getSize() - 5), e) && e.entries.size() == 1,
+               "a cut kept part does not lose the main part");
+        expect(! parse(juce::MemoryBlock(a.getData(), a.getSize() - 1), e), "a cut main part is rejected");
+        expect(! parse(bytes("not an archive"), e) && ! parse({}, e), "garbage is rejected");
+
+        // 形式 1 (照合用の情報なし)
+        juce::MemoryOutputStream v1;
+        v1.writeString("UTAWAVE-ARA-1"); v1.writeString("plug"); v1.writeString("doc.0");
+        v1.writeInt64(3); v1.write("old", 3);
+        expect(parse(v1.getMemoryBlock(), e) && e.entries.size() == 1 && ! e.entries[0].hasMeta
+               && e.entries[0].data == bytes("old"), "the first format can still be read");
+    }
+
     void testRealPluginArchiveOptIn()
     {
         const auto path = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_PLUGIN", {});
@@ -915,6 +1003,136 @@ private:
                        + juce::String(t1 - t0, 1) + " ms; idle sync avg " + juce::String(idleSum / 40.0, 3)
                        + " ms, max " + juce::String(idleMax, 3) + " ms");
         }
+
+        host->clear();
+        host.reset();
+        dir.deleteRecursively();
+    }
+
+    // 編集が消えないこと: 鳴らしていないテイク / 見つからない音声 / 別フォルダへの保存
+    void testRealPluginKeepsEditsOptIn()
+    {
+        const auto path = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ARA_PLUGIN", {});
+        if (path.isEmpty() || ! AraHost::isCompiledIn()) return;
+        beginTest("real ARA plug-in (opt-in): edits of hidden takes, missing files and moved files are kept");
+
+        auto dir = tempDir.getChildFile("ara_keep_case");
+        dir.deleteRecursively(); dir.createDirectory();
+        auto wavA = dir.getChildFile("keepA.wav"), wavB = dir.getChildFile("keepB.wav");
+        writeVoxWav(wavA, 4.0, { 220.0, 246.94 });
+        writeVoxWav(wavB, 4.0, { 329.63, 293.66 });
+        auto araDir = dir.getChildFile("ARA");
+
+        PluginManager pm;
+        juce::addDefaultFormatsToManager(pm.getFormatManager());
+        juce::VST3PluginFormat vst3;
+        juce::OwnedArray<juce::PluginDescription> found;
+        vst3.findAllTypesForFile(found, path);
+        if (found.isEmpty()) { expect(false, "plug-in found"); return; }
+        pm.getKnownPluginListRW().addType(*found[0]);
+        const auto pid = found[0]->createIdentifierString();
+
+        Scene s;
+        auto* t = s.tm->addTrack("Vox");
+        auto* cA = t->addClip(wavA, 0.0, 4.0); cA->setAra(makeAra(pid));
+        auto* cB = t->addClip(wavB, 5.0, 4.0); cB->setAra(makeAra(pid));
+        AppSettings set;
+        auto settle = [&](AraHost& h)
+        {
+            for (int i = 0; i < 400; ++i)
+            {
+                h.sync(set, kSR, kBlock);
+                if (! h.getDebugStatus().contains("notesAnalysisIncomplete=1") && h.getAnalysingFiles().empty()) break;
+                juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+            }
+            return h.getDebugStatus();
+        };
+        auto stored = [&]
+        {
+            juce::MemoryBlock mb;
+            AraArchiveFile::Contents c;
+            std::set<juce::String> names;
+            for (auto& f : araDir.findChildFiles(juce::File::findFiles, false, "*.araarchive"))
+                if (f.loadFileAsData(mb) && AraArchiveFile::parse(mb, c))
+                    for (auto& e : c.entries)
+                        for (auto& id : e.modIds) names.insert(juce::String(id).fromLastOccurrenceOf(":", false, false));
+            return names;
+        };
+
+        auto host = std::make_unique<AraHost>(pm, *s.tm);
+        settle(*host);
+        expect(host->saveArchives(araDir) && stored().size() == 2, "both files are stored");
+
+        // 1) B が見つからない状態で開いて保存 → B の編集も残る → 戻れば編集も戻る
+        host.reset();
+        auto away = dir.getChildFile("away.tmp");
+        expect(wavB.moveFileTo(away), "hide B");
+        host = std::make_unique<AraHost>(pm, *s.tm);
+        host->loadArchives(araDir);
+        settle(*host);
+        expect(host->saveArchives(araDir), "save while B is missing");
+        expect(stored().count("keepB.wav") == 1 && stored().count("keepA.wav") == 1, "the edits of the missing file are kept");
+        host.reset();
+        host = std::make_unique<AraHost>(pm, *s.tm);   // もう一度開いて保存しても残る
+        host->loadArchives(araDir);
+        settle(*host);
+        expect(host->saveArchives(araDir) && stored().count("keepB.wav") == 1, "still kept after another open and save");
+        expect(away.moveFileTo(wavB), "B is back");
+        const int before = statNum(host->getDebugStatus(), "archiveRestores");
+        const int readsBefore = statNum(host->getDebugStatus(), "reads");
+        auto st = settle(*host);
+        expectEquals(statNum(st, "archiveRestores"), before + 1, "the kept edits are given back once B is found");
+        logMessage("reads after B came back: " + juce::String(statNum(st, "reads") - readsBefore) + "\n" + st);
+        expect(st.contains("regions=2"), "both clips are played by the plug-in");
+        settle(*host);
+        expectEquals(statNum(host->getDebugStatus(), "archiveRestores"), before + 1, "and only once");
+
+        // 2) 作業中に音声が一時的に見えなくなっても、修正を捨てない
+        expect(wavB.moveFileTo(away), "hide B while open");
+        settle(*host);
+        expect(host->getDebugStatus().contains("mods=2"), "the edits stay in memory");
+        expect(away.moveFileTo(wavB), "B is back again");
+        settle(*host);
+
+        // 3) B のクリップが鳴らしていないテイクにある状態で開いて保存 → 残る
+        host->saveArchives(araDir);
+        host.reset();
+        auto& lane0 = t->getLane(0)->clips;
+        for (size_t i = 0; i < lane0.size(); ++i)
+            if (lane0[i].get() == cB)
+            {
+                auto keep = std::move(lane0[i]);
+                lane0.erase(lane0.begin() + (long) i);
+                t->ensureLane(1);
+                t->getLane(1)->clips.push_back(std::move(keep));
+                break;
+            }
+        host = std::make_unique<AraHost>(pm, *s.tm);
+        host->loadArchives(araDir);
+        st = settle(*host);
+        expect(st.contains("mods=1"), "only the played lane is in the plug-in");
+        expect(host->saveArchives(araDir) && stored().count("keepB.wav") == 1, "the edits of the hidden take are kept");
+
+        // 4) 別名で保存で音声が別のフォルダへ移る → 編集データは移した先へ引き継ぐ
+        auto dir2 = dir.getChildFile("Moved"); dir2.createDirectory();
+        const int restores = statNum(host->getDebugStatus(), "archiveRestores");
+        const int staleBefore = statNum(host->getDebugStatus(), "staleSkipped");   // 通算の回数
+        host->prepareForFileMove();
+        for (auto* c : { cA, cB })
+        {
+            auto dest = dir2.getChildFile(c->getFile().getFileName());
+            c->getFile().copyFileTo(dest);
+            c->setFile(dest);
+        }
+        auto araDir2 = dir2.getChildFile("ARA");
+        expect(host->saveArchives(araDir2), "save right after the move");
+        araDir = araDir2;
+        expect(stored().size() == 2, "both files' edits are in the new folder");
+        st = settle(*host);
+        expectEquals(statNum(st, "archiveRestores"), restores + 1, "the edits are given back to the moved file");
+        expectEquals(statNum(st, "staleSkipped"), staleBefore, "the copied file is recognised as the same audio");
+        expect(t->getClipRenderer() != nullptr, "the clip is played by the plug-in again");
+        expect(host->saveArchives(araDir2) && stored().size() == 2, "and nothing is lost on the next save");
 
         host->clear();
         host.reset();

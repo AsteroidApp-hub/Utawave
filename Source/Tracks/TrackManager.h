@@ -38,6 +38,8 @@ public:
     bool   normalizeFolderContiguity();
     // MIDI トラックが 1 つでも存在するか (MIDI 書き出しメニューの活性判定などに使う)
     bool   hasMidiTrack() const;
+    // 鳴るクリップ (再生するレーンの音声 + MIDI) の最後の時刻。クリックトラックは含めない
+    double getAudibleEndSeconds() const;
     void   removeTrack(int index);
     // Undo 用: トラックを破棄せずリストから取り外す / 指定位置へ戻す。
     // インスタンスをアクション側が所有して延命するため、undo→redo で同一インスタンス

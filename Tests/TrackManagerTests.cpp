@@ -45,6 +45,7 @@ public:
         testFolderTracks();
         testFolderAssignAction();
         testParallelWaveforms();
+        testAudibleEnd();
     }
 
     // ── 波形を補助キャッシュで並行に作る: 全部読み終わる / 本体のキャッシュにも入る (保存して次回一瞬) ──
@@ -136,6 +137,27 @@ public:
     }
 
     // ── フォルダトラック: 追加/採番/ラン境界/正規化/複製ガード/getTotalHeight の非表示 0 ──
+    void testAudibleEnd()
+    {
+        beginTest("project end for export: only the lane that is heard, plus MIDI");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        expectEquals(tm.getAudibleEndSeconds(), 0.0, "empty project");
+        auto* t = tm.addTrack("Vox");
+        const juce::File f("/tmp/audible_end.wav");
+        t->addClipToLane0(f, 1.0, 3.0);
+        t->ensureLane(1);
+        juce::AudioThumbnailCache cache(4);
+        t->getLane(1)->addClip(f, 1.0, 9.0, fmt, cache);
+        expectEquals(tm.getAudibleEndSeconds(), 4.0, "a longer take that is not heard is ignored");
+        t->getLane(1)->soloed = true;
+        expectEquals(tm.getAudibleEndSeconds(), 10.0, "the soloed take is what is heard");
+        t->getLane(1)->soloed = false;
+        auto* m = tm.addTrack("MIDI"); m->setMidiTrack(true);
+        m->addMidiClip(4.0, 2.0);
+        expectEquals(tm.getAudibleEndSeconds(), 6.0, "MIDI clips count");
+    }
+
     void testFolderTracks()
     {
         beginTest("folder tracks: add, run-end, contiguity normalisation, guards");

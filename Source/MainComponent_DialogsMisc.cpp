@@ -590,24 +590,8 @@ void MainComponent::showExportDialog()
     // 1. Context を集める
     ExportDialog::Context ctx;
 
-    // プロジェクト末尾 = 全クリップの最大 endPosition
-    double projectEnd = 0.0;
-    for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-    {
-        auto* track = trackManager.getTrack(ti);
-        if (!track || track->isClickTrack()) continue;
-        for (int li = 0; li < track->getLaneCount(); ++li)
-        {
-            auto* lane = track->getLane(li);
-            if (!lane) continue;
-            for (auto& cp : lane->clips)
-                if (cp) projectEnd = juce::jmax(projectEnd, cp->getEndPosition());
-        }
-        // MIDI クリップも含める (含めないと MIDI だけのプロジェクトや、音声より長い MIDI が切れる)
-        for (int ci = 0; ci < track->getMidiClipCount(); ++ci)
-            if (auto* mc = track->getMidiClip(ci))
-                projectEnd = juce::jmax(projectEnd, mc->getEndPosition());
-    }
+    // プロジェクト末尾 = 鳴るクリップの最後 (鳴らしていないテイクを含めると終わりに無音が付く)
+    double projectEnd = trackManager.getAudibleEndSeconds();
     if (projectEnd <= 0.0) projectEnd = 60.0;
     ctx.projectEndSec = projectEnd;
 

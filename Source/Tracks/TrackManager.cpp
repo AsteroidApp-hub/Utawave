@@ -101,6 +101,22 @@ bool TrackManager::hasMidiTrack() const
     return false;
 }
 
+double TrackManager::getAudibleEndSeconds() const
+{
+    double end = 0.0;
+    for (auto& t : tracks)
+    {
+        if (t->isClickTrack()) continue;
+        if (auto* lane = t->getLane(t->getPlayLaneIndex()))
+            for (auto& c : lane->clips)
+                if (c) end = juce::jmax(end, c->getEndPosition());
+        for (int i = 0; i < t->getMidiClipCount(); ++i)
+            if (auto* m = t->getMidiClip(i))
+                end = juce::jmax(end, m->getEndPosition());
+    }
+    return end;
+}
+
 Track* TrackManager::addFolderTrack(int insertAfter)
 {
     // "Folder N" 採番 (addTrack の "Track N" と同じ方式)

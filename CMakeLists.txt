@@ -499,6 +499,10 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/ExportEngineTests.cpp
         Tests/ExportDialogTests.cpp
         Source/Export/ExportDialog.cpp
+        Tests/ToolbarTests.cpp
+        Source/UI/Toolbar.cpp
+        Source/UI/TapTempoDialog.cpp
+        Source/UI/MasterPanel.cpp
         Tests/AudioEngineTests.cpp
         Tests/MidiIoTests.cpp
         Tests/BackupManagerTests.cpp

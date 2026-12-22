@@ -57,6 +57,9 @@ public:
     // load は次の sync でドキュメントを作った時に流し込むよう保留する。
     bool saveArchives(const juce::File& araDir);
     void loadArchives(const juce::File& araDir);
+    // クリップの音声ファイルを別のフォルダへ移す (別名で保存) 直前に呼ぶ。編集データを保ったまま
+    // 次の sync で新しい場所のファイルに付け直す
+    void prepareForFileMove();
 
     // 再生に使う ARA クリップの元音声の解析が終わっていなければ true (書き出し前の確認用)
     bool isAnalysisPending();

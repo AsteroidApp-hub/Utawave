@@ -308,6 +308,7 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
         return ! outside;
     });
     const bool migrated = (currentProjectFile != f) || outside;
+    if (outside) araHost.prepareForFileMove();   // Melodyne 等の編集を、移した先のファイルへ引き継ぐ
     if (migrated)
         migrateAudioToProjectFolder(f);
 

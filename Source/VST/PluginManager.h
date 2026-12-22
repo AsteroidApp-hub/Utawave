@@ -72,8 +72,8 @@ private:
     juce::AudioPluginFormatManager formatManager;
     juce::KnownPluginList          knownList;
 
-    juce::PropertiesFile::Options propsOptions;
-    std::unique_ptr<juce::PropertiesFile> props;
+    juce::PropertiesFile& settings() const;
+    mutable std::unique_ptr<juce::PropertiesFile> props;
 
     // バックグラウンドスキャン用
     class ScanThread;
