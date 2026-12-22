@@ -350,6 +350,7 @@ MainComponent::MainComponent()
     masterPanel.setInsertSlotsVisible(appSettings.masterInsertSlotsVisible);
     masterPanel.onInsertSlotsVisibilityChanged = [this](bool v)
     {
+        if (appSettings.masterInsertSlotsVisible != v) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.masterInsertSlotsVisible = v;
     };
 
@@ -359,6 +360,7 @@ MainComponent::MainComponent()
     //    呼ばれず、パネル幅が 155 のまま collapsed 描画になる。
     masterPanel.onCollapseToggled = [this](bool v)
     {
+        if (appSettings.masterPanelCollapsed != v) markProjectDirty();   // プロジェクトに保存する設定
         appSettings.masterPanelCollapsed = v;
         resized();
     };
@@ -674,6 +676,13 @@ MainComponent::MainComponent()
 
     toolbar.onMetronomeToggle = [this](bool on)
     {
+        // CLICK トラックがあればそのミュートを切り替える。エンジンだけを切り替えると、次に
+        // どこかのフェーダーを触った時にトラックの状態へ戻って勝手に鳴り出し、書き出しにも残る
+        if (auto* t = trackManager.getClickTrack())
+        {
+            applyTrackEditUndoable(t, [t, on] { t->setMuted(! on); });
+            return;
+        }
         audioEngine.setMetronomeEnabled(on);
     };
 
@@ -2733,6 +2742,7 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
 {
     auto* src = trackManager.getTrack(sourceTrackIdx);
     if (!src || src->isClickTrack()) return;
+    flushPendingPluginRestores();   // 読み込み途中のプラグインが複製から抜けないように
 
     // クリップ・設定をコピー (戻り値はすぐ後ろに挿入された新しいトラック)
     auto* dst = trackManager.duplicateTrack(sourceTrackIdx, includeTakeLanes);
@@ -2774,6 +2784,7 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
         if (srcChain.isBypassed(i))
             dstChain.setBypassed(i, true);
     }
+    dstChain.copyMissingPluginsFrom(srcChain);   // 読み込めなかったプラグインの設定も引き継ぐ
 
     // 複製も「追加」として Undo 可能に (プラグインクローン後に積むので、undo→redo で
     // クローン済みインスタンスごと同一トラックが復帰する)

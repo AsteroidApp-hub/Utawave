@@ -253,6 +253,20 @@ void PluginChain::clearMissingPlugins()
     if (onChainChanged) onChainChanged();
 }
 
+void PluginChain::copyMissingPluginsFrom(const PluginChain& other)
+{
+    for (int slot : other.getMissingPluginSlots())
+        if (auto* x = other.getMissingPlugin(slot))
+            setMissingPlugin(slot, *x);
+}
+
+int PluginChain::firstFreeSlotFrom(int slotIdx) const
+{
+    int s = juce::jmax(0, slotIdx);
+    while (getPlugin(s) != nullptr || getMissingPlugin(s) != nullptr) ++s;
+    return s;
+}
+
 int PluginChain::getNumPlugins() const
 {
     const juce::ScopedLock sl(chainLock);

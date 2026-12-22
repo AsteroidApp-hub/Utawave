@@ -40,6 +40,7 @@ private:
         Stage  stage    { Stage::Idle };
         float  envelope { 0.0f };
         float  velocity { 1.0f };
+        juce::uint32 startedAt { 0 };   // 発音順 (音数が足りない時に最も古い音から譲る)
         double phase    { 0.0 };   // 0..1
         double basePhaseInc { 0.0 };  // ピッチベンド適用前の素の phaseInc
         double phaseInc { 0.0 };       // 実際に使う phaseInc (basePhaseInc * pitchBendRatio)
@@ -51,6 +52,7 @@ private:
 
     static constexpr int kMaxVoices = 16;
     Voice voices[kMaxVoices];
+    juce::uint32 noteCounter { 0 };
 
     Waveform waveform { Waveform::Sine };
     // 固定: アタック 1ms（プチ音防止用）、リリース 50ms

@@ -332,8 +332,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
         && (key.getKeyCode() == 'c' || key.getKeyCode() == 'C'))
     {
         const bool on = !toolbar.isMetronomeActive();
-        audioEngine.setMetronomeEnabled(on);
         toolbar.setMetronomeActive(on);
+        if (toolbar.onMetronomeToggle) toolbar.onMetronomeToggle(on);
         return true;
     }
 

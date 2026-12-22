@@ -44,11 +44,15 @@ void InternalSynth::noteOn(int midiNote, float velocity)
         // 最古ボイスを奪う（Release 中を優先、なければ Sustain）
         target = &voices[0];
         for (auto& v : voices)
-            if (v.stage == Stage::Release) { target = &v; break; }
+        {
+            const bool rel = v.stage == Stage::Release, curRel = target->stage == Stage::Release;
+            if (rel != curRel ? rel : v.startedAt < target->startedAt) target = &v;
+        }
     }
 
     const double freq = 440.0 * std::pow(2.0, (midiNote - 69) / 12.0);
     target->note         = midiNote;
+    target->startedAt    = ++noteCounter;
     target->velocity     = juce::jlimit(0.0f, 1.0f, velocity);
     target->phase        = 0.0;
     target->basePhaseInc = freq / sr;

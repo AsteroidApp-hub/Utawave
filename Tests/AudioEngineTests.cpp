@@ -420,6 +420,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testMonitorThroughInserts();
         testStoppedPluginPreview();
         testLiveMidiInput();
+        testMidiStateResetOnRestart();
         testAppCaptureMix();
         testDiskStreamingDeterminism();
         testMulticoreDeterminism();
@@ -2312,6 +2313,65 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
         runBlocks(s.engine, 8, &pL, &pR);
         expectWithinAbsoluteError(pL, 0.25f * kCenterPan, 0.03f, "track a at index 1 sounds");
+    }
+
+    // 曲の途中で上げたピッチベンド / 踏んだペダルが、頭から再生し直した時に残らない
+    void testMidiStateResetOnRestart()
+    {
+        beginTest("MIDI restart: bend and pedal set later in the song do not leak to the start");
+        struct StatePlugin : MidiTriggeredFakePlugin
+        {
+            int bend { 8192 }, pedal { 0 }, expression { 127 }, volume { 100 };
+            void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer& midi) override
+            {
+                for (const auto meta : midi)
+                {
+                    const auto m = meta.getMessage();
+                    if (m.isPitchWheel()) bend = m.getPitchWheelValue();
+                    if (m.isControllerOfType(64)) pedal      = m.getControllerValue();
+                    if (m.isControllerOfType(11)) expression = m.getControllerValue();
+                    if (m.isControllerOfType(7))  volume     = m.getControllerValue();
+                }
+            }
+            using MidiTriggeredFakePlugin::processBlock;
+        };
+        Scene s;
+        auto* t = s.tm->addTrack({}, false);
+        t->setMidiTrack(true);
+        t->setSynthEnabled(false);
+        auto* clip = t->addMidiClip(0.0, 4.0);
+        auto& seq = clip->getSequence();
+        seq.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0.0);
+        seq.addEvent(juce::MidiMessage::noteOff(1, 60), 0.4);
+        seq.addEvent(juce::MidiMessage::pitchWheel(1, 16000), 0.5);
+        seq.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0.5);
+        seq.addEvent(juce::MidiMessage::controllerEvent(1, 11, 20), 0.5);
+        seq.updateMatchedPairs();
+        auto plugin = std::make_unique<StatePlugin>();
+        auto* p = plugin.get();
+        t->getPluginChain().addPlugin(std::move(plugin));
+        s.start();
+        s.engine.setPosition(0.0);
+        s.engine.play();
+        runBlocks(s.engine, (int) (0.6 * kSR / kBlock) + 1);
+        expectEquals(p->bend, 16000, "bend reached the plug-in");
+        expectEquals(p->pedal, 127, "pedal reached the plug-in");
+        s.engine.stop();
+        runBlocks(s.engine, 4);
+        s.engine.setPosition(0.0);
+        s.engine.play();
+        runBlocks(s.engine, 2);
+        expectEquals(p->bend, 8192, "bend returns to centre at the start");
+        expectEquals(p->pedal, 0, "pedal is up at the start");
+        expectEquals(p->expression, 127, "expression returns to full at the start");
+        expectEquals(p->volume, 100, "controllers the track never uses are left alone");
+        // 途中からの再生では、その位置までに指定された値のまま
+        s.engine.setPosition(1.0);
+        runBlocks(s.engine, 2);
+        expectEquals(p->bend, 16000, "seeking past the bend restores it");
+        expectEquals(p->pedal, 127, "seeking past the pedal restores it");
+        s.engine.stop();
+        runBlocks(s.engine, 2);
     }
 
     void testLiveMidiInput()

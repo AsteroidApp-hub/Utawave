@@ -58,6 +58,10 @@ public:
     std::vector<int> getMissingPluginSlots() const;
     void removeMissingPlugin(int slotIdx);
     void clearMissingPlugins();
+    // other が預かっている分を写す (トラック複製用。使用中のスロットには置かない)
+    void copyMissingPluginsFrom(const PluginChain& other);
+    // slotIdx 以降で最初の、プラグインも預かり物も無いスロット
+    int  firstFreeSlotFrom(int slotIdx) const;
 
     // ─── オーディオ処理 ───
     void prepareToPlay(double sampleRate, int blockSize);

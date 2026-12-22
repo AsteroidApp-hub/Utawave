@@ -1741,6 +1741,23 @@ static void appendMidiStateResend(juce::MidiBuffer& mb,
     // CC は (channel * 128 + ccNum) でキー化
     std::array<int, 16 * 128> lastCC;     lastCC.fill(-1);
 
+    // 位置より前に指定が無い分は初期値に戻す。これが無いと、曲の途中で上げたベンドやペダルが
+    // 頭から再生し直しても (書き出しでも) 音源に残ったまま鳴る。戻すのはこのトラックが使っている
+    // チャンネルのベンドと、トラックのどこかで使っている操作だけ (音源側の設定を勝手に変えない)
+    for (const auto& m : events)
+    {
+        const int ch = m.getChannel() - 1;
+        if (ch < 0 || ch >= 16) continue;
+        lastPitchBend[(size_t)ch] = 8192;
+        if (m.isChannelPressure()) lastChanPressure[(size_t)ch] = 0;
+        if (! m.isController()) continue;
+        const int cc = m.getControllerNumber();
+        const int def = (cc == 1 || (cc >= 64 && cc <= 69)) ? 0     // モジュレーション / ペダル類
+                      : cc == 11 ? 127                               // エクスプレッション
+                      : cc == 10 ? 64 : -1;                          // パン
+        if (def >= 0) lastCC[(size_t)(ch * 128 + cc)] = def;
+    }
+
     for (const auto& m : events)
     {
         if (m.getTimeStamp() >= posStart) break;

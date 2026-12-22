@@ -331,6 +331,23 @@ private:
 
     void testLatencyChangeNotification()
     {
+        beginTest("missing plug-ins are copied to a duplicated chain; free slot search skips them");
+        {
+            PluginChain src, dst;
+            juce::XmlElement x("Plugin");
+            x.setAttribute("name", "Gone");
+            src.setMissingPlugin(1, x);
+            src.setMissingPlugin(3, x);
+            dst.insertPluginAt(3, std::make_unique<ChainFakePluginBase>());
+            dst.copyMissingPluginsFrom(src);
+            expect(dst.getMissingPlugin(1) != nullptr
+                   && dst.getMissingPlugin(1)->getStringAttribute("name") == "Gone", "missing plug-in copied");
+            expect(dst.getMissingPlugin(3) == nullptr, "an occupied slot keeps its plug-in");
+            expectEquals(dst.firstFreeSlotFrom(0), 0);
+            expectEquals(dst.firstFreeSlotFrom(1), 2, "skips the kept slot");
+            expectEquals(dst.firstFreeSlotFrom(3), 4, "skips the loaded slot");
+        }
+
         beginTest("setLatencySamples reaches onLatencyChanged on the message thread");
         PluginChain chain;
         auto plugin = std::make_unique<ChainFakePluginBase>();

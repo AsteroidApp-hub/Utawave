@@ -756,7 +756,10 @@ void MainComponent::handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
 // ── Master プラグインチェーン ────────────────────────────────────────
 void MainComponent::addPluginToMaster(int slotIdx)
 {
-    auto& knownList = pluginManager.getKnownPluginListRW();
+    flushPendingPluginRestores();   // 復元待ちのスロットを空きと見なさない
+    // メニューの番号は一覧の並びで決まる。開いている間にスキャンで一覧が増えても
+    // 選んだものと違うプラグインを挿さないよう、開いた時点の一覧で解決する
+    const auto types = pluginManager.getKnownPluginListRW().getTypes();
     auto& fmgr      = pluginManager.getFormatManager();
 
     juce::PopupMenu menu;
@@ -766,13 +769,13 @@ void MainComponent::addPluginToMaster(int slotIdx)
         menu.addSubMenu("Utawave", builtin);
         menu.addSeparator();
     }
-    juce::KnownPluginList::addToMenu(menu, knownList.getTypes(),
+    juce::KnownPluginList::addToMenu(menu, types,
                                      juce::KnownPluginList::sortByManufacturer);
 
     menu.showMenuAsync(juce::PopupMenu::Options(),
-        [this, slotIdx, &knownList, &fmgr](int result)
+        [this, safe = juce::Component::SafePointer<MainComponent>(this), slotIdx, types, &fmgr](int result)
         {
-            if (result <= 0) return;
+            if (result <= 0 || safe == nullptr) return;
 
             // 内蔵エフェクト (予約 ID 域)
             if (auto builtinInst = BuiltInFactory::createFromMenuId(result))
@@ -788,9 +791,9 @@ void MainComponent::addPluginToMaster(int slotIdx)
                 return;
             }
 
-            const int typeIdx = juce::KnownPluginList::getIndexChosenByMenu(knownList.getTypes(), result);
+            const int typeIdx = juce::KnownPluginList::getIndexChosenByMenu(types, result);
             if (typeIdx < 0) return;
-            auto desc = knownList.getTypes()[typeIdx];
+            auto desc = types[typeIdx];
 
             const double sr  = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
             const int    bs  = 512;
@@ -854,7 +857,8 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
     auto* track = trackManager.getTrack(trackIdx);
     if (!track) return;
 
-    auto& knownList = pluginManager.getKnownPluginListRW();
+    flushPendingPluginRestores();   // 復元待ちのスロットを空きと見なさない
+    const auto types = pluginManager.getKnownPluginListRW().getTypes();   // (理由は addPluginToMaster)
     auto& fmgr      = pluginManager.getFormatManager();
 
     juce::PopupMenu menu;
@@ -865,13 +869,13 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
         menu.addSubMenu("Utawave", builtin);
         menu.addSeparator();
     }
-    juce::KnownPluginList::addToMenu(menu, knownList.getTypes(),
+    juce::KnownPluginList::addToMenu(menu, types,
                                      juce::KnownPluginList::sortByManufacturer);
 
     menu.showMenuAsync(juce::PopupMenu::Options(),
-        [this, trackIdx, slotIdx, &knownList, &fmgr](int result)
+        [this, safe = juce::Component::SafePointer<MainComponent>(this), trackIdx, slotIdx, types, &fmgr](int result)
         {
-            if (result <= 0) return;
+            if (result <= 0 || safe == nullptr) return;
 
             // 内蔵エフェクト (予約 ID 域)
             if (auto builtinInst = BuiltInFactory::createFromMenuId(result))
@@ -890,9 +894,9 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
                 return;
             }
 
-            const int typeIdx = juce::KnownPluginList::getIndexChosenByMenu(knownList.getTypes(), result);
+            const int typeIdx = juce::KnownPluginList::getIndexChosenByMenu(types, result);
             if (typeIdx < 0) return;
-            auto desc = knownList.getTypes()[typeIdx];
+            auto desc = types[typeIdx];
 
             const double sr  = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
             const int    bs  = 512;

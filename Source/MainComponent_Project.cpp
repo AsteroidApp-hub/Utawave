@@ -832,7 +832,7 @@ bool MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlug
         missingPluginsAtLoad.push_back({ d.track != nullptr ? d.track->getName() : juce::String(), d.name });
         if (d.xml == nullptr) return;
         ++chainRestoreQuiet;   // 開いた直後の状態なので未保存の変更扱いにしない
-        chain->setMissingPlugin(d.slotIndex, *d.xml);
+        chain->setMissingPlugin(chain->firstFreeSlotFrom(d.slotIndex), *d.xml);
         juce::Component::SafePointer<MainComponent> sq(this);
         juce::MessageManager::callAsync([sq] { if (sq.getComponent() != nullptr) --sq->chainRestoreQuiet; });
     };
@@ -857,8 +857,10 @@ bool MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlug
     // してはならず、カウンタで抑止する。対の decrement を callAsync で積む (FIFO なので
     // チップ再構築の markProjectDirty より必ず後に走る = 窓が閉じる)
     ++chainRestoreQuiet;
-    chain->insertPluginAt(d.slotIndex, std::move(instance));
-    if (d.bypassed) chain->setBypassed(d.slotIndex, true);
+    // 復元を待つ間にそのスロットへ別のプラグインが来ていたら、置き換えずに次の空きへ入れる
+    const int slot = chain->firstFreeSlotFrom(d.slotIndex);
+    chain->insertPluginAt(slot, std::move(instance));
+    if (d.bypassed) chain->setBypassed(slot, true);
     juce::Component::SafePointer<MainComponent> safe(this);
     juce::MessageManager::callAsync([safe]
     {

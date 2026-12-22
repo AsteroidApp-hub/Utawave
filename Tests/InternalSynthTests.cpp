@@ -61,6 +61,7 @@ public:
         testVelocityScaling();
         testNoteOffReleaseReturnsToIdle();
         testPitchWheelFrequency();
+        testVoiceStealing();
         testPitchWheelClamp();
         testSampleRateIndependence();
         testMidiEventPath();
@@ -189,6 +190,23 @@ public:
     }
 
     // ── pw14 の範囲外はクランプ (jlimit 0..16383) ──
+    // 同時に鳴らせる 16 音を超えたら、最も古い音から順に譲る (直前に押した音を消さない)
+    void testVoiceStealing()
+    {
+        beginTest("voice stealing takes the oldest note, not the newest");
+        InternalSynth s;
+        s.prepareToPlay(48000.0, 512);
+        s.setWaveform(0);
+        for (int i = 0; i < 16; ++i) s.noteOn(20 + i, 0.0f);   // 無音の 16 音で埋める
+        s.noteOn(69, 1.0f);
+        s.noteOn(70, 0.0f);   // もう 1 音: 69 ではなく古い音を奪う
+        juce::AudioBuffer<float> b(1, 2048);
+        b.clear();
+        juce::MidiBuffer none;
+        s.processBlock(b, none);
+        expect(b.getMagnitude(0, b.getNumSamples()) > 0.2f, "the 17th note still sounds after the 18th");
+    }
+
     void testPitchWheelClamp()
     {
         beginTest("pitch wheel: out-of-range pw14 clamps to the +-2 semitone extremes");
