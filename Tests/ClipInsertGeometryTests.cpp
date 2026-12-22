@@ -32,6 +32,7 @@ public:
     void runTest() override
     {
         testNoOverlap();
+        testClampToSpans();
         testCovered();
         testLeftCut();
         testRightCut();
@@ -57,6 +58,20 @@ public:
             expect(p.rightFadeIn <= p.rightDuration * 0.5 + 1e-9, what);
             expect(approxEq(p.rightFadeIn, p.insFadeOut), what);
         }
+    }
+
+    void testClampToSpans()
+    {
+        beginTest("clampToSpans: a take range never reaches past the take itself");
+        double a = 0.0, b = 10.0;
+        clampToSpans(a, b, { { 3.0, 5.0 }, { 6.0, 7.0 } });
+        expect(approxEq(a, 3.0) && approxEq(b, 7.0), "narrowed to the material");
+        a = 3.5; b = 4.0;
+        clampToSpans(a, b, { { 3.0, 5.0 } });
+        expect(approxEq(a, 3.5) && approxEq(b, 4.0), "inside the take is unchanged");
+        a = 1.0; b = 2.0;
+        clampToSpans(a, b, {});
+        expect(approxEq(a, 1.0) && approxEq(b, 2.0), "no material: unchanged");
     }
 
     void testNoOverlap()

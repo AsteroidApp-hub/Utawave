@@ -27,7 +27,7 @@ namespace PitchEngine
                      juce::AudioFormatManager& fmt,
                      double semitones,
                      int outputBits = 32,
-                     std::function<void(double)> onProgress = {});
+                     std::function<bool(double)> onProgress = {});   // false を返すと中止
 
     // ピッチ (semitones) と尺 (timeRatio 倍) を同時に変える版 (テスト可能・I/O 無し)。
     // output は round(入力長 × timeRatio) サンプルになる。

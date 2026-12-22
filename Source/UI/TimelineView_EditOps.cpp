@@ -8,6 +8,7 @@
 #include "../AppColours.h"
 #include "../Tracks/MidiClip.h"
 #include "../Edit/SilenceDetector.h"
+#include "../Edit/ClipMixdown.h"
 #include "TextImageCache.h"
 #include <set>
 #include <map>
@@ -26,6 +27,15 @@ void TimelineView::consolidateSelectedClips()
     Lane*  lane  = all.front().lane;
     for (auto& r : all)
         if (r.track != track || r.lane != lane) return;
+    // 重なりの前後関係を再生と合わせるため、レーンの並び順にする (選んだ順ではなく)
+    auto laneIndex = [lane](AudioClip* c)
+    {
+        size_t i = 0;
+        while (i < lane->clips.size() && lane->clips[i].get() != c) ++i;
+        return i;
+    };
+    std::sort(all.begin(), all.end(), [&](const ClipRef& a, const ClipRef& b)
+              { return laneIndex(a.clip) < laneIndex(b.clip); });
 
     auto fail = [](const juce::String& message)
     {
@@ -73,44 +83,9 @@ void TimelineView::consolidateSelectedClips()
         return fail(tr(u8"結合する範囲が長すぎて、メモリが足りませんでした。結合するクリップを減らしてください。"));
     }
     mixBuf.clear();
-    for (size_t ci = 0; ci < all.size(); ++ci)
-    {
-        auto* clip = all[ci].clip;
-        auto* rd   = readers[ci].get();
-        const double clipDur = clip->getDuration();
-        const int destStart  = juce::roundToInt((clip->getStartPosition() - minStart) * sr);
-        const int numSamps   = juce::jmin(juce::roundToInt(clipDur * sr), mixBuf.getNumSamples() - destStart);
-        if (numSamps <= 0) continue;
-
-        // 少しずつ読む (長いクリップを丸ごと読むと、もう 1 本ぶん巨大なバッファが要る)
-        constexpr int kChunk = 65536;
-        juce::AudioBuffer<float> tmp(juce::jmin(2, (int) rd->numChannels), juce::jmin(kChunk, numSamps));
-        const juce::int64 srcStart = (juce::int64) std::llround(clip->getFileOffset() * sr);
-
-        const double fIn  = clip->getFadeInSecs();
-        const double fOut = clip->getFadeOutSecs();
-        const bool hasEnv = clip->hasGainEnvelope();
-        float g0 = clip->getGain();
-        for (int base = 0; base < numSamps; base += kChunk)
-        {
-            const int len = juce::jmin(kChunk, numSamps - base);
-            rd->read(&tmp, 0, len, srcStart + base, true, true);
-            for (int j = 0; j < len; ++j)
-            {
-                const int i = base + j;
-                const double pos = (double) i / sr;
-                if (hasEnv && (i % 16) == 0)
-                    g0 = clip->getGain() * juce::Decibels::decibelsToGain(clip->getEnvelopeDBAt(pos), -60.0f);
-                float g = g0;
-                if (fIn > 0.0 && pos < fIn)
-                    g *= AudioClip::applyFadeCurve((float) (pos / fIn), clip->getFadeInCurve());
-                if (fOut > 0.0 && pos > clipDur - fOut)
-                    g *= AudioClip::applyFadeCurve((float) ((clipDur - pos) / fOut), clip->getFadeOutCurve());
-                for (int ch = 0; ch < numCh; ++ch)
-                    mixBuf.addSample(ch, destStart + i, tmp.getSample(juce::jmin(ch, tmp.getNumChannels() - 1), j) * g);
-            }
-        }
-    }
+    std::vector<AudioClip*> ordered;
+    for (auto& r : all) ordered.push_back(r.clip);
+    ClipMixdown::mix(ordered, readers, sr, minStart, mixBuf);
     readers.clear();
 
     // プロジェクトの Audio フォルダへ書く (外に置くと、プロジェクトを移した時に音が出なくなる)

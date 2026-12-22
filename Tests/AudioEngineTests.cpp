@@ -24,6 +24,7 @@
 #include "../Source/Tracks/AudioClip.h"
 #include "../Source/VST/PluginChain.h"
 #include "../Source/Recording/RecordingManager.h"
+#include "../Source/Edit/ClipMixdown.h"
 
 namespace
 {
@@ -529,6 +530,36 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             m.add(two, 0.0, 2.0, 0.0);   // 左側を覆う
             expectWithinAbsoluteError(m.range(2.1, 2.9).getStart(), 0.5f, 0.002f, "before the drop");
             expectWithinAbsoluteError(m.range(3.1, 4.9).getEnd(), 0.05f, 0.002f, "drop stays at 3 s");
+        }
+
+        beginTest("consolidate mixes overlapping clips exactly as they play");
+        {
+            Mix m;
+            auto sine = tempDir.getChildFile("ovs.wav");
+            expect(writeMonoSineWav(sine, (int) (kSR * 6.0), 330.0), "source write");
+            auto* c = m.add(sine, 0.0, 5.0, 0.5, 1.0);
+            c->getGainPointsRW() = { { 0.0, 0.0f }, { 5.0, -12.0f } };
+            m.add(two, 2.0, 0.5, 0.0, 0.010);
+            m.add(sine, 3.5, 0.5, 0.0, 0.010);
+            m.add(two, 4.97, 1.0, 0.0, 0.030)->setGain(0.5f);
+            m.s.start();
+            juce::AudioBuffer<float> played;
+            m.s.engine.renderOfflineRange(0.0, 6.0, played);
+
+            std::vector<AudioClip*> clips;
+            std::vector<std::unique_ptr<juce::AudioFormatReader>> readers;
+            for (auto& cp : m.t->getLane(0)->clips)
+            {
+                clips.push_back(cp.get());
+                readers.emplace_back(m.s.fmt.createReaderFor(cp->getFile()));
+            }
+            juce::AudioBuffer<float> mixed(1, (int) (kSR * 6.0));
+            mixed.clear();
+            ClipMixdown::mix(clips, readers, kSR, 0.0, mixed);
+            float worst = 0.0f;
+            for (int i = 0; i < juce::jmin(played.getNumSamples(), mixed.getNumSamples()); ++i)
+                worst = juce::jmax(worst, std::abs(played.getSample(0, i) - mixed.getSample(0, i)));
+            expect(worst < 0.003f, "worst difference " + juce::String(worst, 5));
         }
     }
 

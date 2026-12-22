@@ -202,9 +202,14 @@ bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio,
                     [&](const std::function<bool(double)>& prog)
                     {
                         return PitchEngine::processFile(source, newFile, fmt, semitones, 32,
-                                                        [&prog](double p) { prog(p); });
+                                                        prog);
                     });
-                if (! ok) { newFile.deleteFile(); showStretchError(tr(u8"ピッチシフト処理に失敗しました。")); return false; }
+                if (! ok)
+                {
+                    newFile.deleteFile();
+                    if (! stretchJobCancelled) showStretchError(tr(u8"ピッチシフト処理に失敗しました。"));
+                    return false;
+                }
             }
         }
     }

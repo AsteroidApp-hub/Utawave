@@ -665,27 +665,20 @@ void TimelineView::pasteAtPlayhead(Track* preferredTrack)
         Track* targetTrack = nullptr;
         Lane*  targetLane  = nullptr;
         // 1) preferredTrack（選択中トラック）が指定されていればそこへ
-        if (preferredTrack && !preferredTrack->isClickTrack() && !preferredTrack->isMidiTrack())
+        if (preferredTrack && trackManager.indexOf(preferredTrack) >= 0
+            && !preferredTrack->isClickTrack() && !preferredTrack->isMidiTrack())
         {
-            for (int i = 0; i < trackManager.getTrackCount(); ++i)
-                if (trackManager.getTrack(i) == preferredTrack)
-                {
-                    targetTrack = preferredTrack;
-                    targetLane  = preferredTrack->getLane(0);
-                    break;
-                }
+            targetTrack = preferredTrack;
+            targetLane  = preferredTrack->getLane(0);
         }
         // 2) 元のトラックが残っていればそこへ（クリックトラック除外）
-        if (!targetTrack && e.sourceTrack && !e.sourceTrack->isClickTrack())
+        // (削除済みで解放されているかもしれないので、中を見る前に今もあるか確かめる)
+        if (!targetTrack && e.sourceTrack && trackManager.indexOf(e.sourceTrack) >= 0
+            && !e.sourceTrack->isClickTrack())
         {
-            for (int i = 0; i < trackManager.getTrackCount(); ++i)
-                if (trackManager.getTrack(i) == e.sourceTrack)
-                {
-                    targetTrack = e.sourceTrack;
-                    targetLane  = e.sourceTrack->getLane(
-                        e.sourceLaneIdx < e.sourceTrack->getLaneCount() ? e.sourceLaneIdx : 0);
-                    break;
-                }
+            targetTrack = e.sourceTrack;
+            targetLane  = e.sourceTrack->getLane(
+                e.sourceLaneIdx < e.sourceTrack->getLaneCount() ? e.sourceLaneIdx : 0);
         }
         // 3) フォールバック: 最初のオーディオトラック（クリックトラック除外）
         if (!targetTrack)
@@ -1032,6 +1025,15 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
             && cp->getEndPosition()   > t1 + 0.001)
             srcs.push_back(cp.get());
     if (srcs.empty()) return false;
+
+    // 範囲がテイクより広い時は、テイクのある所までに狭める。範囲のまま Lane 0 を消すと、
+    // テイクの無い部分の元の歌まで消えて無音になる
+    {
+        std::vector<std::pair<double, double>> spans;
+        for (auto* c : srcs) spans.push_back({ c->getStartPosition(), c->getEndPosition() });
+        ClipInsertGeometry::clampToSpans(t1, t2, spans);
+        if (t2 <= t1 + 0.001) return false;
+    }
 
     // 全変更を 1 つの Undo 単位に束ねるためレーン全体のスナップショットを取る
     std::vector<EditActions::LaneSnapshotAction::ClipSnap> beforeSnap;

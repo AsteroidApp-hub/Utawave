@@ -503,7 +503,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                     {
                         ok = PitchEngine::processFile(inFile, outFile, formatManager,
                                                       semitones, 32,
-                            [this](double p) { setProgress(p); });
+                            [this](double p) { setProgress(p); return ! threadShouldExit(); });
                     }
                     bool ok { false };
                 private:

@@ -463,6 +463,14 @@ public:
                    "file output ~622.25 Hz, got " + juce::String(f, 2));
         }
 
+        // 進捗コールバックが false (キャンセル) → 途中でやめ、ファイルを残さない
+        const auto cancelled = dir.getChildFile("cancelled.wav");
+        int calls = 0;
+        expect(! PitchEngine::processFile(inFile, cancelled, fmt, 6.0, 32,
+                                          [&calls](double) { ++calls; return false; }), "cancel -> false");
+        expect(calls == 1, "stops at the first callback");
+        expect(! cancelled.existsAsFile(), "no file left");
+
         expect(! PitchEngine::processFile(dir.getChildFile("missing.wav"),
                                           outFile, fmt, 6.0, 32),
                "missing input -> false");

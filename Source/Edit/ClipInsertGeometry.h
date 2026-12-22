@@ -3,6 +3,7 @@
 #pragma once
 
 #include <vector>
+#include <utility>
 #include <algorithm>
 
 // ============================================================================
@@ -111,6 +112,16 @@ namespace ClipInsertGeometry
         }
 
         return p;
+    }
+
+    // 範囲 [t1, t2] を、素材のある所 (spans の左端〜右端) に狭める
+    inline void clampToSpans(double& t1, double& t2, const std::vector<std::pair<double, double>>& spans)
+    {
+        if (spans.empty()) return;
+        double lo = spans.front().first, hi = spans.front().second;
+        for (const auto& s : spans) { lo = std::min(lo, s.first); hi = std::max(hi, s.second); }
+        t1 = std::max(t1, lo);
+        t2 = std::min(t2, hi);
     }
 
     // 分割の「右部分」が引き継ぐゲインエンベロープ。元クリップ (クリップ先頭=0 のローカル秒) の

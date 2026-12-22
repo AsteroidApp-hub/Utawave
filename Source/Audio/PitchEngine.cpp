@@ -39,7 +39,7 @@ namespace PitchEngine
                                 juce::AudioFormatManager& fmt,
                                 double semitones,
                                 int outputBits,
-                                std::function<void(double)> onProgress)
+                                std::function<bool(double)> onProgress)
     {
         std::unique_ptr<juce::AudioFormatReader> reader(fmt.createReaderFor(inputFile));
         if (! reader || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
@@ -56,8 +56,7 @@ namespace PitchEngine
 
         juce::AudioBuffer<float> outBuf;
         if (! shiftBuffer(inBuf, sampleRate, semitones, outBuf,
-                          [&onProgress](double p)
-                          { if (onProgress) onProgress(p); return true; }))
+                          onProgress))
             return false;
 
         // 途中まで書いたファイルが完成品として使われ続けないよう、書き終えてから正式な名前にする
@@ -171,7 +170,7 @@ namespace PitchEngine
                      juce::AudioFormatManager& fmt,
                      double semitones,
                      int outputBits,
-                     std::function<void(double)> onProgress)
+                     std::function<bool(double)> onProgress)
     {
         try
         {
