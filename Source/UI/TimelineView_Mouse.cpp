@@ -688,11 +688,12 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
             if (dB >= 0.0f) return juce::jlimit(0.0f, 1.0f, dB / 12.0f);
             return juce::jlimit(-1.0f, 0.0f, dB / 60.0f);
         };
+        const float baseDB = juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f);
         int hitIndex = -1;
         for (size_t i = 0; i < pts.size(); ++i)
         {
             int px = cx2 + (int)(pts[i].time * bps_ * pixelsPerBeat);
-            int py = clipMidY2 - (int)(dbToNormY(pts[i].dB) * halfH2);
+            int py = clipMidY2 - (int)(dbToNormY(baseDB + pts[i].dB) * halfH2);
             if (std::abs(e.x - px) <= kHandleHitPx && std::abs(e.y - py) <= kHandleHitPx) { hitIndex = (int)i; break; }
         }
 
@@ -735,11 +736,9 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
 
             double timeInClip = juce::jlimit(0.0, ref.clip->getDuration(),
                                               dragStartSecs - ref.clip->getStartPosition());
-            // 現在のラインの位置にあわせて dB を決定（クリックYは無視）
-            float dB = pts.empty()
-                       ? juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f)
-                       : ref.clip->getEnvelopeDBAt(timeInClip);
-            dB = juce::jlimit(-12.0f, 12.0f, dB);
+            // 現在のラインの上に置く（クリックYは無視）。ポイントの値はクリップゲインに掛かる
+            // 増減なので、最初の 1 点は 0 dB = 足しただけでは音量が変わらない
+            const float dB = ref.clip->getEnvelopeDBAt(timeInClip);
             size_t insertAt = 0;
             while (insertAt < pts.size() && pts[insertAt].time < timeInClip) ++insertAt;
             pts.insert(pts.begin() + insertAt, GainPoint { timeInClip, dB });
@@ -1258,7 +1257,9 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
             float dB = (norm >= 0.0f) ? (norm * 12.0f) : (norm * 60.0f);
 
             pts[draggedGainPointIdx].time = timeInClip;
-            pts[draggedGainPointIdx].dB   = dB;
+            // 線は「クリップゲイン + ポイント」の高さで描いているので、ポイントにはその差を入れる
+            pts[draggedGainPointIdx].dB   = juce::jlimit(-60.0f, 60.0f,
+                dB - juce::Decibels::gainToDecibels(selectedClip.clip->getGain(), -60.0f));
 
             // 時間順を維持: 隣接ポイントとの順序が崩れたら入れ替え
             while (draggedGainPointIdx > 0

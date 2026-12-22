@@ -287,21 +287,22 @@ void BuiltInEQEditor::paint(juce::Graphics& g)
 void BuiltInEQEditor::mouseDown(const juce::MouseEvent& e)
 {
     dragNode = hitTestNode(e.position);
-    if (dragNode >= 0) mouseDrag(e);
+    if (dragNode >= 0) dragOffset = nodePos(nodes[(size_t) dragNode]) - e.position;
 }
 
 void BuiltInEQEditor::mouseDrag(const juce::MouseEvent& e)
 {
     if (dragNode < 0) return;
     const auto& nd = nodes[(size_t) dragNode];
+    const auto pos = e.position + dragOffset;
 
     const auto& fi = eq.getParamInfo(nd.freqParam);
-    eq.setP(nd.freqParam, juce::jlimit(fi.minV, fi.maxV, (float) xToFreq(e.position.x)));
+    eq.setP(nd.freqParam, juce::jlimit(fi.minV, fi.maxV, (float) xToFreq(pos.x)));
 
     if (nd.gainParam >= 0)
     {
         const auto& gi = eq.getParamInfo(nd.gainParam);
-        eq.setP(nd.gainParam, juce::jlimit(gi.minV, gi.maxV, (float) yToGain(e.position.y)));
+        eq.setP(nd.gainParam, juce::jlimit(gi.minV, gi.maxV, (float) yToGain(pos.y)));
     }
     presetBox.setSelectedId(0, juce::dontSendNotification);   // 手動操作 = プリセット非選択
     curveDirty = true;

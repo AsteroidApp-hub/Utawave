@@ -131,10 +131,11 @@ TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX,
             return juce::jlimit(-1.0f, 0.0f, dB / 60.0f);
         };
         const auto& pts = ref.clip->getGainPoints();
+        const float baseDB = juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f);
         for (size_t i = 0; i < pts.size(); ++i)
         {
             int px = cx + (int)(pts[i].time * bps * pixelsPerBeat);
-            int py = clipMidY - (int)(dbToNorm(pts[i].dB) * halfH);
+            int py = clipMidY - (int)(dbToNorm(baseDB + pts[i].dB) * halfH);
             if (std::abs(mouseX - px) <= kHandleHitPx && std::abs(mouseY - py) <= kHandleHitPx)
                 return DragMode::GainPoint;
         }
@@ -653,13 +654,13 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
         }
         else
         {
-            // エンベロープ折れ線
+            // エンベロープ折れ線 (実際に聞こえる音量 = クリップゲイン + ポイント)
             int prevX = clipRect.getX();
-            int prevY = dbToY(pts.front().dB);
+            int prevY = dbToY(baseDB + pts.front().dB);
             for (size_t i = 0; i < pts.size(); ++i)
             {
                 int x = juce::jlimit(clipRect.getX(), clipRect.getRight(), timeToX(pts[i].time));
-                int y = dbToY(pts[i].dB);
+                int y = dbToY(baseDB + pts[i].dB);
                 if (i == 0)
                 {
                     g.drawLine((float)clipRect.getX(), (float)y, (float)x, (float)y, 1.5f);
@@ -676,7 +677,7 @@ void TimelineView::drawClip(juce::Graphics& g, AudioClip& clip,
             for (auto& p : pts)
             {
                 int x = juce::jlimit(clipRect.getX(), clipRect.getRight(), timeToX(p.time));
-                int y = dbToY(p.dB);
+                int y = dbToY(baseDB + p.dB);
                 g.fillEllipse((float)(x - 4), (float)(y - 4), 8.0f, 8.0f);
             }
         }

@@ -893,7 +893,7 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                             {
                                 GainPoint p;
                                 p.time = timeAttr(pe, "time", 0.0);
-                                p.dB   = (float) num(pe, "dB", 0.0, -144.0, 24.0);
+                                p.dB   = (float) num(pe, "dB", 0.0, -144.0, 60.0);
                                 pts.push_back(p);
                             }
                         }

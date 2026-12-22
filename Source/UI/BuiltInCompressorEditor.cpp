@@ -52,6 +52,7 @@ private:
     juce::TextButton autoBtn;
     int   dragMode { -1 };
     float dragMakeup { 0.0f };
+    juce::Point<float> dragOffset;   // 掴んだ所とノード中心の差 (クリックしただけで値を動かさない)
     float smIn { -100.0f }, smOut { -100.0f };
 
     juce::Rectangle<float> curveArea(juce::Rectangle<float> a) const { return a.withTrimmedLeft((int) kMetersW).reduced(8.0f); }
@@ -183,7 +184,7 @@ private:
         if (juce::jmin(dA, dB) > 22.0f) { dragMode = -1; return; }
         dragMode = (dB < dA) ? 1 : 0;
         dragMakeup = comp.currentMakeupDb();
-        onGraphMouseDrag(e);
+        dragOffset = (dragMode == 1 ? b : a) - e.position;
     }
 
     void onGraphMouseUp(const juce::MouseEvent&) override { dragMode = -1; }
@@ -196,7 +197,7 @@ private:
         {
             const float thr = comp.getP(BuiltInCompressor::ThresholdDb);
             const float over = juce::jmax(1.0f, -thr);
-            const float yOut = outFromY(c, e.position.y);
+            const float yOut = outFromY(c, e.position.y + dragOffset.y);
             const float slope = juce::jlimit(0.0f, 0.95f, (dragMakeup - yOut) / over);
             const float ratio = 1.0f / (1.0f - slope);
             const auto& pi = comp.getParamInfo(BuiltInCompressor::Ratio);
@@ -205,7 +206,7 @@ private:
         else
         {
             const auto& pi = comp.getParamInfo(BuiltInCompressor::ThresholdDb);
-            comp.setP(BuiltInCompressor::ThresholdDb, juce::jlimit(pi.minV, pi.maxV, inFromX(c, e.position.x)));
+            comp.setP(BuiltInCompressor::ThresholdDb, juce::jlimit(pi.minV, pi.maxV, inFromX(c, e.position.x + dragOffset.x)));
         }
         clearPresetSelection();
         repaint(graph);

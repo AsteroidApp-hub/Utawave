@@ -34,6 +34,7 @@ private:
 
     BuiltInGate& gate;
     int   dragMode { -1 };       // 0 = threshold, 1 = range
+    juce::Point<float> dragOffset;   // 掴んだ所とノード中心の差 (クリックしただけで値を動かさない)
     float smIn { -100.0f };
     float openGlow { 0.0f };     // 0..1 の開放グロー (平滑化)
 
@@ -189,7 +190,7 @@ private:
         const float dBot = e.position.getDistanceFrom(bot);
         if (juce::jmin(dTop, dBot) > 22.0f) { dragMode = -1; return; }
         dragMode = (dBot < dTop) ? 1 : 0;
-        onGraphMouseDrag(e);
+        dragOffset = (dragMode == 1 ? bot : top) - e.position;
     }
 
     void onGraphMouseUp(const juce::MouseEvent&) override { dragMode = -1; }
@@ -201,14 +202,14 @@ private:
         if (dragMode == 1)
         {
             const float thr = gate.getP(BuiltInGate::ThresholdDb);
-            const float out = outFromY(c, e.position.y);
+            const float out = outFromY(c, e.position.y + dragOffset.y);
             const auto& pi = gate.getParamInfo(BuiltInGate::RangeDb);
             gate.setP(BuiltInGate::RangeDb, juce::jlimit(pi.minV, pi.maxV, thr - out));
         }
         else
         {
             const auto& pi = gate.getParamInfo(BuiltInGate::ThresholdDb);
-            gate.setP(BuiltInGate::ThresholdDb, juce::jlimit(pi.minV, pi.maxV, inFromX(c, e.position.x)));
+            gate.setP(BuiltInGate::ThresholdDb, juce::jlimit(pi.minV, pi.maxV, inFromX(c, e.position.x + dragOffset.x)));
         }
         clearPresetSelection();
         repaint(graph);

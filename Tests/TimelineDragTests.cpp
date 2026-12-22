@@ -15,6 +15,7 @@
 #include "../Source/UI/TrackSelection.h"
 #include "../Source/Tracks/TrackManager.h"
 #include "../Source/Tracks/MidiClip.h"
+#include "../Source/Audio/builtin/BuiltInEQ.h"
 
 namespace
 {
@@ -98,6 +99,72 @@ public:
         testPitchFileNames();
         testDoubleClickMakesBarClip();
         testPrimaryAfterClick();
+        testGainPointKeepsLevel();
+        testEqNodeClick();
+    }
+
+    // 音量を下げたクリップの線にポイントを足しても音量は変わらない。ドラッグした高さ = 聞こえる音量
+    void testGainPointKeepsLevel()
+    {
+        beginTest("adding a volume point does not change the level; dragging sets the level under the mouse");
+        Scene s(1);
+        AppSettings as;
+        as.showClipGain = true;
+        as.playheadFollowsSelection = false;
+        s.tv.setAppSettings(as);
+        auto* c = s.add(0, 0.0, 4.0);
+        const float gain = juce::Decibels::decibelsToGain(-20.0f);
+        c->setGain(gain);
+        auto level = [&](double t) { return juce::Decibels::gainToDecibels(c->getGain()) + c->getEnvelopeDBAt(t); };
+
+        const int   mainH = s.tm.getTrack(0)->getMainHeight();
+        const float top   = s.y(0) - (float) (mainH * 7 / 10);
+        const float midY  = top + (float) mainH * 0.5f;
+        s.comp.mouseDown(s.ev({ s.x(2.0), midY }));
+        s.comp.mouseUp(s.ev({ s.x(2.0), midY }));
+        expectEquals((int) c->getGainPoints().size(), 1, "point added");
+        expectWithinAbsoluteError(level(2.0), -20.0f, 0.01f, "level unchanged");
+        if (c->getGainPoints().size() != 1) return;
+
+        // 線の上 (-20 dB の高さ) にあるポイントを掴んで中央 (0 dB) へ
+        const float yAt20 = midY + (float) ((mainH - 4) / 2) * 20.0f / 60.0f;
+        s.drag({ s.x(2.0), yAt20 }, { s.x(2.0), midY });
+        expectEquals((int) c->getGainPoints().size(), 1, "grabbed, not added");
+        expectWithinAbsoluteError(level(2.0), 0.0f, 2.0f, "level follows the mouse");
+        s.undo.undo();
+        expectWithinAbsoluteError(level(2.0), -20.0f, 0.01f, "undo restores the level");
+        s.undo.undo();
+        expect(c->getGainPoints().empty(), "undo removes the point");
+        expectWithinAbsoluteError(c->getGain(), gain, 1.0e-6f, "clip gain untouched");
+    }
+
+    // 内蔵 EQ のノードの端をクリックしただけでは値が動かない
+    void testEqNodeClick()
+    {
+        beginTest("clicking an EQ node without moving does not change the EQ");
+        BuiltInEQ eq;
+        eq.prepareToPlay(48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(eq.createEditor());
+        juce::Component& comp = *ed;
+        const float before = eq.getP(BuiltInEQ::MidHz);
+        // MidHz のノード中心 (ゲイン 0 dB = グラフの縦中央) から 5px ずらして掴む
+        const juce::Rectangle<int> graph = ed->getLocalBounds().withTrimmedTop(34).reduced(12);
+        const float cx = (float) (graph.getX() + std::log(before / 20.0) / std::log(1000.0) * graph.getWidth());
+        auto ev = [&](juce::Point<float> p)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p,
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, ed.get(), ed.get(), juce::Time::getCurrentTime(), p,
+                                    juce::Time::getCurrentTime(), 1, false);
+        };
+        const juce::Point<float> p { cx + 5.0f, (float) graph.getCentreY() + 5.0f };
+        comp.mouseDown(ev(p));
+        comp.mouseDrag(ev(p));
+        expectWithinAbsoluteError(eq.getP(BuiltInEQ::MidHz), before, before * 0.001f, "frequency unchanged");
+        expectWithinAbsoluteError(eq.getP(BuiltInEQ::MidDb), 0.0f, 0.01f, "gain unchanged");
+        comp.mouseDrag(ev(p.translated(0.0f, -60.0f)));
+        expect(eq.getP(BuiltInEQ::MidDb) > 3.0f, "dragging still works");
+        comp.mouseUp(ev(p));
     }
 
     // Cmd+クリックで選択を外した後、ショートカットの対象 (主選択) が選択中のトラックになる
