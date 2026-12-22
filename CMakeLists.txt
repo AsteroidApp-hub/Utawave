@@ -599,6 +599,54 @@ if(UTAWAVE_BUILD_TESTS)
         lame_static
     )
 
+    # ── 画面を通したテスト (UtawaveFlowTests) ──
+    # 本物のメイン画面を組み立てて、新規作成 → 録音 → 保存 → 開く 等の一連の流れを動かす。
+    # 本体のソース一覧をそのまま使う (起動処理 Main.cpp と、機器を開く AudioDeviceSettings.cpp だけ除き、
+    # 機器は仮のもの Tests/Flow/FlowDevice.cpp に差し替える)。使い方は Tests/Flow/FlowMain.cpp 冒頭
+    juce_add_console_app(UtawaveFlowTests PRODUCT_NAME "UtawaveFlowTests")
+    juce_generate_juce_header(UtawaveFlowTests)
+    get_target_property(_flow_app_sources Utawave SOURCES)
+    list(FILTER _flow_app_sources INCLUDE REGEX "Source/.*\\.(cpp|mm)")
+    list(FILTER _flow_app_sources EXCLUDE REGEX "Source/(Main|Audio/AudioDeviceSettings)\\.cpp")
+    target_sources(UtawaveFlowTests PRIVATE
+        Tests/Flow/FlowMain.cpp
+        Tests/Flow/FlowDevice.cpp
+        Tests/Flow/FlowTests.cpp
+        ${_flow_app_sources}
+    )
+    target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)
+    target_compile_definitions(UtawaveFlowTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_PLUGINHOST_AU=0
+        ${UTAWAVE_ARA_DEFS}
+        $<$<PLATFORM_ID:Darwin>:JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1>
+        JUCE_APPLICATION_NAME_STRING="UtawaveFlowTests"
+        JUCE_APPLICATION_VERSION_STRING="0.1.0"
+        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0
+    )
+    if(MSVC)
+        target_compile_options(UtawaveFlowTests PRIVATE /utf-8 /wd4819)
+        target_compile_definitions(UtawaveFlowTests PRIVATE NOMINMAX=1 _USE_MATH_DEFINES=1)
+    endif()
+    target_link_libraries(UtawaveFlowTests PRIVATE
+        juce::juce_audio_basics
+        juce::juce_audio_devices
+        juce::juce_audio_formats
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_core
+        juce::juce_data_structures
+        juce::juce_events
+        juce::juce_graphics
+        juce::juce_gui_basics
+        juce::juce_gui_extra
+        juce::juce_recommended_config_flags
+        lame_static
+    )
+
     # ── キー変更 CLI ツール (開発用) ──
     # 自社製ピッチシフト (pitchcore) で単発変換する。品質チューニング時の聴き比べ素材
     # 生成と、ライブラリ単体配布時の使用例を兼ねる。

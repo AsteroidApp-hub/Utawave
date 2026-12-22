@@ -38,12 +38,18 @@ jobs:
       - name: Configure (Debug + ASan/UBSan)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DUTAWAVE_SANITIZE=address,undefined -DUTAWAVE_BUILD_FUZZ=ON
 
-      - name: Build UtawaveTests + UtawaveFuzz + UtawaveBench
-        run: cmake --build build --target UtawaveTests UtawaveFuzz UtawaveBench -j 4
+      - name: Build UtawaveTests + UtawaveFlowTests + UtawaveFuzz + UtawaveBench
+        run: cmake --build build --target UtawaveTests UtawaveFlowTests UtawaveFuzz UtawaveBench -j 4
 
       - name: Run UtawaveTests
         run: |
           T=$(find build -type f -perm -u+x -name UtawaveTests | head -1)
+          "$T"
+
+      # 本物のメイン画面で 新規作成 → 録音 → 保存 → 開く 等を通す (機器は仮のもの・ホームは一時フォルダ)
+      - name: Run UtawaveFlowTests
+        run: |
+          T=$(find build -type f -perm -u+x -name UtawaveFlowTests | head -1)
           "$T"
 
       # 計測ツールを小さなプロジェクトで一通り動かす (数字は見ない)。ツール自体が壊れていないことと、
@@ -95,12 +101,17 @@ jobs:
       - name: Configure (Debug + TSan)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DUTAWAVE_SANITIZE=thread
 
-      - name: Build UtawaveTests
-        run: cmake --build build --target UtawaveTests -j 4
+      - name: Build UtawaveTests + UtawaveFlowTests
+        run: cmake --build build --target UtawaveTests UtawaveFlowTests -j 4
 
       - name: Run UtawaveTests
         run: |
           T=$(find build -type f -perm -u+x -name UtawaveTests | head -1)
+          "$T"
+
+      - name: Run UtawaveFlowTests
+        run: |
+          T=$(find build -type f -perm -u+x -name UtawaveFlowTests | head -1)
           "$T"
 
   windows:
@@ -121,13 +132,22 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 
-      - name: Build UtawaveTests (Debug)
-        run: cmake --build build --target UtawaveTests --config Debug -- /m
+      - name: Build UtawaveTests + UtawaveFlowTests (Debug)
+        run: cmake --build build --target UtawaveTests UtawaveFlowTests --config Debug -- /m
 
       - name: Run UtawaveTests
         shell: pwsh
         run: |
           & "build\UtawaveTests_artefacts\Debug\UtawaveTests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # 設定と書類のフォルダを差し替えられない OS なので、使い捨てのこの環境でだけ許可する
+      - name: Run UtawaveFlowTests
+        shell: pwsh
+        env:
+          UTAWAVE_FLOW_REAL_HOME: "1"
+        run: |
+          & "build\UtawaveFlowTests_artefacts\Debug\UtawaveFlowTests.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # アプリ本体も MSVC でコンパイルできるか確かめる (テストは MainComponent 等の GUI を
