@@ -2298,13 +2298,15 @@ void MainComponent::showRecordingProblemIfAny()
     const auto problem = recordingMgr.getWriteProblem();
     if (problem == Problem::none) return;
 
+    // 応答の処理に nullptr を渡すと、閉じるまでここで止まり、その間も 20Hz の見張りが
+    // 録音停止を呼び直して案内が重なり続ける。空の処理を渡してすぐ戻る
     juce::AlertWindow::showAsync(juce::MessageBoxOptions()
         .withIconType(juce::MessageBoxIconType::WarningIcon)
         .withTitle(tr(u8"録音データに問題があります"))
         .withMessage(problem == Problem::diskError
             ? tr(u8"録音データをディスクに書き込めませんでした。\nディスクの空き容量と接続を確認してください。\n\n書き込めたところまでは残しています。")
             : tr(u8"ディスクへの書き込みが間に合わず、録音の一部が欠けた可能性があります。\n録音した音を確認してください。"))
-        .withButton("OK", 0), nullptr);
+        .withButton("OK", 0), [](int) {});
 }
 
 // 20Hz タイマーから呼ぶ: 録音の書き込み失敗と、オーディオ機器の停止/切り替わりを見張る
@@ -2346,7 +2348,7 @@ void MainComponent::checkAudioHealth()
         .withMessage(event == DeviceWatchdog::Event::changed
             ? tr(u8"録音中にオーディオ機器が切り替わったため、録音を停止しました。\nここまでの録音は残しています。")
             : tr(u8"オーディオ機器からの応答がなくなったため、停止しました。\n機器の接続とオーディオ設定を確認してください。"))
-        .withButton("OK", 0), nullptr);
+        .withButton("OK", 0), [](int) {});
 }
 
 void MainComponent::stopRecording(bool takesOnly)

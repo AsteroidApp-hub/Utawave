@@ -11,7 +11,9 @@
 #include "../../Source/Project/BackupManager.h"
 #include "../../Source/Project/RecentProjects.h"
 #if JUCE_MAC
- #include <sys/stat.h>   // chmod (保存に失敗する状態を作る)
+ #include <sys/resource.h>   // setrlimit (ディスクに書けない状態を作る)
+ #include <sys/stat.h>       // chmod (保存に失敗する状態を作る)
+ #include <csignal>
 #endif
 
 // ── MainComponent の非公開メンバーを読むための窓口 ──
@@ -820,6 +822,7 @@ struct FlowLoopRecording : FlowTest
         beginTest("each round becomes a take, the last one is on the main lane");
         app.timeline().getRuler().onSetLoopRange(0.5, 1.3);
         app.toolbar().onLoopToggle(true);
+        app.toolbar().onPreRollChanged(1.0);   // 助走から録るので、録音ファイルの準備の遅れに左右されない
         app.seek(0.5);
         app.pressRecord();
         expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 2 && app.pos() > 0.9; }), "looped twice");
@@ -1157,6 +1160,40 @@ struct FlowFailures : FlowTest
     }
 };
 static FlowFailures flowFailures;
+
+#if JUCE_MAC
+// ── 録音中にディスクへ書けなくなった時 ──
+struct FlowDiskFull : FlowTest
+{
+    FlowDiskFull() : FlowTest("disk full") {}
+    void runTest() override
+    {
+        App app;
+        create(app, projectPath("Full"));
+        auto* t = recordedTrack(app, 0.4);
+        app.arm(t);
+
+        beginTest("the disk stops accepting data while recording: stops, tells once, keeps what was written");
+        app.seek(1.0);
+        rlimit old {};
+        getrlimit(RLIMIT_FSIZE, &old);
+        signal(SIGXFSZ, SIG_IGN);
+        answering({ { "録音データに問題があります", "OK", [&] { pump(1500); } } }, [&]   // しばらく放置しても増えない
+        {
+            auto small = old;
+            small.rlim_cur = 400 * 1024;   // 1 ファイルがこれを超えると書き込みが失敗する (約 2 秒ぶん)
+            setrlimit(RLIMIT_FSIZE, &small);
+            app.pressRecord();
+        });
+        setrlimit(RLIMIT_FSIZE, &old);
+        expect(! app.recording() && ! app.playing(), "stopped");
+        expectEquals(clipCount(t, 0), 2, "what was written is kept, once");
+        app.pressUndo();
+        expectEquals(clipCount(t, 0), 1, "one undo removes it");
+    }
+};
+static FlowDiskFull flowDiskFull;
+#endif
 
 // ── 再生・録音中のプロジェクトの切り替え ──
 struct FlowSwitch : FlowTest
