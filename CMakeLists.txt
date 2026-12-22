@@ -546,6 +546,14 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/PianoRollLaneTests.cpp
         Tests/TimelineDragTests.cpp
         ${UTAWAVE_TIMELINE_SOURCES}
+        Tests/TrackHeaderTests.cpp
+        Source/UI/TrackHeaderPanel.cpp
+        Source/UI/TrackHeaderView.cpp
+        Source/UI/TrackHeaderView_Interaction.cpp
+        $<$<PLATFORM_ID:Windows>:Source/Audio/AppAudioCapture_win.cpp>
+        $<$<NOT:$<PLATFORM_ID:Windows>>:Source/Audio/AppAudioCapture_stub.cpp>
+        Tests/DeviceChangeTests.cpp
+        Source/Audio/StreamMirrorOutput.cpp
         Tests/RenderGoldenTests.cpp
         Tests/AraTests.cpp
         ${UTAWAVE_HEADLESS_SOURCES}
