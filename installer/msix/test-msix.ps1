@@ -81,9 +81,10 @@ try {
     # ── パッケージの中から見た動き ──
     # 一時フォルダ: ヘルプはここへ写してブラウザで開くので、外から見えないと開けない
     # レジストリ  : プラグインの認証や設定
+    # -PreventBreakaway が無いと、子プロセスの reg.exe がパッケージの外で動いて確認にならない
     $probe = Join-Path $env:TEMP 'utawave-probe.txt'
     Remove-Item $probe -ErrorAction SilentlyContinue
-    Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId Utawave -Command 'cmd.exe' `
+    Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId Utawave -PreventBreakaway -Command 'cmd.exe' `
         -Args "/c echo probe> `"$probe`" & reg add HKCU\Software\UtawaveProbe /f"
     Start-Sleep 5
     Check (Test-Path $probe) '一時フォルダに書いたファイルが外から見える (ヘルプを開くのに必要)'
