@@ -476,8 +476,7 @@ void TimelineView::copySelectedClips()
                 // フォーカスレーンが無効/隠れている時は再生するレーン
                 int playLaneIdx = track->getPlayLaneIndex();
                 const int fl = selectionFocusLaneIdx;
-                const bool visible = fl == 0 || (fl > 0 && ! track->isLanesCollapsed());
-                if (fl >= 0 && fl < track->getLaneCount() && visible) playLaneIdx = fl;
+                if (fl == 0 || (fl > 0 && fl < track->getVisibleLaneCount())) playLaneIdx = fl;
                 copyLane(track, playLaneIdx);
             }
         }
@@ -858,10 +857,9 @@ std::vector<std::pair<int, int>> TimelineView::getSelectionLaneRows() const
     {
         auto* tr = trackManager.getTrack(t);
         if (!tr) continue;
-        if (tr->getTotalHeight() <= 0) continue;   // 閉じたフォルダ配下 (非表示行) は対象外
-        // 可視行のみ: 折りたたみ中は Lane 0 だけ (隠れているテイクレーンは対象にしない)
-        const bool expanded = !tr->isLanesCollapsed() && tr->getLaneCount() > 1;
-        const int lastLane  = expanded ? tr->getLaneCount() - 1 : 0;
+        // 見えている行だけ (閉じたフォルダの中のトラックと、閉じたテイクリストのレーンは対象外)
+        const int lastLane = tr->getVisibleLaneCount() - 1;
+        if (lastLane < 0) continue;
         const int from = (t == tA) ? juce::jmin(lA, lastLane) : 0;
         const int to   = (t == tB) ? juce::jmin(lB, lastLane) : lastLane;
         for (int l = from; l <= to; ++l)
@@ -896,28 +894,14 @@ bool TimelineView::laneRowAtY(int relY, int& trackIdx, int& laneIdx) const
         // 末尾より下 → 最後の「可視」トラック (高さ 0 = 閉じたフォルダ配下は飛ばす) の
         // 最終可視レーンへクランプ
         t = count - 1;
-        while (t > 0 && trackManager.getTrack(t)
-               && trackManager.getTrack(t)->getTotalHeight() <= 0)
-            --t;
-        auto* tr = trackManager.getTrack(t);
+        while (t > 0 && trackManager.getTrack(t)->getVisibleLaneCount() <= 0) --t;
         trackIdx = t;
-        laneIdx  = (tr && !tr->isLanesCollapsed() && tr->getLaneCount() > 1)
-                   ? tr->getLaneCount() - 1 : 0;
+        laneIdx  = juce::jmax(0, trackManager.getTrack(t)->getVisibleLaneCount() - 1);
         return true;
     }
 
-    auto* tr = trackManager.getTrack(t);
-    int l = 0;
-    if (tr && !tr->isLanesCollapsed() && tr->getLaneCount() > 1)
-    {
-        const int yInTrack = relY - trackManager.getTrackY(t);
-        const int mainH    = tr->getMainHeight();
-        if (yInTrack >= mainH)
-            l = juce::jmin(1 + (yInTrack - mainH) / tr->getLaneHeight(),
-                           tr->getLaneCount() - 1);
-    }
     trackIdx = t;
-    laneIdx  = l;
+    laneIdx  = trackManager.getTrack(t)->getLaneAtY(relY - trackManager.getTrackY(t));
     return true;
 }
 
@@ -1475,9 +1459,8 @@ void TimelineView::selectAllClips()
         // 見えているクリップだけを選ぶ (範囲選択と同じく見たまま)。閉じたフォルダの中の
         // トラックと、折りたたんで隠しているテイクレーンは除く (Cmd+A → Delete で見えない
         // テイクまで消えていた)
-        if (track == nullptr || track->getTotalHeight() <= 0) continue;
-        const int visibleLanes = (track->isLanesCollapsed() ? 1 : track->getLaneCount());
-        for (int li = 0; li < juce::jmin(visibleLanes, track->getLaneCount()); ++li)
+        if (track == nullptr) continue;
+        for (int li = 0; li < juce::jmin(track->getVisibleLaneCount(), track->getLaneCount()); ++li)
         {
             auto* lane = track->getLane(li);
             if (!lane) continue;
@@ -1627,18 +1610,12 @@ void TimelineView::scrollByTracks(int steps)
     {
         auto* t = trackManager.getTrack(i);
         if (t == nullptr) continue;
-        if (t->getTotalHeight() <= 0) continue;           // 閉じたフォルダ配下は境界を作らない
-        bounds.push_back(y);                              // トラック先頭 (メイン部)
-        const int laneCount = t->getLaneCount();
-        if (! t->isLanesCollapsed() && laneCount > 1)     // テイクリスト展開中
+        // 見えている行の先頭 (閉じたフォルダの中は 0 行 = 境界を作らない)
+        for (int l = 0; l < t->getVisibleLaneCount(); ++l)
         {
-            int ly = y + t->getMainHeight();
-            for (int l = 1; l < laneCount; ++l)           // 各テイクレーン先頭
-            {
-                if (ly > maxScroll) break;                // 範囲外 (下端余白に入る分) は maxScroll で代表
-                bounds.push_back(ly);
-                ly += t->getLaneHeight();
-            }
+            const int ly = y + t->getLaneTop(l);
+            if (l > 0 && ly > maxScroll) break;           // 範囲外 (下端余白に入る分) は maxScroll で代表
+            bounds.push_back(ly);
         }
         y += t->getTotalHeight();
     }

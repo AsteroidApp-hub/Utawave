@@ -137,6 +137,15 @@ public:
     void setCustomLaneHeight(int h) { customLaneHeight = juce::jlimit(laneMinHeight, laneMaxHeight, h); }
     int  getTotalHeight()     const;
 
+    // 行の並び (上から Lane 0 = メイン部、テイクレーン 1, 2, ...)。描画とクリック判定は必ずこれを使う。
+    // 見えている行の数: 閉じたフォルダの中 = 0、テイクリストを閉じている = 1、開いている = 全レーン
+    int  getVisibleLaneCount() const;
+    // トラックの上端から見たレーンの上端 / 高さ (見えないトラックの高さは 0)
+    int  getLaneTop(int lane)       const { return lane <= 0 ? 0 : getMainHeight() + (lane - 1) * getLaneHeight(); }
+    int  getLaneRowHeight(int lane) const { return isHiddenByFolder() ? 0 : lane <= 0 ? getMainHeight() : getLaneHeight(); }
+    // トラックの上端からの y にあるレーン (見えている行の範囲に収める)
+    int  getLaneAtY(int yInTrack)   const;
+
     // Lanes
     int         getLaneCount() const { return (int)lanes.size(); }
     Lane*       getLane(int i)       { return lanes[(size_t)i].get(); }

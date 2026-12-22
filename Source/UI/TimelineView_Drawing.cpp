@@ -38,11 +38,8 @@ TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX,
     int cw = juce::jmax(4, (int)(ref.clip->getDuration() * bps * pixelsPerBeat));
 
     // クリップ上端の Y を計算してチップ領域を検出
-    auto area     = getContentArea();
-    int trackTop  = area.getY() + trackManager.getTrackY(ref.trackIdx) - scrollY;
-    int lTop      = trackTop + (ref.laneIdx == 0 ? 0
-                    : ref.track->getMainHeight() + (ref.laneIdx - 1) * ref.track->getLaneHeight());
-    int clipTopY  = lTop + 1;
+    const auto row       = laneRow(ref.trackIdx, ref.laneIdx);
+    const int  clipTopY  = row.top + 1;
 
     // クリップ上部 12px がフェードチップヒットエリア
     if (mouseY >= clipTopY && mouseY < clipTopY + 12)
@@ -89,9 +86,7 @@ TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX,
 
     // 下側の角 = タイムストレッチ (左右端のリサイズ域の下部・上部はフェード三角と対になる)
     {
-        const int bottomY = lTop + (ref.laneIdx == 0
-                                    ? juce::jmin(ref.track->getMainHeight(), ref.track->getTotalHeight())
-                                    : ref.track->getLaneHeight()) - 2;
+        const int bottomY = row.bottom() - 2;
         // ARA 適用中はファイルを差し替える伸縮を出さない (キー変更と同じ。差し替えると ARA の修正が外れる)
         if (timeStretchEnabled && ! ref.clip->getAra().isActive() && cw >= 24 && bottomY - clipTopY >= 24
             && mouseY >= bottomY - kStretchHitPx && mouseY <= bottomY + 1)
@@ -109,9 +104,7 @@ TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX,
     }
 
     // 左下ゲインウィジェット（常時）
-    int clipBottomY = lTop + (ref.laneIdx == 0
-                              ? juce::jmin(ref.track->getMainHeight(), ref.track->getTotalHeight())
-                              : ref.track->getLaneHeight()) - 2;
+    const int clipBottomY = row.bottom() - 2;
     if (cw >= 70 && (clipBottomY - clipTopY) >= 30)
     {
         juce::Rectangle<int> gWidget { cx + 4, clipBottomY - 13, 56, 12 };
@@ -1319,10 +1312,7 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
     // 縦範囲は可視コンテンツ上端〜最終トラック下端 (トラックの無い余白には引かない)。
     if (!barLineXs.empty() || !gridLineXs.empty())
     {
-        const int lastIdx = trackCount - 1;
-        const int tracksBottom = area.getY()
-                               + trackManager.getTrackY(lastIdx)
-                               + trackManager.getTrack(lastIdx)->getTotalHeight() - scrollY;
+        const int tracksBottom = area.getY() + trackManager.getTotalHeight() - scrollY;
         const float gy0 = (float) area.getY();
         const float gy1 = (float) juce::jmin(area.getBottom(), tracksBottom);
         if (gy1 > gy0)
@@ -1338,9 +1328,10 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
     for (int ti = 0; ti < trackCount; ++ti)
     {
         auto* track    = trackManager.getTrack(ti);
-        int   trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-        int   trackH   = track->getTotalHeight();
-        int   trackBot = trackTop + trackH;
+        const auto trackSpan = trackRow(ti);
+        const int  trackTop  = trackSpan.top;
+        const int  trackH    = trackSpan.height;
+        const int  trackBot  = trackSpan.bottom();
 
         // 閉じたフォルダ配下 (高さ 0) は行ごと非表示 (レーン高で描かない)
         if (trackH <= 0) continue;
@@ -1398,21 +1389,12 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
             g.fillRect(trackBounds);
         }
 
-        // ── レーンごとに描画（非等分: Lane0=defaultHeight, Lane1以降=laneHeight）──
-        const int laneCount    = track->getLaneCount();
-        const bool collapsed   = track->isLanesCollapsed();
-        // 折りたたみ時は Lane 0 のみ、全高を使って描画
-        const int visibleLanes = collapsed ? 1 : laneCount;
-
-        const int trackMainH = track->getMainHeight();
-        const int trackLaneH = track->getLaneHeight();
+        // ── レーンごとに描画 ──
+        const int visibleLanes = track->getVisibleLaneCount();
         for (int li = 0; li < visibleLanes; ++li)
         {
-            int thisLaneTop = trackTop + (li == 0 ? 0
-                              : trackMainH + (li - 1) * trackLaneH);
-            int thisLaneH   = (collapsed)       ? trackH
-                            : (li == 0)         ? juce::jmin(trackMainH, trackH)
-                                                : trackLaneH;
+            const int thisLaneTop = trackTop + track->getLaneTop(li);
+            const int thisLaneH   = track->getLaneRowHeight(li);
 
             juce::Rectangle<int> laneBounds {
                 area.getX(), thisLaneTop,
@@ -1580,7 +1562,7 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
                 const double bps     = bpm / 60.0;
                 const double xfadeSecs = appSettings.crossfadeDuration;
                 const int laneTop    = trackTop;
-                const int laneH      = collapsed ? trackH : juce::jmin(track->getMainHeight(), trackH);
+                const int laneH      = track->getLaneRowHeight(0);
 
                 g.saveState();
                 g.reduceClipRegion(area.getX(), laneTop, area.getWidth(), laneH);
@@ -1674,40 +1656,18 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
             bool focused = (selectionFocusTrackIdx >= 0 && selectionFocusLaneIdx >= 0
                             && selectionFocusTrackIdx < trackManager.getTrackCount());
 
-            // 行 (トラック, 可視レーン) の縦位置と高さ (drawTrackRows と同じ式)
-            auto rowYH = [&](int t, int l, int& y, int& h)
-            {
-                auto* tr = trackManager.getTrack(t);
-                if (!tr) { y = area.getY(); h = 0; return; }
-                const int trackTop = area.getY() + trackManager.getTrackY(t) - scrollY;
-                // 閉じたフォルダ配下 (高さ 0) は行なし
-                if (tr->getTotalHeight() <= 0) { y = trackTop; h = 0; return; }
-                if (l == 0)
-                {
-                    y = trackTop;
-                    h = tr->isLanesCollapsed() ? tr->getTotalHeight() : tr->getMainHeight();
-                }
-                else
-                {
-                    y = trackTop + tr->getMainHeight() + (l - 1) * tr->getLaneHeight();
-                    h = tr->getLaneHeight();
-                }
-            };
-
             const auto selRows = getSelectionLaneRows();
             if (selRows.size() > 1)
             {
-                int y0 = 0, h0 = 0, y1 = 0, h1 = 0;
-                rowYH(selRows.front().first, selRows.front().second, y0, h0);
-                rowYH(selRows.back().first,  selRows.back().second,  y1, h1);
-                yStart  = y0;
-                yHeight = (y1 + h1) - y0;
+                yStart  = laneRow(selRows.front().first, selRows.front().second).top;
+                yHeight = laneRow(selRows.back().first,  selRows.back().second).bottom() - yStart;
                 focused = true;   // 行スパン選択も強調 alpha で塗る
             }
             else if (focused)
             {
-                rowYH(selectionFocusTrackIdx, juce::jmax(0, selectionFocusLaneIdx),
-                      yStart, yHeight);
+                const auto row = laneRow(selectionFocusTrackIdx, juce::jmax(0, selectionFocusLaneIdx));
+                yStart  = row.top;
+                yHeight = row.height;
             }
             float alphaFill = loopActiveTV ? 0.20f : 0.13f;
             g.setColour(juce::Colour(0xff5a8aaa).withAlpha(focused ? alphaFill * 1.4f : alphaFill));
@@ -1722,32 +1682,30 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
     if (swipeActive)
     {
         const int ti = trackManager.indexOf(swipeTrack);
-        if (ti >= 0 && swipeTrack->getTotalHeight() > 0 && !swipeTrack->isLanesCollapsed())
+        if (ti >= 0 && swipeTrack->getVisibleLaneCount() > 1)
         {
             double t1 = 0.0, t2 = 0.0;
             swipeRange(t1, t2);
             const int x1 = (int) positionToX(t1);
             const int x2 = juce::jmax(x1 + 1, (int) positionToX(t2));
-            const int trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-            const int mainH    = swipeTrack->getMainHeight();
-            const int laneH    = swipeTrack->getLaneHeight();
-            const int laneY    = trackTop + mainH + (swipeLaneIdx - 1) * laneH;
+            const auto from = laneRow(ti, swipeLaneIdx);   // 採用元のテイク
+            const auto to   = laneRow(ti, 0);              // 採用先
             const auto swipeCol = juce::Colour(0xffffa040);
 
             g.setColour(swipeCol.withAlpha(0.30f));
-            g.fillRect(x1, laneY, x2 - x1, laneH);
+            g.fillRect(x1, from.top, x2 - x1, from.height);
             g.setColour(swipeCol.withAlpha(0.9f));
-            g.drawRect(x1, laneY, x2 - x1, laneH, 1);
+            g.drawRect(x1, from.top, x2 - x1, from.height, 1);
 
             g.setColour(swipeCol.withAlpha(0.10f));
-            g.fillRect(x1, trackTop, x2 - x1, mainH);
+            g.fillRect(x1, to.top, x2 - x1, to.height);
             g.setColour(swipeCol.withAlpha(0.6f));
-            g.drawRect(x1, trackTop, x2 - x1, mainH, 1);
+            g.drawRect(x1, to.top, x2 - x1, to.height, 1);
         }
     }
 
     if (stretchActive)
-        drawStretchPreview(g, area);
+        drawStretchPreview(g);
 
     // ── プレイヘッドライン（全トラックを貫通） ──
     float phx = (float)positionToX(playheadSecs);
@@ -1760,7 +1718,7 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
 
 // タイムストレッチのドラッグ中プレビュー: 元クリップ位置を暗く覆い、新しい尺の矩形へ
 // 現在の波形をそのまま引き伸ばして描く (実際のレンダーは離した時に 1 回だけ)。
-void TimelineView::drawStretchPreview(juce::Graphics& g, juce::Rectangle<int> area)
+void TimelineView::drawStretchPreview(juce::Graphics& g)
 {
     if (!stretchRef.valid() || !clipStillExists(stretchRef.clip)) return;
     const int ti = trackManager.indexOf(stretchRef.track);
@@ -1768,20 +1726,15 @@ void TimelineView::drawStretchPreview(juce::Graphics& g, juce::Rectangle<int> ar
     auto* track = stretchRef.track;
     auto* clip  = stretchRef.clip;
 
-    const int trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-    const int laneY = trackTop + (stretchRef.laneIdx == 0 ? 0
-                      : track->getMainHeight() + (stretchRef.laneIdx - 1) * track->getLaneHeight());
-    const int laneH = stretchRef.laneIdx == 0
-                      ? juce::jmin(track->getMainHeight(), track->getTotalHeight())
-                      : track->getLaneHeight();
+    const auto row = laneRow(ti, stretchRef.laneIdx);
 
     const double newDur   = stretchSpanDur * stretchPreviewRatio;
     const double newStart = stretchAnchorEnd ? juce::jmax(0.0, stretchOrigEnd - newDur) : stretchOrigStart;
 
     const int ox1 = (int) positionToX(stretchOrigStart), ox2 = (int) positionToX(stretchOrigEnd);
     const int nx1 = (int) positionToX(newStart),        nx2 = (int) positionToX(newStart + newDur);
-    const juce::Rectangle<int> oldRect { ox1, laneY + 1, juce::jmax(1, ox2 - ox1), laneH - 2 };
-    const juce::Rectangle<int> newRect { nx1, laneY + 1, juce::jmax(1, nx2 - nx1), laneH - 2 };
+    const juce::Rectangle<int> oldRect { ox1, row.top + 1, juce::jmax(1, ox2 - ox1), row.height - 2 };
+    const juce::Rectangle<int> newRect { nx1, row.top + 1, juce::jmax(1, nx2 - nx1), row.height - 2 };
     const auto col = juce::Colour(0xffffa040);
 
     g.setColour(AppColours::trackBg.withAlpha(0.85f));

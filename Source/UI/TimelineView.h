@@ -688,6 +688,18 @@ private:
     void resetVerticalZoom();                     // 波形振幅を既定値へリセット
     void scrollByTracks(int steps);               // steps>0 = 下(後ろ) / <0 = 上(前)へ N トラック
 
+    // 画面上の行の位置 (この部品の座標)。見えない行 (閉じたフォルダの中) は高さ 0 = どの y も含まない
+    struct RowSpan
+    {
+        int  top { 0 }, height { 0 };
+        int  bottom() const        { return top + height; }
+        bool contains(int y) const { return y >= top && y < bottom(); }
+    };
+    RowSpan trackRow(int trackIdx) const;                 // トラック全体 (テイクレーン込み)
+    RowSpan laneRow(int trackIdx, int laneIdx) const;     // 1 レーン
+    // 画面の y にある行。どの行の上でもなければ false (端へ寄せる laneRowAtY とは別)
+    bool rowUnder(int y, int& trackIdx, int& laneIdx) const;
+
     // コンテンツ域相対 y (スクロール込み) から (トラック, 可視レーン) 行を推定する。
     // トラック域の外は端の行へクランプ (上 = 先頭トラック Lane 0 / 下 = 末尾トラックの
     // 最終可視レーン)。トラックが 1 本も無ければ false。範囲選択の縦ドラッグで使う。
@@ -813,7 +825,7 @@ private:
     void handleAraMenuResult(const ClipRef& rcRef, int result,
                              const std::vector<std::pair<juce::String, juce::String>>& choices);
     void renderAraClips(const std::vector<ClipRef>& targets);
-    void drawStretchPreview(juce::Graphics& g, juce::Rectangle<int> area);
+    void drawStretchPreview(juce::Graphics& g);
     void finishSwipeComp();
     void swipeRange(double& t1, double& t2) const;
     juce::Point<int> rubberBandStart;

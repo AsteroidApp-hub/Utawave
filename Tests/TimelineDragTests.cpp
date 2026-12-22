@@ -99,9 +99,56 @@ public:
         testPitchFileNames();
         testDoubleClickMakesBarClip();
         testPrimaryAfterClick();
+        testClosedFolderIsNotHit();
         testGainPointKeepsLevel();
         testTempoChangeMovesRulerPlayhead();
         testEqNodeClick();
+    }
+
+    // 閉じたフォルダの中 (見えない行) のクリップは、下のトラックの位置で掴めたり選ばれたりしない
+    void testClosedFolderIsNotHit()
+    {
+        beginTest("clips inside a closed folder are never hit through the track below");
+        auto build = [this] (Scene& s, bool midiChild)
+        {
+            auto* folder = s.tm.getTrack(0);
+            auto* child  = s.tm.getTrack(1);
+            folder->setFolderTrack(true);
+            child->setFolderParent(folder);
+            if (midiChild) { child->setMidiTrack(true); child->addMidiClip(1.0, 2.0); }
+            else             s.add(1, 1.0, 2.0);
+            folder->setFolderOpen(false);
+            s.tv.refresh();
+            expectEquals(child->getTotalHeight(), 0, "the child row is hidden");
+        };
+        {
+            Scene s(3);
+            build(s, true);
+            s.add(2, 1.0, 2.0);
+            s.drag({ s.x(2.0), s.y(2) }, { s.x(4.0), s.y(2) });
+            expect(s.at(2, 3.0) != nullptr, "the visible audio clip is the one that moves");
+            expectWithinAbsoluteError(s.tm.getTrack(1)->getMidiClip(0)->getStartPosition(), 1.0, 1.0e-6,
+                                      "the hidden MIDI clip stays");
+        }
+        {
+            Scene s(3);
+            build(s, true);
+            s.comp.mouseDoubleClick(s.ev({ s.x(6.2), s.y(2) }));
+            expectEquals(s.tm.getTrack(1)->getMidiClipCount(), 1, "no new clip in the hidden MIDI track");
+        }
+        {
+            Scene s(3);
+            build(s, false);
+            AppSettings as;
+            as.toolMode = ToolMode::Click;      // 何もない所からのドラッグ = 囲んで選ぶ
+            s.tv.setAppSettings(as);
+            s.add(2, 1.0, 2.0);
+            // フォルダの行から下のトラックまでを囲む (間に見えない行がある)
+            s.drag({ s.x(0.5), s.y(0) }, { s.x(4.0), s.y(2) });
+            s.tv.deleteSelectedClips();
+            expectEquals((int) s.clips(2).size(), 0, "the visible clip was selected and deleted");
+            expectEquals((int) s.clips(1).size(), 1, "the hidden clip was not selected");
+        }
     }
 
     // 音量を下げたクリップの線にポイントを足しても音量は変わらない。ドラッグした高さ = 聞こえる音量

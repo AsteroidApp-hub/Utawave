@@ -260,15 +260,21 @@ AudioClip* Track::addClipToLane0(const juce::File& file, double startPos, double
 
 int Track::getTotalHeight() const
 {
-    // 閉じたフォルダ配下のトラックは行ごと非表示 (高さ 0)。TrackManager の
-    // getTrackY / trackAtY / getTotalHeight とヘッダ/タイムラインのレイアウトが
-    // すべてこの値を積算するため、ここで 0 を返すだけで全域が追従する。
-    if (isHiddenByFolder())
-        return 0;
-    // メイン部 + レーン部（独立にリサイズ可能）
-    int mainH = getMainHeight();
-    if (lanesCollapsed || (int)lanes.size() <= 1)
-        return mainH;
-    int laneH = getLaneHeight();
-    return mainH + ((int)lanes.size() - 1) * laneH;
+    // メイン部 + 見えているテイクレーン。閉じたフォルダ配下は 0 (行ごと非表示) で、TrackManager の
+    // getTrackY / trackAtY / getTotalHeight とヘッダ/タイムラインのレイアウトは全てこの値を積算する。
+    const int visible = getVisibleLaneCount();
+    return visible <= 0 ? 0 : getLaneTop(visible - 1) + getLaneRowHeight(visible - 1);
+}
+
+int Track::getVisibleLaneCount() const
+{
+    if (isHiddenByFolder()) return 0;
+    return lanesCollapsed ? 1 : juce::jmax(1, (int) lanes.size());
+}
+
+int Track::getLaneAtY(int yInTrack) const
+{
+    const int mainH = getMainHeight();
+    if (yInTrack < mainH) return 0;
+    return juce::jlimit(0, juce::jmax(0, getVisibleLaneCount() - 1), 1 + (yInTrack - mainH) / getLaneHeight());
 }

@@ -28,10 +28,8 @@ TimelineView::MidiClipHit TimelineView::getMidiClipAt(int x, int y) const
     {
         auto* tr = trackManager.getTrack(ti);
         if (!tr || !tr->isMidiTrack()) continue;
-        const int trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-        const int mainH    = tr->getMainHeight();
-        const int trackBottom = trackTop + mainH;
-        if (y < trackTop || y >= trackBottom) continue;
+        const auto row = laneRow(ti, 0);
+        if (! row.contains(y)) continue;
         for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
         {
             auto* mc = tr->getMidiClip(ci);
@@ -41,9 +39,9 @@ TimelineView::MidiClipHit TimelineView::getMidiClipAt(int x, int y) const
                 r.clip     = mc;
                 r.track    = tr;
                 r.trackIdx = ti;
-                // ヘッダ (タイトル) 領域: クリップ上端から min(14, mainH/4) px
-                const int headerH = juce::jmin(14, mainH / 4);
-                r.isHeader = (y >= trackTop + 1 && y <= trackTop + headerH);
+                // ヘッダ (タイトル) 領域: クリップ上端から min(14, 行の高さ/4) px
+                const int headerH = juce::jmin(14, row.height / 4);
+                r.isHeader = (y >= row.top + 1 && y <= row.top + headerH);
                 // 左右端 6px = リサイズハンドル (クリップ幅が十分にあるとき)
                 const double bps2 = bpm / 60.0;
                 const int cx = (int)(mc->getStartPosition() * bps2 * pixelsPerBeat - scrollX);
@@ -63,15 +61,13 @@ TimelineView::MidiClipHit TimelineView::getMidiClipAt(int x, int y) const
 Track* TimelineView::midiTrackAtY(int y, int& outTrackIdx) const
 {
     outTrackIdx = -1;
-    auto area = getContentArea();
-    for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-    {
-        auto* tr = trackManager.getTrack(ti);
-        if (!tr || !tr->isMidiTrack()) continue;
-        const int trackTop    = area.getY() + trackManager.getTrackY(ti) - scrollY;
-        const int trackBottom = trackTop + tr->getMainHeight();
-        if (y >= trackTop && y < trackBottom) { outTrackIdx = ti; return tr; }
-    }
+    int ti = -1, li = 0;
+    if (rowUnder(y, ti, li) && li == 0)
+        if (auto* tr = trackManager.getTrack(ti); tr->isMidiTrack())
+        {
+            outTrackIdx = ti;
+            return tr;
+        }
     return nullptr;
 }
 
@@ -619,10 +615,7 @@ void TimelineView::mouseDoubleClick(const juce::MouseEvent& e)
     if (!ref.valid()) return;
 
     // クリップ上部（タイトル領域 約16px）をダブルクリック → 名前編集
-    auto area2     = getContentArea();
-    int trackTop2  = area2.getY() + trackManager.getTrackY(ref.trackIdx) - scrollY;
-    int lTop2      = trackTop2 + (ref.laneIdx == 0 ? 0
-                      : ref.track->getMainHeight() + (ref.laneIdx - 1) * ref.track->getLaneHeight());
+    const int lTop2 = laneRow(ref.trackIdx, ref.laneIdx).top;
     if (e.y >= lTop2 + 1 && e.y <= lTop2 + 16)
     {
         beginNameEditing(ref);
@@ -645,10 +638,7 @@ void TimelineView::beginNameEditing(const ClipRef& ref)
     const double bps = bpm / 60.0;
     int cx = (int)(ref.clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
     int cw = juce::jmax(40, (int)(ref.clip->getDuration() * bps * pixelsPerBeat));
-    auto area2     = getContentArea();
-    int trackTop2  = area2.getY() + trackManager.getTrackY(ref.trackIdx) - scrollY;
-    int lTop2      = trackTop2 + (ref.laneIdx == 0 ? 0
-                      : ref.track->getMainHeight() + (ref.laneIdx - 1) * ref.track->getLaneHeight());
+    const int lTop2 = laneRow(ref.trackIdx, ref.laneIdx).top;
 
     nameEditor = std::make_unique<juce::TextEditor>();
     nameEditor->setBounds(cx + 6, lTop2 + 1, juce::jmin(cw - 8, 240), 16);

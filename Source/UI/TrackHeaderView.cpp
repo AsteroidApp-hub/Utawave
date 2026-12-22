@@ -781,15 +781,14 @@ bool TrackHeaderView::isInResizeZone(const juce::MouseEvent& e) const
 bool TrackHeaderView::isInLaneResizeZone(const juce::MouseEvent& e) const
 {
     // 展開時のみ末尾レーンの下端でリサイズ可能
-    if (track.isLanesCollapsed() || track.getLaneCount() <= 1) return false;
+    if (track.getVisibleLaneCount() <= 1) return false;
     return e.y >= getHeight() - resizeZone;
 }
 
 juce::Rectangle<int> TrackHeaderView::getLaneSoloBtnRect(int laneIndex) const
 {
-    const int mainH = track.getMainHeight();
     const int laneH = track.getLaneHeight();
-    int subY = mainH + (laneIndex - 1) * laneH;
+    const int subY  = track.getLaneTop(laneIndex);
     int bW = 20, bH = 16;
     return { getWidth() - bW - 4, subY + (laneH - bH) / 2, bW, bH };
 }
@@ -805,7 +804,7 @@ juce::Rectangle<int> TrackHeaderView::getLanePromoteBtnRect(int laneIndex) const
 juce::String TrackHeaderView::getTooltip()
 {
     // 折りたたみ時はテイク行ボタンを描いていない (paint の早期 return と対称)。
-    if (track.isLanesCollapsed() || track.getLaneCount() <= 1) return {};
+    if (track.getVisibleLaneCount() <= 1) return {};
     const auto p = getMouseXYRelative();
     for (int li = 1; li < track.getLaneCount(); ++li)
     {
@@ -825,7 +824,7 @@ void TrackHeaderView::paint(juce::Graphics& g)
 {
     const int w = getWidth(), laneCount = track.getLaneCount();
     const int totalH   = getHeight();
-    const bool collapsed = track.isLanesCollapsed() || laneCount <= 1;
+    const bool collapsed = track.getVisibleLaneCount() <= 1;
     const int mainH = collapsed ? totalH : track.getMainHeight();
     const int laneH = track.getLaneHeight();
 
@@ -1049,7 +1048,7 @@ void TrackHeaderView::paint(juce::Graphics& g)
 
     for (int li = 1; li < laneCount; ++li)
     {
-        int subY = mainH + (li - 1) * laneH;
+        int subY = track.getLaneTop(li);
         int subH = laneH;
 
         g.setColour(AppColours::panelBg.darker(0.15f));
@@ -1109,8 +1108,7 @@ void TrackHeaderView::resized()
     // メイン部の高さに応じて、収まらない行のコントロールを隠す。コントロールは固定 Y に
     // 置かれるため、足りない行を出すと半端に見切れる。これで「トラック名 (M/S/R/I) の行だけ」
     // まで縮められるようにする (paint() の各行描画も同じ mainH 基準でガードする)。
-    const int  lanesForVis  = track.getLaneCount();
-    const int  mainHForVis  = (track.isLanesCollapsed() || lanesForVis <= 1)
+    const int  mainHForVis  = (track.getVisibleLaneCount() <= 1)
                                  ? getHeight() : track.getMainHeight();
     const bool showVolRow    = mainHForVis >= 44;   // Vol     (y=30..42)
     const bool showPanRevRow = mainHForVis >= 58;   // Pan/Rev (y=44..56)
@@ -1155,8 +1153,7 @@ void TrackHeaderView::resized()
     if (slotsVisible && insAreaW > 0)
     {
         const int totalH = getHeight();
-        const int laneCount = track.getLaneCount();
-        const bool collapsed = track.isLanesCollapsed() || laneCount <= 1;
+        const bool collapsed = track.getVisibleLaneCount() <= 1;
         const int mainH = collapsed ? totalH : track.getMainHeight();
         // INS パネルは圧縮しない: スロットは常に固定高 (insSlotH) で配置し、メイン部の高さに
         // 収まらないスロットは「そのままのサイズで」非表示にする (paint() も同じ基準でクリップ)。

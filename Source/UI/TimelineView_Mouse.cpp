@@ -398,23 +398,8 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
             clearAllSelections();
             dragMode = DragMode::Selection;
             // 空エリアの場合はフォーカスレーンを y 位置から推定
-            auto area = getContentArea();
-            int relY = e.y - area.getY() + scrollY;
-            int trackIdx = trackManager.trackAtY(relY);
-            int laneIdx  = 0;
-            if (trackIdx >= 0)
-            {
-                auto* tr = trackManager.getTrack(trackIdx);
-                int trackTopRel = trackManager.getTrackY(trackIdx);
-                int yInTrack = relY - trackTopRel;
-                if (!tr->isLanesCollapsed() && tr->getLaneCount() > 1)
-                {
-                    int mainH = tr->getMainHeight();
-                    if (yInTrack < mainH) laneIdx = 0;
-                    else laneIdx = 1 + (yInTrack - mainH) / tr->getLaneHeight();
-                    if (laneIdx >= tr->getLaneCount()) laneIdx = tr->getLaneCount() - 1;
-                }
-            }
+            int trackIdx = -1, laneIdx = 0;
+            rowUnder(e.y, trackIdx, laneIdx);
             selectionFocusTrackIdx    = trackIdx;
             selectionFocusLaneIdx     = laneIdx;
             selectionFocusTrackEndIdx = -1;   // 新しいドラッグはスパンを畳んで開始
@@ -670,15 +655,9 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
         auto& pts = ref.clip->getGainPointsRW();
 
         // クリップ座標
-        auto area2     = getContentArea();
-        int trackTop2  = area2.getY() + trackManager.getTrackY(ref.trackIdx) - scrollY;
-        int lTop2      = trackTop2 + (ref.laneIdx == 0 ? 0
-                          : ref.track->getMainHeight() + (ref.laneIdx - 1) * ref.track->getLaneHeight());
-        int lH2        = ref.laneIdx == 0
-                          ? juce::jmin(ref.track->getMainHeight(), ref.track->getTotalHeight())
-                          : ref.track->getLaneHeight();
-        int clipTopY2  = lTop2 + 1;
-        int clipBotY2  = lTop2 + lH2 - 2;
+        const auto row2 = laneRow(ref.trackIdx, ref.laneIdx);
+        int clipTopY2  = row2.top + 1;
+        int clipBotY2  = row2.bottom() - 2;
         int clipMidY2  = (clipTopY2 + clipBotY2) / 2;
         int halfH2     = (clipBotY2 - clipTopY2) / 2;
         int cx2        = (int)(ref.clip->getStartPosition() * bps_ * pixelsPerBeat - scrollX);
@@ -931,24 +910,13 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
         int y2 = juce::jmax(rubberBandStart.y, rubberBandEnd.y);
 
         bool primarySet = false;
-        auto area2 = getContentArea();
         for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
         {
             auto* track = trackManager.getTrack(ti);
-            int trackTop2 = area2.getY() + trackManager.getTrackY(ti) - scrollY;
-            int trackH    = track->getTotalHeight();
-            if (trackTop2 + trackH < y1 || trackTop2 > y2) continue;
-
-            int laneCount = track->getLaneCount();
-            int visible   = track->isLanesCollapsed() ? 1 : laneCount;
-            for (int li = 0; li < visible; ++li)
+            for (int li = 0; li < track->getVisibleLaneCount(); ++li)   // 閉じたフォルダの中は 0 行
             {
-                int lTop2 = trackTop2 + (li == 0 ? 0
-                            : track->getMainHeight() + (li - 1) * track->getLaneHeight());
-                int lH2 = track->isLanesCollapsed() ? trackH
-                         : (li == 0 ? juce::jmin(track->getMainHeight(), trackH)
-                                    : track->getLaneHeight());
-                if (lTop2 + lH2 < y1 || lTop2 > y2) continue;
+                const auto row = laneRow(ti, li);
+                if (row.bottom() < y1 || row.top > y2) continue;
                 auto* lane = track->getLane(li);
                 if (!lane) continue;
                 for (auto& cPtr : lane->clips)
@@ -1030,33 +998,9 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
             }
 
             // 縦方向のホバー先トラック/レーンを判定
-            auto area2 = getContentArea();
             dragHoverTrackIdx = -1;
             dragHoverLaneIdx  = 0;
-            for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-            {
-                auto* track = trackManager.getTrack(ti);
-                int trackTop2 = area2.getY() + trackManager.getTrackY(ti) - scrollY;
-                int trackH    = track->getTotalHeight();
-                if (e.y >= trackTop2 && e.y < trackTop2 + trackH)
-                {
-                    dragHoverTrackIdx = ti;
-                    int laneCount = track->getLaneCount();
-                    bool collapsed = track->isLanesCollapsed();
-                    int visible = collapsed ? 1 : laneCount;
-                    for (int li = 0; li < visible; ++li)
-                    {
-                        int lTop2 = trackTop2 + (li == 0 ? 0
-                                    : track->getMainHeight() + (li - 1) * track->getLaneHeight());
-                        int lH2 = collapsed ? trackH
-                                  : (li == 0 ? juce::jmin(track->getMainHeight(), trackH)
-                                             : track->getLaneHeight());
-                        if (e.y >= lTop2 && e.y < lTop2 + lH2)
-                        { dragHoverLaneIdx = li; break; }
-                    }
-                    break;
-                }
-            }
+            rowUnder(e.y, dragHoverTrackIdx, dragHoverLaneIdx);
             break;
         }
         case DragMode::FadeIn:
@@ -1240,17 +1184,9 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
             double timeInClip = juce::jlimit(0.0, selectedClip.clip->getDuration(),
                                               curSec - selectedClip.clip->getStartPosition());
             // Y → dB
-            auto area2     = getContentArea();
-            int trackTop2  = area2.getY() + trackManager.getTrackY(selectedClip.trackIdx) - scrollY;
-            int lTop2      = trackTop2 + (selectedClip.laneIdx == 0 ? 0
-                              : selectedClip.track->getMainHeight()
-                              + (selectedClip.laneIdx - 1) * selectedClip.track->getLaneHeight());
-            int lH2        = selectedClip.laneIdx == 0
-                              ? juce::jmin(selectedClip.track->getMainHeight(),
-                                            selectedClip.track->getTotalHeight())
-                              : selectedClip.track->getLaneHeight();
-            int clipMidY2  = lTop2 + lH2 / 2;
-            int halfH2     = (lH2 - 4) / 2;
+            const auto row2 = laneRow(selectedClip.trackIdx, selectedClip.laneIdx);
+            int clipMidY2   = row2.top + row2.height / 2;
+            int halfH2      = (row2.height - 4) / 2;
             // 縦マッピング: 上=norm+1(+12dB)、中央=0(0dB)、下=norm-1(-60dB)
             float norm = juce::jlimit(-1.0f, 1.0f,
                                        -(float)(e.y - clipMidY2) / juce::jmax(1, halfH2));
@@ -1511,37 +1447,14 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
             return pp;
         };
 
-        for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
+        // フォルダ/アプリケーション/MIDI/CLICK トラック行へは波形クリップを置けない (音が鳴らない)
+        int rowTrack = -1, rowLane = 0;
+        if (rowUnder(mouseY, rowTrack, rowLane) && canHoldAudioClips(trackManager.getTrack(rowTrack)))
         {
-            auto* track = trackManager.getTrack(ti);
-            int trackTop2 = area2.getY() + trackManager.getTrackY(ti) - scrollY;
-            int trackH    = track->getTotalHeight();
-            // フォルダ/アプリケーション/MIDI/CLICK トラック行へは波形クリップを置けない (音が鳴らない)。
-            // 非表示行 (高さ 0) は範囲に入らないので自然にスキップされる。
-            if (! canHoldAudioClips(track)) continue;
-            if (mouseY >= trackTop2 && mouseY < trackTop2 + trackH)
-            {
-                destTrack    = track;
-                destTrackIdx = ti;
-                int laneCount = track->getLaneCount();
-                bool collapsed = track->isLanesCollapsed();
-                int visible = collapsed ? 1 : laneCount;
-                for (int li = 0; li < visible; ++li)
-                {
-                    int lTop2 = trackTop2 + (li == 0 ? 0
-                                : track->getMainHeight() + (li - 1) * track->getLaneHeight());
-                    int lH2 = collapsed ? trackH
-                              : (li == 0 ? juce::jmin(track->getMainHeight(), trackH)
-                                         : track->getLaneHeight());
-                    if (mouseY >= lTop2 && mouseY < lTop2 + lH2)
-                    {
-                        destLane = track->getLane(li);
-                        destLaneIdx = li;
-                        break;
-                    }
-                }
-                break;
-            }
+            destTrackIdx = rowTrack;
+            destTrack    = trackManager.getTrack(rowTrack);
+            destLaneIdx  = rowLane;
+            destLane     = destTrack->getLane(rowLane);
         }
 
         // 全トラックより下の空き領域へドロップ → 新規トラックを作ってそこへ移す
@@ -1550,14 +1463,7 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
         if (!destTrack && selectedClip.valid() && extraSelections.empty()
             && onMoveClipToNewTrack)
         {
-            int lastBottom = area2.getY() - scrollY;
-            const int tc = trackManager.getTrackCount();
-            if (tc > 0)
-            {
-                const int li = tc - 1;
-                lastBottom = area2.getY() + trackManager.getTrackY(li) - scrollY
-                             + trackManager.getTrack(li)->getTotalHeight();
-            }
+            const int lastBottom = area2.getY() + trackManager.getTotalHeight() - scrollY;
             if (mouseY >= lastBottom)
             {
                 // 新トラックへはドロップ位置に置き、元クリップは元位置へ巻き戻してから削除させる
@@ -2340,13 +2246,8 @@ bool TimelineView::beginSwipeComp(const juce::MouseEvent& e, const ClipRef& ref)
     if (!e.mods.isLeftButtonDown() || e.mods.isShiftDown() || e.mods.isAltDown())
         return false;
 
-    const auto area = getContentArea();
-    if (!area.contains(e.x, e.y)) return false;
-    const int relY = e.y - area.getY() + scrollY;
-    const int t = trackManager.trackAtY(relY);
-    if (t < 0) return false;
-    int ti = -1, li = -1;
-    if (!laneRowAtY(relY, ti, li) || ti != t || li <= 0) return false;
+    int t = -1, li = -1;
+    if (! getContentArea().contains(e.x, e.y) || ! rowUnder(e.y, t, li) || li <= 0) return false;
 
     auto* track = trackManager.getTrack(t);
     if (track == nullptr || track->isMidiTrack() || track->isFolderTrack()

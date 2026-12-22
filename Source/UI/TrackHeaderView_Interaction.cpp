@@ -258,7 +258,7 @@ void TrackHeaderView::mouseDown(const juce::MouseEvent& e)
     }
     // 折りたたみ時 (TList OFF) はテイク行ボタンを描画していないので、ヒットテストもスキップ
     // (paint() の collapsed 早期 return と対称。見えないレーンの phantom ヒットを防ぐ)。
-    if (track.isLanesCollapsed() || track.getLaneCount() <= 1) return;
+    if (track.getVisibleLaneCount() <= 1) return;
     // ↑ (このテイクを採用) ボタン: ソロ判定より先に処理し、ヒット時は必ず return
     // (隣接する S ボタンやトラック選択/リサイズへフォールスルーさせない)。
     for (int li = 1; li < track.getLaneCount(); ++li)
@@ -522,8 +522,7 @@ int TrackHeaderView::findInsertSlotAt(juce::Point<int> localPos) const
 
     const int controlsW = controlsWidth;  // ローカルエイリアス (既存コードを最小変更)
     const int totalH = getHeight();
-    const int laneCount = track.getLaneCount();
-    const bool collapsed = track.isLanesCollapsed() || laneCount <= 1;
+    const bool collapsed = track.getVisibleLaneCount() <= 1;
     const int mainH = collapsed ? totalH : track.getMainHeight();
 
     const int frameX = controlsW + 4;

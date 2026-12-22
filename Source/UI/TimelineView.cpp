@@ -1027,61 +1027,59 @@ double TimelineView::maxPixelsPerBeat() const
     return juce::jlimit(50.0, 200000.0, w * 0.25);
 }
 
+TimelineView::RowSpan TimelineView::trackRow(int trackIdx) const
+{
+    const auto* t = trackManager.getTrack(trackIdx);
+    return { getContentArea().getY() + trackManager.getTrackY(trackIdx) - scrollY,
+             t != nullptr ? t->getTotalHeight() : 0 };
+}
+
+TimelineView::RowSpan TimelineView::laneRow(int trackIdx, int laneIdx) const
+{
+    const int top = trackRow(trackIdx).top;
+    if (const auto* t = trackManager.getTrack(trackIdx))
+        return { top + t->getLaneTop(laneIdx), t->getLaneRowHeight(laneIdx) };
+    return { top, 0 };
+}
+
+bool TimelineView::rowUnder(int y, int& trackIdx, int& laneIdx) const
+{
+    const int relY = y - getContentArea().getY() + scrollY;
+    const int t    = relY < 0 ? -1 : trackManager.trackAtY(relY);
+    if (t < 0) return false;
+    trackIdx = t;
+    laneIdx  = trackManager.getTrack(t)->getLaneAtY(relY - trackManager.getTrackY(t));
+    return true;
+}
+
 ClipRef TimelineView::getClipAt(int mouseX, int mouseY) const
 {
     auto area = getContentArea();
     if (!area.contains(mouseX, mouseY)) return {};
 
     const double bps = bpm / 60.0;
-    const int count  = trackManager.getTrackCount();
+    int ti = -1, li = -1;
+    if (! rowUnder(mouseY, ti, li)) return {};
+    const auto row   = laneRow(ti, li);
+    auto*      track = trackManager.getTrack(ti);
+    auto*      lane  = li < track->getLaneCount() ? track->getLane(li) : nullptr;
+    if (lane == nullptr || mouseY < row.top + 1 || mouseY >= row.bottom() - 1) return {};
 
-    // 後ろのトラックから（上にあるトラックを優先）
-    for (int ti = count - 1; ti >= 0; --ti)
+    // 逆順で検索（後から追加されたクリップ = 上に表示 = 優先）
+    for (int ci = (int)lane->clips.size() - 1; ci >= 0; --ci)
     {
-        auto* track   = trackManager.getTrack(ti);
-        int   trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-        int   trackH   = track->getTotalHeight();
+        auto* clip = lane->clips[(size_t)ci].get();
+        const int cx = (int)(clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
+        const int cw = juce::jmax(4, (int)(clip->getDuration() * bps * pixelsPerBeat));
+        if (mouseX < cx || mouseX >= cx + cw) continue;
 
-        if (mouseY < trackTop || mouseY >= trackTop + trackH) continue;
-
-        bool collapsed    = track->isLanesCollapsed();
-        int  visibleLanes = collapsed ? 1 : track->getLaneCount();
-
-        const int trackMainH = track->getMainHeight();
-        const int trackLaneH = track->getLaneHeight();
-        for (int li = 0; li < visibleLanes; ++li)
-        {
-            int lTop = trackTop + (li == 0 ? 0
-                       : trackMainH + (li - 1) * trackLaneH);
-            int lH   = (collapsed) ? trackH
-                     : (li == 0)   ? juce::jmin(trackMainH, trackH)
-                                   : trackLaneH;
-
-            if (mouseY < lTop || mouseY >= lTop + lH) continue;
-
-            auto* lane = track->getLane(li);
-            if (!lane) continue;
-
-            // 逆順で検索（後から追加されたクリップ = 上に表示 = 優先）
-            for (int ci = (int)lane->clips.size() - 1; ci >= 0; --ci)
-            {
-                auto* clip = lane->clips[(size_t)ci].get();
-                int   cx   = (int)(clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
-                int   cw   = juce::jmax(4, (int)(clip->getDuration() * bps * pixelsPerBeat));
-
-                if (mouseX >= cx && mouseX < cx + cw &&
-                    mouseY >= lTop + 1 && mouseY < lTop + lH - 1)
-                {
-                    ClipRef ref;
-                    ref.track    = track;
-                    ref.lane     = lane;
-                    ref.clip     = clip;
-                    ref.trackIdx = ti;
-                    ref.laneIdx  = li;
-                    return ref;
-                }
-            }
-        }
+        ClipRef ref;
+        ref.track    = track;
+        ref.lane     = lane;
+        ref.clip     = clip;
+        ref.trackIdx = ti;
+        ref.laneIdx  = li;
+        return ref;
     }
     return {};
 }
@@ -1135,8 +1133,7 @@ void TimelineView::repaintRecordingArea()
     {
         auto* tr = trackManager.getTrack(ti);
         if (!tr || !tr->hasLiveRecording()) continue;
-        const int trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-        const int trackH   = tr->getTotalHeight();
+        const auto row = trackRow(ti);
         const double startSecs = tr->getRecordingStartPos();
         // 録音バーの右端は再生バーに追従する (drawTrackRows の isLiveLane ブロックと同じ)。
         // バッファ由来の長さも max で含め、負リード (内容を遅く描く) でも取りこぼさない
@@ -1146,7 +1143,7 @@ void TimelineView::repaintRecordingArea()
         int x2 = (int)((startSecs + durSecs) * bps * pixelsPerBeat - scrollX) + 6;
         x1 = juce::jmax(area.getX(), x1);
         x2 = juce::jmin(area.getRight(), x2);
-        if (x2 > x1) repaint(x1, trackTop, x2 - x1, trackH);
+        if (x2 > x1) repaint(x1, row.top, x2 - x1, row.height);
     }
 
     // MIDI 録音インジケータ (アーム済み MIDI トラック行の録音開始 → 再生バー) も伸びる領域を
@@ -1156,14 +1153,13 @@ void TimelineView::repaintRecordingArea()
         {
             auto* tr = trackManager.getTrack(ti);
             if (!tr || !tr->isMidiTrack() || !tr->isRecArmed()) continue;
-            const int trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-            const int trackH   = tr->getTotalHeight();
-            if (trackH <= 0) continue;
+            const auto row = trackRow(ti);
+            if (row.height <= 0) continue;
             int x1 = (int)(midiRecIndicatorStart * bps * pixelsPerBeat - scrollX) - 2;
             int x2 = (int)(playheadSecs * bps * pixelsPerBeat - scrollX) + 6;
             x1 = juce::jmax(area.getX(), x1);
             x2 = juce::jmin(area.getRight(), x2);
-            if (x2 > x1) repaint(x1, trackTop, x2 - x1, trackH);
+            if (x2 > x1) repaint(x1, row.top, x2 - x1, row.height);
         }
 }
 
@@ -1180,8 +1176,7 @@ void TimelineView::repaintLiveLeadingEdge()
     {
         auto* tr = trackManager.getTrack(ti);
         if (!tr || !tr->hasLiveRecording()) continue;
-        const int trackTop = area.getY() + trackManager.getTrackY(ti) - scrollY;
-        const int trackH   = tr->getTotalHeight();
+        const auto row = trackRow(ti);
         const double startSecs = tr->getRecordingStartPos();
         const double endSecs   = juce::jmax(startSecs, playheadSecs);
         const double leftSecs  = juce::jmax(startSecs, endSecs - marginSecs);
@@ -1189,7 +1184,7 @@ void TimelineView::repaintLiveLeadingEdge()
         int x2 = (int)(endSecs  * bps * pixelsPerBeat - scrollX) + 6;
         x1 = juce::jmax(area.getX(), x1);
         x2 = juce::jmin(area.getRight(), x2);
-        if (x2 > x1) repaint(x1, trackTop, x2 - x1, trackH);
+        if (x2 > x1) repaint(x1, row.top, x2 - x1, row.height);
     }
 }
 
@@ -1350,22 +1345,13 @@ void TimelineView::paint(juce::Graphics& g)
         && (dragHoverTrackIdx != selectedClip.trackIdx
             || dragHoverLaneIdx != selectedClip.laneIdx))
     {
-        if (auto* targetTrack = trackManager.getTrack(dragHoverTrackIdx))
+        if (trackManager.getTrack(dragHoverTrackIdx) != nullptr)
         {
-            int trackTop = content.getY() + trackManager.getTrackY(dragHoverTrackIdx) - scrollY;
-            bool collapsed = targetTrack->isLanesCollapsed();
-            int trackH = targetTrack->getTotalHeight();
-            int laneTop = trackTop + (dragHoverLaneIdx == 0 ? 0
-                          : targetTrack->getMainHeight() + (dragHoverLaneIdx - 1) * targetTrack->getLaneHeight());
-            int laneH   = collapsed ? trackH
-                          : (dragHoverLaneIdx == 0
-                              ? juce::jmin(targetTrack->getMainHeight(), trackH)
-                              : targetTrack->getLaneHeight());
-
+            const auto row = laneRow(dragHoverTrackIdx, dragHoverLaneIdx);
             const double bps = bpm / 60.0;
             int cx = (int)(selectedClip.clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
             int cw = juce::jmax(4, (int)(selectedClip.clip->getDuration() * bps * pixelsPerBeat));
-            juce::Rectangle<int> ghostRect { cx, laneTop + 1, cw, laneH - 2 };
+            juce::Rectangle<int> ghostRect { cx, row.top + 1, cw, row.height - 2 };
 
             g.saveState();
             g.reduceClipRegion(content);

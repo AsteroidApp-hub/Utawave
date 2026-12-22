@@ -42,6 +42,7 @@ public:
         testReorderTo();
         testTrackReorderAction();
         testMoveClipToNewTrackUndo();
+        testRowGeometry();
         testFolderTracks();
         testFolderAssignAction();
         testParallelWaveforms();
@@ -134,6 +135,66 @@ public:
             expect(waitAll(tm, 20000), "waveform is rebuilt from the audio instead");
         }
         dir.deleteRecursively();
+    }
+
+    // ── 行の並び (描画とクリック判定が共通で使う) ──
+    void testRowGeometry()
+    {
+        beginTest("rows: lane positions, heights and hit-testing agree");
+        juce::AudioFormatManager fmt;
+        TrackManager tm(fmt);
+        auto* a = tm.addTrack("A");
+        auto* folder = tm.addTrack("F");
+        auto* child  = tm.addTrack("C");
+        auto* b = tm.addTrack("B");
+        folder->setFolderTrack(true);
+        child->setFolderParent(folder);
+        for (auto* t : { a, child })
+        {
+            while (t->getLaneCount() < 4) t->ensureLane(t->getLaneCount());
+            t->setLanesCollapsed(false);
+            t->setCustomHeight(120);
+            t->setCustomLaneHeight(40);
+        }
+        folder->setCustomHeight(60);
+        b->setCustomHeight(100);
+        b->ensureLane(1);
+        b->setLanesCollapsed(true);
+
+        expectEquals(a->getVisibleLaneCount(), 4, "take list open: all lanes");
+        expectEquals(b->getVisibleLaneCount(), 1, "take list closed: lane 0 only");
+        const int tops[] = { 0, 120, 160, 200 }, heights[] = { 120, 40, 40, 40 };
+        for (int l = 0; l < 4; ++l)
+        {
+            expectEquals(a->getLaneTop(l), tops[l], "lane top " + juce::String(l));
+            expectEquals(a->getLaneRowHeight(l), heights[l], "lane height " + juce::String(l));
+        }
+        expectEquals(a->getTotalHeight(), 240, "track height = bottom of the last lane");
+        expectEquals(b->getLaneAtY(99), 0, "closed take list: always lane 0");
+        expectEquals(b->getLaneAtY(500), 0, "closed take list: clamped");
+        expectEquals(a->getLaneAtY(-5), 0, "above the track: lane 0");
+        expectEquals(a->getLaneAtY(999), 3, "below the track: last lane");
+
+        for (const bool open : { true, false })
+        {
+            folder->setFolderOpen(open);
+            expectEquals(child->getVisibleLaneCount(), open ? 4 : 0, "child rows follow the folder");
+            expectEquals(child->getLaneRowHeight(0), open ? 120 : 0, "hidden child: lane 0 has no height");
+            expectEquals(child->getLaneRowHeight(2), open ? 40 : 0, "hidden child: takes have no height");
+            expectEquals(tm.getTotalHeight(), 240 + 60 + (open ? 240 : 0) + 100, "total height");
+            // 1px ずつ調べて、見つかった行の範囲に必ずその y が入っている
+            int bad = 0;
+            for (int y = 0; y < tm.getTotalHeight(); ++y)
+            {
+                const int t = tm.trackAtY(y);
+                if (t < 0) { ++bad; continue; }
+                const int in  = y - tm.getTrackY(t);
+                const int l   = tm.getTrack(t)->getLaneAtY(in);
+                const int top = tm.getTrack(t)->getLaneTop(l);
+                if (in < top || in >= top + tm.getTrack(t)->getLaneRowHeight(l)) ++bad;
+            }
+            expectEquals(bad, 0, "every pixel belongs to the row found for it");
+        }
     }
 
     // ── フォルダトラック: 追加/採番/ラン境界/正規化/複製ガード/getTotalHeight の非表示 0 ──
