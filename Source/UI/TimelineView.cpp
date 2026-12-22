@@ -747,7 +747,7 @@ void TimelineRuler::paint(juce::Graphics& g)
         // 時刻行: 小節幅 36px 以上の時だけ（毎小節描画＝詰まりすぎ）
         if (timeRowVisible && barWidthPx >= 36.0)
         {
-            double secs = barStart;
+            double secs = barStart + 1.0e-6;   // 10.9999... を 0:10 と切り捨てない
             int    mins = (int)secs / 60;
             int    s    = (int)secs % 60;
             TextImageCache::getInstance().drawText(g,

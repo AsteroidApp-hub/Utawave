@@ -2684,7 +2684,10 @@ void PianoRollEditor::applyCtrlDragPoint(juce::Point<int> pos, bool erase)
     const bool hasPrev = ctrlDragLastT >= 0.0;
     const double segA = hasPrev ? juce::jmin(ctrlDragLastT, t) : t;
     const double segB = hasPrev ? juce::jmax(ctrlDragLastT, t) : t;
-    removeLaneEventsBetween(segA - 1e-6, segB + 1e-6, ctrlLane);
+    // 描画では前回置いた点を残す (一緒に消すと、線を引いても最後の 1 点しか残らない)
+    const bool keepA = !erase && hasPrev && t > ctrlDragLastT;
+    const bool keepB = !erase && hasPrev && t < ctrlDragLastT;
+    removeLaneEventsBetween(segA + (keepA ? 1e-6 : -1e-6), segB + (keepB ? -1e-6 : 1e-6), ctrlLane);
 
     if (!erase)
     {

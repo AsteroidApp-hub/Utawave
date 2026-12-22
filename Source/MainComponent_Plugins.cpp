@@ -269,6 +269,7 @@ MainComponent::PianoRollWindow::PianoRollWindow(
     setContentNonOwned(editor.get(), true);
     centreWithSize(getWidth(), getHeight());
     setVisible(true);
+    editor->grabKeyboardFocus();   // 開いてすぐショートカットを使えるように (無いと一度クリックするまで効かない)
 }
 
 MainComponent::PianoRollWindow::~PianoRollWindow()

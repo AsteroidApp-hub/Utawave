@@ -280,6 +280,64 @@ public:
                                       "Cmd+Option draws free of the grid");
         }
 
+        // (7b) 線を引いたら通った所の値がすべて残る (マウスが進むたびに直前の点を消していて、
+        //      最後の 1 点しか残らなかった不具合)
+        {
+            const auto cmdOnly = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier
+                                                    | juce::ModifierKeys::commandModifier);
+            const auto cmdAlt  = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier
+                                                    | juce::ModifierKeys::commandModifier
+                                                    | juce::ModifierKeys::altModifier);
+            // x=48 が 0 秒・200px/秒。0.5 秒 (148) から 2.0 秒 (448) へ、右下がりに引く
+            auto sweep = [&](MidiClip& c, juce::ModifierKeys mods, float xFrom, float xTo, int steps)
+            {
+                PianoRollEditor ed(c, 120.0);
+                ed.setSize(900, 520);
+                ed.setCtrlLaneForTests(1);
+                auto at = [&](int i)
+                {
+                    const float f = (float) i / (float) steps;
+                    return juce::Point<float>(xFrom + (xTo - xFrom) * f, 455.0f + 40.0f * f);
+                };
+                ed.mouseDown(makeMouse(ed, at(0), mods));
+                for (int i = 1; i <= steps; ++i) ed.mouseDrag(makeMouse(ed, at(i), mods));
+                ed.mouseUp(makeMouse(ed, at(steps), mods));
+            };
+            auto points = [](const MidiClip& c)
+            {
+                std::vector<std::pair<double, int>> r;
+                const auto& seq = c.getSequence();
+                for (int i = 0; i < seq.getNumEvents(); ++i)
+                    if (seq.getEventPointer(i)->message.isPitchWheel())
+                        r.emplace_back(seq.getEventPointer(i)->message.getTimeStamp(),
+                                       seq.getEventPointer(i)->message.getPitchWheelValue());
+                return r;
+            };
+            // ゆっくり (1 目盛りに何度も止まる) / 速く (数目盛り飛ぶ) / 右から左
+            for (const auto& [from, to, steps] : { std::tuple<float, float, int> { 148.0f, 448.0f, 100 },
+                                                   std::tuple<float, float, int> { 148.0f, 448.0f, 4 },
+                                                   std::tuple<float, float, int> { 448.0f, 148.0f, 100 } })
+            {
+                MidiClip c(0.0, 8.0);
+                sweep(c, cmdOnly, from, to, steps);
+                const auto pts = points(c);
+                expectEquals((int) pts.size(), 13, "one value per 1/16 grid line from 0.5s to 2.0s");
+                for (size_t i = 0; i < pts.size(); ++i)
+                {
+                    expectWithinAbsoluteError(pts[i].first, 0.5 + 0.125 * (double) i, 1e-6, "values sit on the grid");
+                    if (i > 0)
+                        expect(from < to ? pts[i].second <= pts[i - 1].second : pts[i].second >= pts[i - 1].second,
+                               "the drawn slope is kept");
+                }
+            }
+            MidiClip freeClip(0.0, 8.0);
+            sweep(freeClip, cmdAlt, 148.0f, 448.0f, 60);
+            const auto pts = points(freeClip);
+            expect(pts.size() >= 60, "a free-hand line keeps its values");
+            for (size_t i = 1; i < pts.size(); ++i)
+                expect(pts[i].first - pts[i - 1].first <= 0.026, "a free-hand line has no gaps");
+        }
+
         // (8) ノート上の Cmd+Shift+ドラッグ = ベロシティ調整 (和音でも掴んだノートだけ変わる)
         {
             MidiClip clip(0.0, 8.0);
