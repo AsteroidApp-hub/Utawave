@@ -545,6 +545,10 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/StreamMirrorTests.cpp
         Tests/PianoRollLaneTests.cpp
         Tests/TimelineDragTests.cpp
+        Tests/TimelineEditTests.cpp
+        Tests/MidiTimelineTests.cpp
+        Tests/TimelineClipToolsTests.cpp
+        Tests/PianoRollEditTests.cpp
         ${UTAWAVE_TIMELINE_SOURCES}
         Tests/TrackHeaderTests.cpp
         Source/UI/TrackHeaderPanel.cpp
