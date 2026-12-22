@@ -170,6 +170,9 @@ StartupComponent::~StartupComponent()
 
 void StartupComponent::startUpdateCheck()
 {
+   #if defined(UTAWAVE_MS_STORE)
+    return;   // Store 版は Store が自動更新する (アプリから別の入手先へ案内してはいけない)
+   #else
     updateCancel = std::make_shared<std::atomic<bool>>(false);
 
     juce::Component::SafePointer<StartupComponent> safe(this);
@@ -182,6 +185,7 @@ void StartupComponent::startUpdateCheck()
                                                         UpdateChecker::currentAppVersion()))
                     self->showUpdateBanner(info);
         });
+   #endif
 }
 
 void StartupComponent::showUpdateBanner(const UpdateInfo& info)

@@ -1,0 +1,157 @@
+name: Store Package (Windows MSIX)
+
+# Microsoft Store へ出す MSIX を作り、実際にインストールして起動まで確かめる。
+# バージョンは CMakeLists.txt の project(Utawave VERSION ...) から取る。
+# 出し方と、リポジトリ変数 MSSTORE_* の設定は Docs/MICROSOFT_STORE_SETUP.md。
+on:
+  workflow_dispatch:
+  push:
+    branches: [ feature/microsoft-store ]
+    paths-ignore: [ '**.md' ]
+
+concurrency:
+  group: msstore-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022   # release-build.yml と同じ理由で VS 2022 に固定
+    env:
+      HAS_ASIO: ${{ secrets.ASIOSDK_DEPLOY_KEY != '' }}
+      # Partner Center の「製品 ID」の値。未設定の間は動作確認用の仮の値で作る (Store には出せない)
+      IDENTITY_NAME: ${{ vars.MSSTORE_IDENTITY_NAME || 'Utawave.StoreTest' }}
+      PUBLISHER: ${{ vars.MSSTORE_PUBLISHER || 'CN=Utawave Store Test' }}
+      PUBLISHER_DISPLAY_NAME: ${{ vars.MSSTORE_PUBLISHER_DISPLAY_NAME || 'Utawave (test)' }}
+      IS_TEST: ${{ vars.MSSTORE_IDENTITY_NAME == '' || vars.MSSTORE_PUBLISHER == '' || vars.MSSTORE_PUBLISHER_DISPLAY_NAME == '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache JUCE (FetchContent)
+        uses: actions/cache@v6
+        with:
+          path: build/_deps
+          key: juce-9.0.7-${{ runner.os }}-msstore
+
+      # release-build.yml と同じ (再配布制限のため非公開 repo から取得)
+      - name: Fetch ASIO SDK (private repo)
+        if: env.HAS_ASIO == 'true'
+        shell: bash
+        env:
+          ASIOSDK_DEPLOY_KEY: ${{ secrets.ASIOSDK_DEPLOY_KEY }}
+        run: |
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$ASIOSDK_DEPLOY_KEY" > "$HOME/.ssh/asio_key"
+          chmod 600 "$HOME/.ssh/asio_key"
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/asio_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --depth 1 git@github.com:AsteroidApp-hub/utawave-asiosdk.git Source/ThirdParty/asiosdk
+          rm -f "$HOME/.ssh/asio_key"
+          rm -rf Source/ThirdParty/asiosdk/.git
+          test -f Source/ThirdParty/asiosdk/common/iasiodrv.h
+
+      - name: Build (Release, Store)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DUTAWAVE_MS_STORE=ON -DUTAWAVE_BUILD_TESTS=OFF -DUTAWAVE_CRASH_REPORT_URL="${{ vars.UTAWAVE_CRASH_REPORT_URL }}" -DUTAWAVE_ADS_ENABLED=ON -DUTAWAVE_AD_FEED_URL="https://utawave.com/ads/feed.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target Utawave -- /m
+          exit $LASTEXITCODE
+
+      # 組み込めていないと、VC++ ランタイムの無い PC で起動しない
+      - name: Check that the VC++ runtime is linked statically
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $deps = & $dumpbin.FullName /dependents build\Utawave_artefacts\Release\Utawave.exe
+          $deps
+          if ($deps -match '(?i)msvcp|vcruntime|api-ms-win-crt') { Write-Host '::error::VC++ ランタイムの DLL を参照しています'; exit 1 }
+
+      - name: Pack MSIX
+        id: pack
+        shell: pwsh
+        run: |
+          $ver = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(Utawave VERSION (\d+\.\d+\.\d+)\)').Groups[1].Value
+          if (-not $ver) { Write-Host '::error::CMakeLists.txt からバージョンを読めません'; exit 1 }
+          $test = $env:IS_TEST -eq 'true'
+          if ($test) { Write-Host '::warning::MSSTORE_* が未設定のため、動作確認用の仮の ID で作ります (Store には出せません)' }
+          $suffix = if ($test) { '-TEST' } else { '' }
+          $common = @{
+            Exe = 'build\Utawave_artefacts\Release\Utawave.exe'; Version = $ver
+            IdentityName = $env:IDENTITY_NAME; Publisher = $env:PUBLISHER; PublisherDisplayName = $env:PUBLISHER_DISPLAY_NAME
+          }
+          .\installer\msix\build-msix.ps1 @common -Output "out\Utawave-$ver-Store$suffix.msix"
+          .\installer\msix\build-msix.ps1 @common -Output "out-virtualized\Utawave-$ver-Store-virtualized$suffix.msix" -Virtualized
+          New-Item -ItemType Directory -Force symbols | Out-Null
+          Copy-Item build\Utawave_artefacts\Release\Utawave.exe, build\Utawave_artefacts\Release\Utawave.pdb symbols
+          "name=Utawave-$ver-Store$suffix" >> $env:GITHUB_OUTPUT
+
+      - name: Upload MSIX (submit this one)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: out/
+
+      - name: Upload MSIX (fallback without unvirtualizedResources)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.name }}-virtualized
+          path: out-virtualized/
+
+      # zip / Setup.exe 版とは別の exe なので、PDB も別に保管する
+      - name: Upload PDB (symbols, not distributed)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.name }}-pdb
+          path: symbols/
+          retention-days: 90
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
+
+  install-test:
+    needs: package
+    runs-on: windows-2025   # 対応 OS が Windows 11 (22000) 以降。windows-2022 は 20348 で入らない
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ '', '-virtualized' ]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.package.outputs.name }}${{ matrix.variant }}
+          path: package
+
+      - name: Install, launch and uninstall
+        shell: pwsh
+        run: |
+          $msix = (Get-ChildItem package -Filter *.msix | Select-Object -First 1).FullName
+          .\installer\msix\test-msix.ps1 -Package $msix -ReportDir report -Virtualized:$('${{ matrix.variant }}' -ne '')
+
+      # Store の審査前チェックと同じツール。署名なしパッケージでの警告もあるため、結果は参考として残す
+      - name: Windows App Certification Kit
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          $msix = (Get-ChildItem package -Filter *.msix | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force report | Out-Null
+          & $kit reset
+          & $kit test -appxpackagepath $msix -reportoutputpath "$PWD\report\wack.xml"
+          [xml] $r = Get-Content report\wack.xml
+          Write-Host "OVERALL_RESULT: $($r.REPORT.OVERALL_RESULT)"
+          $r.SelectNodes('//TEST') | ForEach-Object { "{0,-8} {1}" -f $_.RESULT.InnerText, $_.NAME }
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-test${{ matrix.variant }}
+          path: report/
+          if-no-files-found: ignore

@@ -182,6 +182,10 @@ namespace
         juce::String log;
         log << "Utawave crash log\n"
             << "version: " << currentAppVersion() << "\n"
+           #if defined(UTAWAVE_MS_STORE)
+            // 同じ版でも zip / Setup.exe 版とは別の exe なので、解決に使う PDB が違う
+            << "channel: microsoft-store\n"
+           #endif
             << "os: "      << osDescription() << "\n"
             << "time: "    << juce::Time::getCurrentTime().toISO8601(true) << "\n";
 

@@ -206,7 +206,19 @@ void MainComponent::showDocumentation()
 
 void MainComponent::openBundledHelp(const juce::String& anchor)
 {
-    const auto f = findBundledHelpFile();
+    auto f = findBundledHelpFile();
+   #if defined(UTAWAVE_MS_STORE)
+    // パッケージの中のファイルは他のアプリ (ブラウザ) から読めないことがあるので、一時フォルダへ
+    // 写したものを開く。写せなければ元のファイルのまま試す
+    if (f.existsAsFile())
+    {
+        const auto copy = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                              .getChildFile("utawave-" + f.getFileName());
+        juce::MemoryBlock data;
+        if (f.loadFileAsData(data) && copy.replaceWithData(data.getData(), data.getSize()))
+            f = copy;
+    }
+   #endif
     if (! f.existsAsFile())
     {
         // 同梱ヘルプが無い (Windows で zip を展開せず中の exe を直接起動した = exe だけが一時
