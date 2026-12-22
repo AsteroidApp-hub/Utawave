@@ -328,7 +328,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                             .withMessage(msg)
                             .withButton(tr(u8"適用"), 1)
                             .withButton(tr(u8"キャンセル"), 0),
-                            [safe = juce::Component::SafePointer<TimelineView>(this), bpm](int r) {
+                            [safe, bpm](int r) {
                                 if (r == 1 && safe != nullptr && safe->onApplyDetectedBpm)
                                     safe->onApplyDetectedBpm(bpm);
                             });

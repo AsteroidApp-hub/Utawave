@@ -141,13 +141,13 @@ public:
     {
         beginTest("project end for export: only the lane that is heard, plus MIDI");
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(4);   // クリップの波形が使うので tm より後に片付ける
         TrackManager tm(fmt);
         expectEquals(tm.getAudibleEndSeconds(), 0.0, "empty project");
         auto* t = tm.addTrack("Vox");
         const juce::File f("/tmp/audible_end.wav");
         t->addClipToLane0(f, 1.0, 3.0);
         t->ensureLane(1);
-        juce::AudioThumbnailCache cache(4);
         t->getLane(1)->addClip(f, 1.0, 9.0, fmt, cache);
         expectEquals(tm.getAudibleEndSeconds(), 4.0, "a longer take that is not heard is ignored");
         t->getLane(1)->soloed = true;
