@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "AudioEngine.h"
+#include "ClipCover.h"
 #include "../Tracks/TrackManager.h"
 #include "../Tracks/MidiClip.h"
 #include "../VST/PluginChain.h"
@@ -864,100 +865,55 @@ void AudioEngine::preparePlayback(TrackManager& tm)
         }
     }
 
-    // ── 重なりミュート: 見える波形（後から追加された＝lane->clips の後ろの方）だけを再生 ──
-    // 各レーンのクリップ並び順は「描画順 = 後ろが上」になるので、後の clip が前の clip を覆う
-    // 中抜き (#H9) で分割した tail はループ中に newClips へ追加すると pcI ポインタが無効化される
-    // ため、ここに溜めてループ後にまとめて追加する。
-    std::vector<PlaybackClip> pendingMidCoverTails;
-    for (int ti = 0; ti < tm.getTrackCount(); ++ti)
+    // ── 重なりミュート: 前面のクリップ (lane->clips の後ろの方) に覆われた部分は鳴らさない ──
+    // 区間の計算は ClipCover (純関数)。1 つのクリップが複数の区間に分かれることもある
     {
-        auto* track = tm.getTrack(ti);
-        for (int li = 0; li < track->getLaneCount(); ++li)
-        {
-            auto* lane = track->getLane(li);
-            if (!lane) continue;
+        std::unordered_map<const AudioClip*, size_t> byClip;
+        for (size_t i = 0; i < newClips.size(); ++i) byClip[newClips[i].sourceClip] = i;
 
+        std::vector<PlaybackClip> extra;   // 2 つ目以降の区間 (ループ中に newClips へ足すと参照が無効になる)
+        for (int ti = 0; ti < tm.getTrackCount(); ++ti)
+        {
+            auto* track = tm.getTrack(ti);
+            auto* lane = track->getLaneCount() > 0 ? track->getLane(track->getPlayLaneIndex()) : nullptr;
+            if (lane == nullptr || lane->clips.size() < 2) continue;
+
+            std::vector<ClipCover::Clip> bounds;
+            for (auto& c : lane->clips)
+            {
+                ClipCover::Clip b { c->getStartPosition(), c->getEndPosition(), c->getFadeInSecs(), c->getFadeOutSecs() };
+                if (auto it = byClip.find(c.get()); it != byClip.end())
+                {
+                    b.fadeIn  = newClips[it->second].fadeInSecs;   // 自動クロスフェードの分を含む
+                    b.fadeOut = newClips[it->second].fadeOutSecs;
+                }
+                bounds.push_back(b);
+            }
             for (size_t i = 0; i < lane->clips.size(); ++i)
             {
-                auto* clipI = lane->clips[i].get();
-                PlaybackClip* pcI = nullptr;
-                for (auto& pc : newClips)
-                    if (pc.sourceClip == clipI) { pcI = &pc; break; }
-                if (!pcI) continue;
-
-                // i より後の clip（より新しい・前面）が pcI と重なっているなら、その部分をミュート
-                for (size_t j = i + 1; j < lane->clips.size(); ++j)
+                auto it = byClip.find(lane->clips[i].get());
+                if (it == byClip.end()) continue;
+                const PlaybackClip whole = newClips[it->second];
+                const auto segs = ClipCover::visibleSegments(bounds, i);
+                if (segs.empty()) { newClips[it->second].clipEnd = whole.clipStart; continue; }
+                for (size_t si = 0; si < segs.size(); ++si)
                 {
-                    auto* clipJ = lane->clips[j].get();
-                    double jStart = clipJ->getStartPosition();
-                    double jEnd   = clipJ->getEndPosition();
-                    if (jEnd <= pcI->clipStart || jStart >= pcI->clipEnd) continue;
-
-                    // 相手 clip の PlaybackClip。「真のクロスフェードか」の判定に使う。
-                    PlaybackClip* pcJ = nullptr;
-                    for (auto& pc : newClips)
-                        if (pc.sourceClip == clipJ) { pcJ = &pc; break; }
-
-                    if (jStart <= pcI->clipStart && jEnd >= pcI->clipEnd)
-                    {
-                        // 完全に覆われる → 再生スキップ
-                        pcI->clipEnd = pcI->clipStart;
-                        break;
-                    }
-                    else if (jStart > pcI->clipStart && jEnd >= pcI->clipEnd)
-                    {
-                        // 右側を覆われる。両クリップが重なり全体でフェードしている
-                        // (= 意図的クロスフェード) なら、トリムせず両方を再生し
-                        // renderClip にフェードアウト＋フェードインを同時加算させる
-                        // (= 真のクロスフェード。継ぎ目の音量落ち/穴を防ぐ #H1)。
-                        // 単なる重ね置き (前面クリップで差し替え) は短いデフォルトフェードしか
-                        // 持たないため条件を満たさず、従来通りトリムされ二重再生は起きない。
-                        const double ovr = pcI->clipEnd - jStart;
-                        const bool isXfade = pcJ && ovr > 0.001
-                            && !pcI->sameContinuousAs(*pcJ)  // 同一連続音声(分割)はクロスフェードにしない (#I2)。テイクは許可
-                            && pcI->fadeOutSecs >= (float)(ovr - 0.005)
-                            && pcJ->fadeInSecs  >= (float)(ovr - 0.005);
-                        if (!isXfade)
-                            pcI->clipEnd = jStart;   // 右側を覆われる → end をトリム
-                    }
-                    else if (jStart <= pcI->clipStart && jEnd < pcI->clipEnd)
-                    {
-                        // 左側を覆われる。同様に真のクロスフェードなら触らず両方再生する。
-                        const double ovr = jEnd - pcI->clipStart;
-                        const bool isXfade = pcJ && ovr > 0.001
-                            && !pcI->sameContinuousAs(*pcJ)  // 同一連続音声(分割)はクロスフェードにしない (#I2)。テイクは許可
-                            && pcI->fadeInSecs  >= (float)(ovr - 0.005)
-                            && pcJ->fadeOutSecs >= (float)(ovr - 0.005);
-                        if (!isXfade)
-                        {
-                            // start を進める（fileOffset 調整）
-                            double trim = jEnd - pcI->clipStart;
-                            pcI->clipStart = jEnd;
-                            pcI->fileOffset += trim;
-                        }
-                    }
-                    else if (jStart > pcI->clipStart && jEnd < pcI->clipEnd)
-                    {
-                        // 中抜き: clipJ が pcI の中央だけを覆う。pcI を head [clipStart, jStart] に
-                        // 縮め、tail [jEnd, clipEnd] を別の再生クリップとして後で追加する。これを
-                        // しないと中央区間で pcI と clipJ が両方鳴り音量が倍化する (#H9)。
-                        PlaybackClip tail = *pcI;                     // shared_ptr reader 等ごとコピー
-                        tail.fileOffset  += (jEnd - pcI->clipStart);  // tail 開始まで読み位置を進める
-                        tail.clipStart    = jEnd;
-                        // tail.clipEnd は元の pcI->clipEnd のまま (末尾のフェードアウトも維持)
-                        pcI->clipEnd      = jStart;                   // pcI は head に縮める
-                        pendingMidCoverTails.push_back(std::move(tail));
-                        // pcI は head [clipStart, jStart] になったので、以降の j は
-                        // jStart >= pcI->clipEnd で自然にスキップされる (head の追加被覆も処理される)。
-                        // tail への追加被覆 (二重中抜き) は未対応。
-                    }
+                    PlaybackClip pc = whole;
+                    const double skipped = segs[si].start - whole.clipStart;
+                    pc.clipStart     = segs[si].start;
+                    pc.clipEnd       = segs[si].end;
+                    pc.fileOffset   += skipped;
+                    pc.envelopeShift = skipped;
+                    // 切られた端では元の長いフェードをやり直さず、プチッと鳴らない程度の短いフェードにする
+                    if (segs[si].cutLeft)  pc.fadeInSecs  = juce::jmin(pc.fadeInSecs,  0.010f);
+                    if (segs[si].cutRight) pc.fadeOutSecs = juce::jmin(pc.fadeOutSecs, 0.010f);
+                    if (si == 0) newClips[it->second] = std::move(pc);
+                    else         extra.push_back(std::move(pc));
                 }
             }
         }
+        for (auto& pc : extra) newClips.push_back(std::move(pc));
     }
-    // 中抜きで生成した tail を再生クリップ群へ追加 (ループ後にまとめて行いポインタ無効化を回避)
-    for (auto& t : pendingMidCoverTails)
-        newClips.push_back(std::move(t));
 
     // ── スナップショットを構築 (すべてロック外で実行) ──
     auto snap = std::make_shared<PlaybackSnapshot>();
@@ -1551,7 +1507,7 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
     const auto* env = pc.envelope != nullptr ? pc.envelope->current.load(std::memory_order_acquire) : nullptr;
     if (env != nullptr && ! env->empty())
     {
-        double clipPlayStartT = juce::jmax(0.0, posStart - pc.clipStart);
+        double clipPlayStartT = juce::jmax(0.0, posStart - pc.clipStart) + pc.envelopeShift;
         double clipPlayEndT   = clipPlayStartT + (double)nRead / currentSampleRate;
         float envDBStart      = AudioClip::envelopeDBAt(*env, clipPlayStartT);
         float envDBEnd        = AudioClip::envelopeDBAt(*env, clipPlayEndT);

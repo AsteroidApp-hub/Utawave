@@ -401,6 +401,7 @@ private:
         double       clipStart      { 0.0 };
         double       clipEnd        { 0.0 };
         double       fileOffset     { 0.0 };
+        double       envelopeShift  { 0.0 };  // 左を覆われて clipStart を進めた量 (音量カーブは元の先頭基準)
         float        trackGain      { 1.0f };  // トラックゲイン（dB→linear）
         float        gain           { 1.0f };  // 旧フィールド（互換のため残す）
         float        fadeInSecs     { 0.0f };

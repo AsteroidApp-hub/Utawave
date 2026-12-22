@@ -59,6 +59,7 @@ public:
         testClipsProperty();
         testClipsPropertyValidator();
         testHistoryAcrossLaneSnapshot();
+        testStackingOrderKept();
         testClipsPropertyFileAndStretch();
         testStretchCarriedBySplitAndSnapshot();
         testRestoreOrderClamp();
@@ -469,6 +470,50 @@ public:
         expect(um.undo() && um.undo() && lane.clips.size() == 1, "strip silence undone");
         expect(um.redo() && um.redo() && lane.clips.size() == 2, "strip silence redone");
         expect(approxEq(lane.clips.back()->getStartPosition(), 8.0, 1e-9), "kept piece is moved again");
+    }
+
+    // レーンの並び = 前後関係 (後ろが前面)。分割や削除の Undo で変わらない
+    void testStackingOrderKept()
+    {
+        beginTest("Stacking order: split / strip silence / delete undo / add redo keep the clip's place");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(8);
+        Lane lane;
+        auto add = [&](const juce::String& n, double start)
+        {
+            auto* c = lane.addClip(juce::File("/tmp/z_" + n + ".wav"), start, 4.0, fmt, cache);
+            c->setName(n);
+            return c;
+        };
+        auto order = [&lane]
+        {
+            juce::String s;
+            for (auto& c : lane.clips) s << c->getName();
+            return s;
+        };
+        auto* a = add("A", 0.0); auto* b = add("B", 2.0); add("C", 4.0);
+
+        EditActions::ClipDeleteAction del(&lane, b, nullptr);
+        del.perform(); del.undo();
+        expectEquals(order(), juce::String("ABC"), "delete undo");
+
+        EditActions::ClipSplitAction split(&lane, a, 1.0, fmt, cache, nullptr);
+        split.perform();
+        expectEquals(order(), juce::String("AABC"), "split keeps the pieces behind B");
+        expect(lane.clips[0]->getStartPosition() < lane.clips[1]->getStartPosition(), "left piece first");
+        split.undo();
+        expectEquals(order(), juce::String("ABC"), "split undo");
+
+        EditActions::StripSilenceAction strip(&lane, b, { { 0.0, 1.0 }, { 2.0, 3.0 } }, 0.0, fmt, cache, nullptr);
+        strip.perform();
+        expectEquals(order(), juce::String("ABBC"), "strip silence");
+        strip.undo();
+        expectEquals(order(), juce::String("ABC"), "strip silence undo");
+
+        EditActions::ClipParams p; p.file = juce::File("/tmp/z_D.wav"); p.duration = 1.0; p.name = "D";
+        EditActions::ClipAddAction addAct(&lane, p, fmt, cache, nullptr);
+        addAct.perform(); addAct.undo(); addAct.perform();
+        expectEquals(order(), juce::String("ABCD"), "add redo");
     }
 
     void testClipsPropertyValidator()

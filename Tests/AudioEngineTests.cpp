@@ -426,6 +426,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testEmptyRangeOfflineRender();
         testFolderBus();
         testBufferSizeChangeWhilePlaying();
+        testOverlappingClips();
 
         tempDir.deleteRecursively();
     }
@@ -457,6 +458,79 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             engine.setPosition(0.0);
         }
     };
+
+    // 同じレーンでクリップが重なった時の再生 (後ろに並ぶクリップが前面)
+    void testOverlappingClips()
+    {
+        auto one = tempDir.getChildFile("ov1.wav");
+        auto two = tempDir.getChildFile("ov2.wav");
+        expect(writeMonoConstWav(one, (int) (kSR * 12.0), 0.5f)
+               && writeMonoConstWav(two, (int) (kSR * 12.0), 0.1f), "source write");
+
+        struct Mix
+        {
+            Scene s;
+            Track* t { nullptr };
+            Mix() { t = s.tm->addTrack({}, false); t->setVolume(0.0f); t->setPan(0.0f); }
+            AudioClip* add(const juce::File& f, double start, double dur, double offset, double fade = 0.0)
+            {
+                auto* c = t->addClipToLane0(f, start, dur);
+                c->setFileOffset(offset); c->setFadeInSecs(fade); c->setFadeOutSecs(fade);
+                return c;
+            }
+            // [a, b] の最小/最大
+            juce::Range<float> range(double a, double b)
+            {
+                s.start();
+                juce::AudioBuffer<float> out;
+                s.engine.renderOfflineRange(a, b, out);
+                return out.findMinMax(0, 0, out.getNumSamples());
+            }
+        };
+
+        beginTest("overlap: crossfade between two pieces of the same audio keeps the level");
+        {
+            Mix m;
+            m.add(one, 0.0, 1.030, 0.0)->setFadeOutSecs(0.030);
+            m.add(one, 1.0, 1.0,   1.0)->setFadeInSecs(0.030);
+            const auto r = m.range(0.5, 1.5);
+            expectWithinAbsoluteError(r.getStart(), 0.5f, 0.002f, "no dip at the joint");
+            expectWithinAbsoluteError(r.getEnd(),   0.5f, 0.002f, "no bump at the joint");
+        }
+
+        beginTest("overlap: two clips on top of a long clip each replace it");
+        {
+            Mix m;
+            m.add(one, 0.0, 10.0, 0.0);
+            m.add(two, 2.0, 1.0, 0.0);
+            m.add(two, 5.0, 1.0, 0.0);
+            expectWithinAbsoluteError(m.range(2.1, 2.9).getEnd(), 0.1f, 0.002f, "first cover");
+            expectWithinAbsoluteError(m.range(3.1, 4.9).getEnd(), 0.5f, 0.002f, "between");
+            expectWithinAbsoluteError(m.range(5.1, 5.9).getEnd(), 0.1f, 0.002f, "second cover (no doubling)");
+            expectWithinAbsoluteError(m.range(6.1, 9.9).getEnd(), 0.5f, 0.002f, "after");
+        }
+
+        beginTest("overlap: volume curve and long fades stay in place when the clip is covered");
+        {
+            Mix m;
+            auto* c = m.add(one, 0.0, 10.0, 0.0);
+            c->setFadeInSecs(3.0);
+            c->setFadeOutSecs(3.0);
+            c->getGainPointsRW() = { { 0.0, 0.0f }, { 6.0, 0.0f }, { 6.001, -20.0f }, { 10.0, -20.0f } };
+            m.add(two, 4.0, 1.0, 0.0);
+            expectWithinAbsoluteError(m.range(3.5, 3.9).getStart(), 0.5f, 0.002f, "no early fade-out");
+            expectWithinAbsoluteError(m.range(5.1, 5.9).getStart(), 0.5f, 0.002f, "no second fade-in, curve in place");
+            expectWithinAbsoluteError(m.range(6.1, 6.9).getEnd(), 0.05f, 0.002f, "curve drops at 6 s");
+        }
+        {
+            Mix m;
+            auto* c = m.add(one, 0.0, 6.0, 0.0);
+            c->getGainPointsRW() = { { 0.0, 0.0f }, { 3.0, 0.0f }, { 3.001, -20.0f } };
+            m.add(two, 0.0, 2.0, 0.0);   // 左側を覆う
+            expectWithinAbsoluteError(m.range(2.1, 2.9).getStart(), 0.5f, 0.002f, "before the drop");
+            expectWithinAbsoluteError(m.range(3.1, 4.9).getEnd(), 0.05f, 0.002f, "drop stays at 3 s");
+        }
+    }
 
     // 再生中のデバイス再起動 (Audio Settings のバッファサイズ変更) の回帰テスト (実クラッシュ id46)。
     // 旧実装は aboutToStart が dirty を立てるだけで、再生中は次の play() までスナップショットを

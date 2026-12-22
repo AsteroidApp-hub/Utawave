@@ -30,17 +30,33 @@ inline AudioClip* findClipByUid(const Lane& lane, juce::int64 uid)
     return nullptr;
 }
 
-// レーンから取り外して所有権を返す (無ければ nullptr)
-inline std::unique_ptr<AudioClip> takeClipByUid(Lane& lane, juce::int64 uid)
+// レーンの並びは前後関係 (後ろが前面 = 重なった部分で鳴る方)。Undo で戻す時は元の位置へ入れる。
+// 末尾に足すと、下に隠れていたクリップが前面に出て聞こえる音が変わる
+inline void insertClipAt(Lane& lane, std::unique_ptr<AudioClip> clip, size_t index)
+{
+    lane.clips.insert(lane.clips.begin() + (std::ptrdiff_t) juce::jmin(index, lane.clips.size()), std::move(clip));
+}
+
+// レーンから取り外して所有権を返す (無ければ nullptr)。index には並びの中の位置を返す
+inline std::unique_ptr<AudioClip> takeClipByUid(Lane& lane, juce::int64 uid, size_t* index = nullptr)
 {
     for (auto it = lane.clips.begin(); it != lane.clips.end(); ++it)
         if ((*it)->getUid() == uid)
         {
+            if (index != nullptr) *index = (size_t) (it - lane.clips.begin());
             auto taken = std::move(*it);
             lane.clips.erase(it);
             return taken;
         }
     return nullptr;
+}
+
+// レーンの末尾 (numBefore 番目以降) に足した片を index の位置へまとめて動かす
+inline void placePiecesAt(Lane& lane, size_t numBefore, size_t index)
+{
+    auto& c = lane.clips;
+    if (index < numBefore && numBefore < c.size())
+        std::rotate(c.begin() + (std::ptrdiff_t) index, c.begin() + (std::ptrdiff_t) numBefore, c.end());
 }
 
 // ───────────────────────── 汎用スナップショット ─────────────────────────
@@ -249,7 +265,7 @@ public:
         {
             // Redo: 保存していたクリップを戻す
             addedPtr = stored.get();
-            lane->clips.push_back(std::move(stored));
+            insertClipAt(*lane, std::move(stored), storedIndex);
         }
         else
         {
@@ -281,7 +297,7 @@ public:
     bool undo() override
     {
         if (!lane) return false;
-        stored = takeClipByUid(*lane, addedUid);
+        stored = takeClipByUid(*lane, addedUid, &storedIndex);
         if (! stored) return false;
         addedPtr = nullptr;
         if (onChange) onChange();
@@ -300,6 +316,7 @@ private:
     AudioClip*                  addedPtr { nullptr };
     juce::int64                 addedUid { 0 };
     std::unique_ptr<AudioClip>  stored;
+    size_t                      storedIndex { 0 };
 };
 
 // クリップ削除（unique_ptr で保持して undo で復活）
@@ -313,7 +330,7 @@ public:
     bool perform() override
     {
         if (!lane || clipUid == 0) return false;
-        stored = takeClipByUid(*lane, clipUid);
+        stored = takeClipByUid(*lane, clipUid, &storedIndex);
         if (! stored) return false;
         if (onChange) onChange();
         return true;
@@ -322,7 +339,7 @@ public:
     bool undo() override
     {
         if (!lane || !stored) return false;
-        lane->clips.push_back(std::move(stored));
+        insertClipAt(*lane, std::move(stored), storedIndex);
         if (onChange) onChange();
         return true;
     }
@@ -331,6 +348,7 @@ private:
     Lane*                       lane;
     juce::int64                 clipUid;
     std::unique_ptr<AudioClip>  stored;
+    size_t                      storedIndex { 0 };
     std::function<void()>       onChange;
 };
 
@@ -363,8 +381,9 @@ public:
         if (!lane || origState.uid == 0) return false;
 
         // 元クリップを lane から storedOriginal へ移動
-        storedOriginal = takeClipByUid(*lane, origState.uid);
+        storedOriginal = takeClipByUid(*lane, origState.uid, &origIndex);
         if (!storedOriginal) return false;
+        const size_t numBefore = lane->clips.size();
         origAra = storedOriginal->getAra();   // Redo では分割前のクリップの今の ARA を引き継ぐ
 
         const double cs = origState.startPos;
@@ -424,6 +443,7 @@ public:
                     rightPts.push_back({ p.time - splitTimeInClip, p.dB });
         }
 
+        placePiecesAt(*lane, numBefore, origIndex);
         if (onChange) onChange();
         return true;
     }
@@ -451,7 +471,7 @@ public:
             origState.clip = storedOriginal.get();
             origState.restore();
             storedOriginal->setAra(piecesAra);
-            lane->clips.push_back(std::move(storedOriginal));
+            insertClipAt(*lane, std::move(storedOriginal), origIndex);
         }
 
         if (onChange) onChange();
@@ -474,6 +494,7 @@ private:
     ClipAra                       origAra;
 
     std::unique_ptr<AudioClip>     storedOriginal;
+    size_t                         origIndex { 0 };   // 並びの中の位置 (分割しても前後関係を変えない)
     juce::int64                    leftUid  { 0 };
     juce::int64                    rightUid { 0 };
     ClipSink                       deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
@@ -514,8 +535,9 @@ public:
         if (!lane || origState.uid == 0) return false;
 
         // 元クリップを lane から storedOriginal へ移動
-        storedOriginal = takeClipByUid(*lane, origState.uid);
+        storedOriginal = takeClipByUid(*lane, origState.uid, &origIndex);
         if (!storedOriginal) return false;
+        const size_t numBefore = lane->clips.size();
         origAra = storedOriginal->getAra();   // Redo では元クリップの今の ARA を引き継ぐ
 
         createdUids.resize(keepSegments.size(), 0);
@@ -559,6 +581,7 @@ public:
             nc->setFadeOutSecs(fadeOutSecs);
         }
 
+        placePiecesAt(*lane, numBefore, origIndex);
         if (onChange) onChange();
         juce::ignoreUnused(origDur);
         return true;
@@ -587,7 +610,7 @@ public:
             origState.clip = storedOriginal.get();
             origState.restore();
             storedOriginal->setAra(piecesAra);
-            lane->clips.push_back(std::move(storedOriginal));
+            insertClipAt(*lane, std::move(storedOriginal), origIndex);
         }
 
         if (onChange) onChange();
@@ -611,6 +634,7 @@ private:
     ClipAra                       origAra;
 
     std::unique_ptr<AudioClip>     storedOriginal;
+    size_t                         origIndex { 0 };   // 並びの中の位置 (分割しても前後関係を変えない)
     std::vector<juce::int64>       createdUids;   // keepSegments と同じ並び (0 = 未生成)
     ClipSink                       deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
 };
