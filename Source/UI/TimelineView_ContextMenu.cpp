@@ -471,7 +471,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                         : juce::ThreadWithProgressWindow(
                             /*title*/ makeTitle(sem),
                             /*hasProgressBar*/ true,
-                            /*hasCancelButton*/ false),
+                            /*hasCancelButton*/ true),
                           inFile(in), outFile(out), formatManager(fmt), semitones(sem) {}
 
                     static juce::String makeTitle(double sem)
@@ -499,8 +499,8 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                 auto job = std::make_unique<PitchJob>(
                     srcFile, outFile, rcRef.track->getFormatManager(), (double) semis);
                 const ModalTaskGuard busy;
-                const bool finished = job->runThread();  // モーダル
-                if (!finished || !job->ok)
+                if (! job->runThread()) return;   // キャンセル: 元の音のまま (書きかけのファイルは残らない)
+                if (! job->ok)
                 {
                     juce::AlertWindow::showAsync(juce::MessageBoxOptions()
                         .withIconType(juce::MessageBoxIconType::WarningIcon)
