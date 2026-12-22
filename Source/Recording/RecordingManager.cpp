@@ -92,6 +92,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
         ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
         : juce::AudioFormatWriterOptions::SampleFormat::integral;
 
+    std::vector<AudioEngine::RecordingTarget> targets;
     for (int i = 0; i < trackManager.getTrackCount(); ++i)
     {
         auto* track = trackManager.getTrack(i);
@@ -141,17 +142,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
         if (loopRecording)
             tw->setFlushInterval((int)(sampleRate * 0.1));  // 100ms 毎にディスクへ反映
 
-        // 複数トラック同時録音: 1 トラック目は setRecordingTarget で「単一設定」、
-        // 2 トラック目以降は addRecordingTarget で追加する。
-        // (1 トラック目で clear が走ることで、前回の録音設定が残らないように)
-        if (activeRecordings.empty())
-            audioEngine.setRecordingTarget(tw.get(), &track->getLiveBuffer(),
-                                           track->getInputChannel(),
-                                           track->isStereo());
-        else
-            audioEngine.addRecordingTarget(tw.get(), &track->getLiveBuffer(),
-                                            track->getInputChannel(),
-                                            track->isStereo());
+        targets.push_back({ tw.get(), &track->getLiveBuffer(), track->getInputChannel(), track->isStereo() });
 
         ActiveRecording ar;
         ar.track         = track;
@@ -174,6 +165,9 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
     // パンチイン録音開始時刻 (ミュート位置) と書き込み開始位置を AudioEngine に通知
     if (!activeRecordings.empty() || punchFromRetro)
         audioEngine.setRecordingActive(true, recStartSec, writeFrom);
+    // 全トラックのファイルを用意し終えてから、まとめて書き始める (同じブロックから始まる)
+    if (! targets.empty())
+        audioEngine.setRecordingTargets(std::move(targets));
 
     recording = punchFromRetro || !activeRecordings.empty();
     return recording;

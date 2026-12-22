@@ -415,6 +415,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testRecordingFirstWriteMarker();
         testRetroFirstWriteMarker();
         testLoopTakesWithLateFile();
+        testTracksRecordedTogetherStartTogether();
         testStereoWriterMonoInput();
         testLoopWrapFromOutside();
         testLoopIsSampleExact();
@@ -1723,6 +1724,57 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expectWithinAbsoluteError(take->getStartPosition(), 3.0 + lateBlocks * blockSecs,
                                       blockSecs * 1.5);
             expectWithinAbsoluteError(take->getFileOffset(), 0.0, 1e-6);
+        }
+    }
+
+    void testTracksRecordedTogetherStartTogether()
+    {
+        // 回帰テスト: 同時録音の 2 本目以降は、ファイルを用意している間に進んだ分だけ書き始めが
+        // 遅れ、音が手前へずれていた。1 本用意するたびに音声処理を 3 ブロック進めて再現する
+        beginTest("tracks recorded together start together and stay in time");
+        Scene s;
+        s.start();
+        RecordingManager mgr(s.engine, *s.tm, s.fmt);
+        mgr.setBitDepth(32);
+        for (int i = 0; i < 3; ++i) s.tm->addTrack({}, i == 1)->setRecArmed(true);
+
+        auto run = [&] (int blocks)   // 入力の値 = その瞬間の再生位置 (秒)
+        {
+            juce::AudioBuffer<float> in(1, kBlock), out(2, kBlock);
+            for (int b = 0; b < blocks; ++b)
+            {
+                const double pos = s.engine.getCurrentPositionSeconds();
+                for (int i = 0; i < kBlock; ++i) in.setSample(0, i, (float) (pos + i / kSR));
+                const float* ins[1] = { in.getReadPointer(0) };
+                float* outs[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+                s.engine.audioDeviceIOCallbackWithContext(ins, 1, outs, 2, kBlock, {});
+            }
+        };
+        auto recDir = tempDir.getChildFile("together");
+        mgr.getAudioFolder = [&, recDir] { run(3); return recDir; };
+
+        s.engine.setPosition(0.5);
+        s.engine.play();
+        expect(mgr.startRecording(0.5, 0.5), "recording starts");
+        run(40);
+        mgr.stopRecording(s.engine.getCurrentPositionSeconds());
+        s.engine.stop();
+
+        juce::int64 length = -1;
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* lane = s.tm->getTrack(i)->getLane(0);
+            expectEquals((int) lane->clips.size(), 1);
+            if (lane->clips.empty()) continue;
+            auto* c = lane->clips.front().get();
+            std::unique_ptr<juce::AudioFormatReader> r(s.fmt.createReaderFor(c->getFile()));
+            expect(r != nullptr, "file opens");
+            if (r == nullptr) continue;
+            juce::AudioBuffer<float> one(2, 1);
+            r->read(&one, 0, 1, (juce::int64) std::llround((c->getFileOffset() + 0.2) * kSR), true, true);
+            expectWithinAbsoluteError((double) one.getSample(0, 0), c->getStartPosition() + 0.2, 2.0 / kSR);
+            if (length < 0) length = r->lengthInSamples;
+            expectEquals(r->lengthInSamples, length, "same length");
         }
     }
 

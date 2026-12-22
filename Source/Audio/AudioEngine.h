@@ -256,12 +256,16 @@ public:
                             int inputCh = 0,
                             bool stereo = false);
 
-    // 複数ターゲット対応: 1 つ追加する (別マイク等で複数トラック同時録音)。
-    // 同じ AudioEngine コールバックで全ターゲットに同じ numSamples 分を書き込む。
-    void addRecordingTarget(juce::AudioFormatWriter::ThreadedWriter* writer,
-                            LiveRecordingBuffer* liveBuffer,
-                            int inputCh,
-                            bool stereo);
+    // 複数トラックの同時録音 (トラック毎の writer / input ch / stereo)。必ず全部まとめて渡す:
+    // 1 つずつ登録すると、間に音声処理が挟まったトラックだけ書き始めが遅れて位置がずれる
+    struct RecordingTarget
+    {
+        juce::AudioFormatWriter::ThreadedWriter* writer     { nullptr };
+        LiveRecordingBuffer*                     liveBuffer { nullptr };
+        int                                      inputCh    { 0 };
+        bool                                     stereo     { false };
+    };
+    void setRecordingTargets(std::vector<RecordingTarget> targets);
 
     void clearRecordingTargets();
 
@@ -675,15 +679,6 @@ private:
     // 制限し、アイドル時の不要な log10 を避ける。preparePlayback で更新。
     std::atomic<int> meterTrackCount { 0 };
 
-    // 複数同時録音ターゲット (各 Track 毎の writer / input ch / stereo)。
-    // 全ターゲットが同じ AudioEngine コールバックで同期書き込みされる。
-    struct RecordingTarget
-    {
-        juce::AudioFormatWriter::ThreadedWriter* writer     { nullptr };
-        LiveRecordingBuffer*                     liveBuffer { nullptr };
-        int                                      inputCh    { 0 };
-        bool                                     stereo     { false };
-    };
     // 録音設定スナップショット (recLock の lock-free 化)。targets + 遡及録音の影ライターを
     // 1 つの不変 config にまとめ、shared_ptr を recConfigLock (極小 SpinLock) 下で差し替える。
     // audio thread はブロック先頭で 1 回コピーするだけ。writer 破棄を伴う teardown setter は

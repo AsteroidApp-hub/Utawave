@@ -752,6 +752,7 @@ struct FlowPunchIn : FlowTest
         app.seek(0.0);
         const auto firstFile = fileOf(mainClip(a));
         const double firstDur = durationOf(mainClip(a));
+        const double firstEnd = mainClip(a) != nullptr ? mainClip(a)->getEndPosition() : 0.0;
 
         app.pressPlay();
         app.waitForPosition(0.5);
@@ -773,7 +774,7 @@ struct FlowPunchIn : FlowTest
             for (int i = 0; i < 2; ++i)
                 expectWithinAbsoluteError(c[(size_t) i]->getEndPosition() - c[(size_t) i + 1]->getStartPosition(), 0.030, 0.002,
                                           "30 ms crossfade");
-            expectWithinAbsoluteError(c[2]->getEndPosition(), firstDur, 1.0e-3, "the end is untouched");
+            expectWithinAbsoluteError(c[2]->getEndPosition(), firstEnd, 1.0e-3, "the end is untouched");
             for (auto* clip : c) { expectGapless(clip->getFile()); expectInPlace(clip); }
             expectEquals(takeCount(t), 2, "both takes kept");
         }

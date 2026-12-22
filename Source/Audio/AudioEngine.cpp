@@ -435,6 +435,13 @@ void AudioEngine::setMonitorChain(PluginChain* chain, int inputCh, bool stereo, 
 void AudioEngine::setRecordingTarget(juce::AudioFormatWriter::ThreadedWriter* writer,
                                      LiveRecordingBuffer* liveBuffer, int inputCh, bool stereo)
 {
+    std::vector<RecordingTarget> targets;
+    if (writer != nullptr) targets.push_back({ writer, liveBuffer, inputCh, stereo });
+    setRecordingTargets(std::move(targets));
+}
+
+void AudioEngine::setRecordingTargets(std::vector<RecordingTarget> targets)
+{
     auto next = std::make_shared<RecordingConfig>();
     // 遡及録音の設定は現 config から引き継ぐ (この API は targets のみ差し替える)。
     {
@@ -447,31 +454,17 @@ void AudioEngine::setRecordingTarget(juce::AudioFormatWriter::ThreadedWriter* wr
             next->retroStereo  = activeRecConfig->retroStereo;
         }
     }
-    if (writer != nullptr)
+    if (! targets.empty())
     {
-        next->targets.push_back({ writer, liveBuffer, inputCh, stereo });
+        next->targets = std::move(targets);
         // 新しい録音セッションの開始: 実書き込み開始位置マーカーをリセットする。
         // config 公開前に store するので、audio thread が新 config で書き始めるより
-        // 必ず先になる (teardown の writer==nullptr ではリセットしない: 停止処理が
+        // 必ず先になる (teardown の空の targets ではリセットしない: 停止処理が
         // クリップ配置のためこの値を読むのは teardown の後)
         recFirstWritePos.store(-1.0);
     }
     // 既存ターゲットを破棄するため teardown バリアを張る (録音停止時の writer.reset() 前提)。
     publishRecConfig(std::move(next), /*drain=*/ true);
-}
-
-void AudioEngine::addRecordingTarget(juce::AudioFormatWriter::ThreadedWriter* writer,
-                                     LiveRecordingBuffer* liveBuffer, int inputCh, bool stereo)
-{
-    if (writer == nullptr) return;
-    auto next = std::make_shared<RecordingConfig>();
-    {
-        const juce::SpinLock::ScopedLockType l(recConfigLock);
-        if (activeRecConfig) *next = *activeRecConfig;   // 既存 (targets + retro) をコピー
-    }
-    next->targets.push_back({ writer, liveBuffer, inputCh, stereo });
-    // 追加のみ (既存 writer は新 config にも残る) なので drain 不要。
-    publishRecConfig(std::move(next), /*drain=*/ false);
 }
 
 void AudioEngine::clearRecordingTargets()
