@@ -252,6 +252,43 @@ void writeTone(const juce::File& f, double secs, double freq = 440.0)
     w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
 }
 
+// 曲の中身 = 保存されるファイルの内容。元に戻す対象にしていない項目 (画面の見え方・録音の準備・再生位置) は除く
+juce::String songState(const juce::File& f)
+{
+    auto xml = juce::parseXML(f);
+    if (xml == nullptr) return "unreadable";
+    std::function<void(juce::XmlElement&)> clean = [&] (juce::XmlElement& e)
+    {
+        for (auto* a : { "recArmed", "inputMonitor", "inputChannel", "customHeight", "customLaneHeight", "lanesCollapsed",
+                         "insertSlotsVisible", "folderOpen", "playheadSecs" })
+            e.removeAttribute(a);
+        for (int i = 0; i < e.getNumAttributes(); ++i)   // 保存した数字の最後の桁の丸めは違いとみなさない
+            if (const auto v = e.getAttributeValue(i); v.containsChar('.') && v.containsOnly("-0123456789.e"))
+                e.setAttribute(e.getAttributeName(i), juce::String(v.getDoubleValue(), 8));
+        if (e.hasTagName("Track") || e.hasTagName("Lanes"))   // 使い終わった空のテイクレーンは残っていてよい
+            for (int i = e.getNumChildElements(); --i >= 0;)
+            {
+                auto* c = e.getChildElement(i);
+                if (! c->hasTagName("Lane")) break;
+                if (c->getNumChildElements() > 0) break;
+                e.removeChildElement(c, true);
+            }
+        for (auto* c : e.getChildIterator()) clean(*c);
+    };
+    for (auto* n : { "View", "Loop", "Settings" }) xml->deleteAllChildElementsWithTagName(n);
+    clean(*xml);
+    return xml->toString();
+}
+
+juce::String firstDifference(const juce::String& a, const juce::String& b)
+{
+    const auto x = juce::StringArray::fromLines(a), y = juce::StringArray::fromLines(b);
+    for (int i = 0; i < juce::jmax(x.size(), y.size()); ++i)
+        if (x[i] != y[i])
+            return "line " + juce::String(i) + "\n    want " + x[i].trim().substring(0, 420) + "\n    got  " + y[i].trim().substring(0, 420);
+    return {};
+}
+
 } // namespace
 
 // ─────────────────────────────────────────────────────────────────────────

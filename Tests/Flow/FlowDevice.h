@@ -33,6 +33,7 @@ public:
 
     // 出力に出た最大の音量 (前回読んでから)
     float takeOutputPeak() { return outPeak.exchange(0.0f); }
+    std::atomic<int> brokenOutput { 0 };            // 出力に出た壊れた値 (NaN / 無限大) の数
 
     static float inputValue(juce::int64 index, int channel)
     {

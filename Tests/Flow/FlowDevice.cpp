@@ -107,6 +107,9 @@ private:
                 if (std::abs(moved - num / rate) < 1.0e-6)
                     dev.addBlock({ index, before, num, rate });
             }
+            for (int ch = 0; ch < nOut; ++ch)
+                for (int i = 0; i < num; ++i)
+                    if (! std::isfinite(out.getSample(ch, i))) ++dev.brokenOutput;
             dev.addOutputPeak(out.getMagnitude(0, num));
 
             index += num;
