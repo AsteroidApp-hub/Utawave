@@ -16,6 +16,8 @@ namespace peek
     FLOW_EXPOSE(chainRestoreQuiet,            int MainComponent::*)
     FLOW_EXPOSE(handlePluginDropAcrossTracks, void (MainComponent::*)(int, int, int, int, bool))
     FLOW_EXPOSE(deleteTracks,                 void (MainComponent::*)(std::vector<int>))
+    struct dialogTextTag { using type = juce::String juce::AlertWindow::*; friend type access(dialogTextTag); };
+    template struct Expose<dialogTextTag, &juce::AlertWindow::text>;
     FLOW_EXPOSE(duplicateTrack,               void (MainComponent::*)(int, bool))
 }
 
@@ -27,9 +29,13 @@ namespace
 struct Fakes
 {
     juce::StringArray broken, made;
+    // ここに名前がある間は、音の処理 / 準備 / 設定の取り出しで例外を投げる (音の処理は再生の途中からも変えられる)
+    std::atomic<bool> processThrows { false };
+    juce::StringArray prepareThrows, saveThrows;
     std::function<void(const juce::String&)> whileCreating;
     int alive { 0 };
     static Fakes& get() { static Fakes f; return f; }
+    void reset() { broken.clear(); made.clear(); prepareThrows.clear(); saveThrows.clear(); processThrows = false; whileCreating = {}; alive = 0; }
 };
 
 struct FakePlugin : juce::AudioPluginInstance
@@ -40,9 +46,14 @@ struct FakePlugin : juce::AudioPluginInstance
     ~FakePlugin() override { --Fakes::get().alive; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = desc; }
     const juce::String getName() const override { return desc.name; }
-    void prepareToPlay(double, int) override {}
+    void prepareToPlay(double, int) override { if (Fakes::get().prepareThrows.contains(desc.name)) throw std::runtime_error("cannot prepare"); }
     void releaseResources() override {}
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        if (! desc.name.startsWith("Loud")) return;
+        if (Fakes::get().processThrows) throw std::runtime_error("cannot process");
+        b.applyGain(0.5f);
+    }
     double getTailLengthSeconds() const override { return 0.0; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
@@ -53,7 +64,7 @@ struct FakePlugin : juce::AudioPluginInstance
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
-    void getStateInformation(juce::MemoryBlock& m) override { m.replaceAll(state.toRawUTF8(), state.getNumBytesAsUTF8()); }
+    void getStateInformation(juce::MemoryBlock& m) override { if (Fakes::get().saveThrows.contains(desc.name)) throw std::runtime_error("cannot save"); m.replaceAll(state.toRawUTF8(), state.getNumBytesAsUTF8()); }
     void setStateInformation(const void* p, int n) override
     {
         if (desc.name.startsWith("State")) throw std::runtime_error("bad state");
@@ -92,13 +103,14 @@ class PluginLoadTests : public FlowTest
 {
 public:
     PluginLoadTests(const char* name, void (PluginLoadTests::*what)()) : FlowTest(name), run(what) {}
-    void runTest() override { Fakes::get() = {}; (this->*run)(); Fakes::get().whileCreating = {}; expectEquals(Fakes::get().alive, 0, "all of them are gone"); }
+    void runTest() override { Fakes::get().reset(); (this->*run)(); Fakes::get().whileCreating = {}; expectEquals(Fakes::get().alive, 0, "all of them are gone"); }
 
     static std::vector<std::unique_ptr<PluginLoadTests>> all()
     {
         std::vector<std::unique_ptr<PluginLoadTests>> v;
         v.push_back(std::make_unique<PluginLoadTests>("plugins loaded after opening", &PluginLoadTests::testLoading));
         v.push_back(std::make_unique<PluginLoadTests>("plugins that do not load", &PluginLoadTests::testBroken));
+        v.push_back(std::make_unique<PluginLoadTests>("plugins with bugs", &PluginLoadTests::testTroubles));
         v.push_back(std::make_unique<PluginLoadTests>("plugins loading at random", &PluginLoadTests::testRandom));
         v.push_back(std::make_unique<PluginLoadTests>("scanning plugins", &PluginLoadTests::testScanning));
         v.push_back(std::make_unique<PluginLoadTests>("checking plugins for ARA", &PluginLoadTests::testAraRecheck));
@@ -297,6 +309,64 @@ private:
         }
     }
 
+    void testTroubles()
+    {
+        const char* title = u8"プラグインでエラーが起きました"; const auto file = projectPath("Buggy");
+        const auto open = [&](App& a) { install(a, { "Alpha", "Loud" }); expect(a.mc.openExistingProject(file)); };
+        const auto text = [&] { auto* w = currentDialog(); return w != nullptr ? w->*access(peek::dialogTextTag {}) : juce::String("no dialog"); };
+        {
+            App a; create(a, file); a.addTrack(); put(a, 0, 0, "Alpha", "first"); put(a, 0, 1, "Loud", "loud"); put(a, -1, 0, "Alpha", "m"); a.saveTo(file);
+            const auto wav = file.getSiblingFile("Audio").getChildFile("tone.wav"); wav.getParentDirectory().createDirectory();
+            juce::AudioBuffer<float> b(1, 48000 * 4); for (int i = 0; i < b.getNumSamples(); ++i) b.setSample(0, i, 0.25f);
+            std::unique_ptr<juce::OutputStream> os = wav.createOutputStream(); juce::WavAudioFormat fmt;
+            auto w = fmt.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(48000.0).withNumChannels(1).withBitsPerSample(24));
+            expect(w != nullptr && w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples())); w.reset();
+            a.tracks().getTrack(0)->addClipToLane0(wav, 0.0, 4.0); a.saveTo(file);
+        }
+
+        beginTest("plugins with bugs: a project is saved even when a plugin throws, with the settings read last");
+        {
+            App a; open(a); expect(loaded(a)); Fakes::get().saveThrows.add("Alpha");
+            answering({ { title, "OK", [&] { expect(text().contains("Alpha") && ! text().contains("Loud"), text()); } } }, [&] { a.saveTo(file); settle(); pump(200); });
+            expectEquals(inFile(file), juce::String("0=Alpha:m | 0=Alpha:first 1=Loud:loud"));
+            a.autoSave(); a.saveTo(file); pump(200); expectNoDialog("told once"); expect(! a.dirty());
+            expectEquals(inFile(file), juce::String("0=Alpha:m | 0=Alpha:first 1=Loud:loud"));
+            FLOW_GET(a.mc, duplicateTrack)(0, false); settle(); pump(150);
+            Fakes::get().saveThrows.clear();
+            expect(now(a).endsWith("| 0=Alpha:first 1=Loud:loud | 0=Alpha:first 1=Loud:loud"), now(a));
+        }
+
+        beginTest("plugins with bugs: one that throws while playing is stopped and told, the app goes on");
+        {
+            App a; open(a); expect(loaded(a)); a.pressPlay(); pump(150);
+            Fakes::get().processThrows = true;
+            answering({ { title, "OK", [&] { expect(text().contains("Loud") && ! text().contains("Alpha"), text()); } } },
+                      [&] { expect(waitFor([&] { return chain(a, 0).isFailed(1); })); pump(300); });
+            expect(a.playing(), "still playing"); expect(! a.dirty(), "not a change of the song"); expect(! chain(a, 0).isFailed(0));
+            pump(200); a.pressStop(); a.saveTo(file); expectEquals(inFile(file), juce::String("0=Alpha:m | 0=Alpha:first 1=Loud:loud"), "nothing lost");
+            Fakes::get().processThrows = false;
+        }
+
+        beginTest("plugins with bugs: one that throws during an export leaves its effect out, the rest is written");
+        {
+            App a; open(a); expect(loaded(a)); juce::AudioBuffer<float> with, without;
+            const auto render = [&](juce::AudioBuffer<float>& out, bool breaks)
+            { a.engine().renderOfflineRange(1.0, 2.0, out, [&](double done) { if (breaks && done > 0.5) Fakes::get().processThrows = true; }); };
+            render(with, false); expectWithinAbsoluteError(with.getSample(0, 24000), 0.125f, 0.001f);
+            answering({ { title, "OK", [&] { expect(text().contains("Loud"), text()); } } }, [&] { render(without, true); pump(200); });
+            expectWithinAbsoluteError(without.getSample(0, 12000), 0.125f, 0.001f); expectWithinAbsoluteError(without.getSample(0, 40000), 0.25f, 0.001f); expectEquals(without.getNumSamples(), with.getNumSamples());
+            Fakes::get().processThrows = false;
+        }
+
+        beginTest("plugins with bugs: one that throws while it is prepared does not stop the song from opening");
+        {
+            Fakes::get().prepareThrows.add("Loud");
+            App a; answering({ { title, "OK" } }, [&] { open(a); expect(loaded(a)); pump(300); });
+            expect(chain(a, 0).isFailed(1)); expect(! a.dirty()); expectEquals(now(a), juce::String("0=Alpha:m | 0=Alpha:first 1=Loud:loud"));
+            Fakes::get().prepareThrows.clear();
+        }
+    }
+
     // ── スキャン (画面からの操作は SmallWindowTests の plugin manager) ──
     juce::File plugins() const { return root.getChildFile("Plug-ins"); }
     void files(std::initializer_list<const char*> names) const
@@ -311,6 +381,13 @@ private:
     }
     static juce::String stored() { PluginManager m; m.load(); return listed(m.getKnownPluginList()); }
 
+    // Windows では、落ちた子プロセスに気づくまで 1 つにつき 10 秒ほどかかる (JUCE の生存確認の間隔)
+   #if JUCE_WINDOWS
+    static constexpr int kScanMs = 150000;
+   #else
+    static constexpr int kScanMs = 30000;
+   #endif
+
     void testScanning()
     {
         PluginManager pm; pm.initialise();
@@ -322,7 +399,7 @@ private:
             last = -1.0; finished = backwards = false;
             pm.startScan([&](double p, juce::String) { backwards = backwards || p < last - 1.0e-9 || p > 1.0; last = p; }, [&] { finished = true; });
         };
-        const auto complete = [&] { scan(); const bool ok = waitFor([&] { return finished; }, 30000); settle(); return ok && ! backwards; };
+        const auto complete = [&] { scan(); const bool ok = waitFor([&] { return finished; }, kScanMs); settle(); return ok && ! backwards; };
 
         beginTest("scan: every kind in one file, slow ones, broken replies and empty files");
         files({ "Good A", "Multi B", "Slow C", "Garbage D", "Nothing E" });
@@ -384,13 +461,13 @@ private:
         {
             PluginManager pm; pm.initialise(); fill(pm, false); expectEquals(stored(), before);
             beginTest("ARA check: marks those that support it and changes nothing else");
-            pm.startAraRecheck(done); expect(waitFor([&] { return found >= 0; }, 20000));
+            pm.startAraRecheck(done); expect(waitFor([&] { return found >= 0; }, kScanMs));
             expectEquals(found, 4); expect(completed); expectEquals(listed(pm.getKnownPluginList()), after); expectEquals(stored(), after);
             expect(pm.getSkippedPluginNames().isEmpty(), "one that crashes stays usable");
 
             beginTest("ARA check: stopped by a scan or by closing the app");
             files({ "Good Ara A", "Good B", "Crash C", "Multi Ara D", "Hang E" }); fill(pm, true); found = -1;
-            pm.startAraRecheck(done); expect(waitFor([&] { return listed(pm.getKnownPluginList()).contains("A*"); }, 20000)); pump(300);
+            pm.startAraRecheck(done); expect(waitFor([&] { return listed(pm.getKnownPluginList()).contains("A*"); }, kScanMs)); pump(300);
             pm.cancelScan(); settle(); expect(! completed, "to be continued at the next start"); expectEquals(found, 4); expect(! pm.isScanning());
         }
         for (bool hang : { false, true })
@@ -400,7 +477,7 @@ private:
             { PluginManager pm; fill(pm, hang); }
             auto p = AppPreferences::load(); p.araRecheckDone = false; p.save();
             {
-                App a; expect(waitFor([&] { return hang ? FLOW_GET(a.mc, pluginManager).isScanning() : AppPreferences::load().araRecheckDone; }, 20000));
+                App a; expect(waitFor([&] { return hang ? FLOW_GET(a.mc, pluginManager).isScanning() : AppPreferences::load().araRecheckDone; }, kScanMs));
                 if (hang) pump(500);
                 if (! hang) expectEquals(stored(), after);
             }

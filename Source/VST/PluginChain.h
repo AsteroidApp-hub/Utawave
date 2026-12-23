@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include <map>
 #include <vector>
+#include "PluginGuard.h"
 
 /**
     トラック単位のインサートエフェクトチェーン。
@@ -49,6 +50,29 @@ public:
         return activePluginCount.load(std::memory_order_acquire);
     }
     juce::AudioPluginInstance* getPlugin(int index) const;
+
+    // 取り出したプラグイン 1 つ分。Undo や別トラックへの移動で、付いている状態ごと往復させる
+    struct Held
+    {
+        std::unique_ptr<juce::AudioPluginInstance> plugin;
+        bool         bypassed { false };
+        juce::String lastState;
+    };
+    Held take(int index);
+    void put(int slotIdx, Held held);   // held.plugin が空なら何もしない
+
+    // ─── エラーを起こしたプラグイン (メッセージスレッド) ───
+    // 音の処理や準備で例外を投げたプラグインは止める (音は素通し・設定は残す)。準備の失敗は次の準備で、
+    // 音の処理の失敗はバイパスを入れて切った時か挿し直した時に、もう一度試す
+    bool isFailed(int index) const;
+    // 前に呼んでから新しくエラーを起こしたものの名前
+    struct Failures { juce::StringArray audio, state; bool changed { false }; };
+    Failures takeFailures();
+
+    // 今の設定 (base64) を受け取る。プラグインが例外を投げたら、最後に受け取れた設定を返す
+    juce::String readState(int index);
+    // 曲を開いた時など、挿した直後に元の設定を教えておく (readState が失敗した時に使う)
+    void rememberState(int index, const juce::String& base64);
 
     // ─── 読み込めなかったプラグイン (メッセージスレッドのみ) ───
     // プロジェクトを開いた時に見つからなかった / 生成できなかったプラグインの保存データ (<Plugin> 要素)
@@ -160,6 +184,14 @@ private:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         bool bypassed { false };
         juce::uint32 seenEdits { 0 };   // 内蔵エフェクトの編集回数 (挿した時点を基準にする)
+
+        enum class Trouble { none, prepare, process };
+        Trouble      trouble { Trouble::none };    // none 以外の間は音の処理に使わない (chainLock 下)
+        bool         stateFailed { false };        // 最後の readState が失敗した
+        bool         audioTold { false }, stateTold { false }, seenTrouble { false };   // 知らせ済み (メッセージスレッド)
+        juce::String lastState;                    // 最後に受け取れた設定 (メッセージスレッド)
+
+        bool usable() const noexcept { return plugin != nullptr && trouble == Trouble::none; }
     };
 
     // 1 プラグインをチェーンの I/O 規約で prepare し直す共通シーケンス。**chainLock 保持下で呼ぶこと**。
@@ -167,6 +199,9 @@ private:
     // 微妙な制約がある (一部プラグインは prepare 前の releaseResources が必須)。prepareToPlay と
     // setOfflineRenderMode の両方がこれを使い、順序がドリフトしないようにする。
     static void prepareSlot(Slot* s, double sampleRate, int blockSize);
+    static void setTrouble(Slot& s, Slot::Trouble t) noexcept;
+    // 挿す前の準備 (chainLock の外で行う)
+    std::unique_ptr<Slot> makeSlot(std::unique_ptr<juce::AudioPluginInstance> plugin);
 
     juce::OwnedArray<Slot>      slots;
     std::map<int, std::unique_ptr<juce::XmlElement>> missingPlugins;   // スロット → 保存データ

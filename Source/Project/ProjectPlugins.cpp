@@ -45,9 +45,8 @@ std::unique_ptr<juce::XmlElement> toXml(PluginChain& chain, int slot)
     e->setAttribute("manufacturer", desc.manufacturerName);
     e->setAttribute("format",       desc.pluginFormatName);
     e->setAttribute("bypassed",     chain.isBypassed(slot) ? 1 : 0);
-    juce::MemoryBlock state;
-    plugin->getStateInformation(state);
-    if (state.getSize() > 0) e->setAttribute("state", state.toBase64Encoding());
+    // 設定を出せない (例外を投げる) プラグインは、最後に受け取れた設定を書く
+    if (const auto state = chain.readState(slot); state.isNotEmpty()) e->setAttribute("state", state);
     return e;
 }
 
@@ -107,8 +106,7 @@ void load(const juce::XmlElement& parent, PluginChain& chain, Track* track, cons
                 s.missingPlugins->push_back({ track != nullptr ? track->getName() : juce::String(), e->getStringAttribute("name", id) });
             continue;
         }
-        chain.insertPluginAt(slot, std::move(plugin));
-        if (bypassed) chain.setBypassed(slot, true);
+        chain.put(slot, { std::move(plugin), bypassed, state });
     }
 }
 

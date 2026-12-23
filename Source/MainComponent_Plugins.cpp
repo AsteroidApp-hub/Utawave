@@ -707,7 +707,7 @@ void MainComponent::handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
         // 元プラグインの description と state を取得して、同じ種類の新インスタンスを生成
         const auto desc = srcPlugin->getPluginDescription();
         juce::MemoryBlock state;
-        srcPlugin->getStateInformation(state);
+        state.fromBase64Encoding(srcChainPtr->readState(srcSlot));
 
         const double sr = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
         const int    bs = 512;

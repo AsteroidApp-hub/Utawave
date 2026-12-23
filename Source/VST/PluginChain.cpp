@@ -40,32 +40,48 @@ PluginChain::~PluginChain()
     releaseResources();
 }
 
+// 1 つ分の準備。createPluginInstance の中で既に準備されていることがあるので、先に解放してから
+// 準備し直す (Nectar 4 等で必須)。サイドチェイン等の余分なバスは切ってから 2ch に固定する
+// (切らないと、メイン以外のバッファを期待して落ちるプラグインがある。bx_console 等)
+static bool preparePlugin(juce::AudioPluginInstance& p, double sampleRate, int blockSize, bool alsoPrepare)
+{
+    PluginGuard::call([&] { p.releaseResources(); });
+    return PluginGuard::call([&]
+    {
+        p.disableNonMainBuses();
+        p.setPlayConfigDetails(2, 2, sampleRate, blockSize);
+        if (alsoPrepare) p.prepareToPlay(sampleRate, blockSize);
+    });
+}
+
+void PluginChain::setTrouble(Slot& s, Slot::Trouble t) noexcept
+{
+    if (s.trouble == t) return;
+    s.trouble = t;
+    PluginGuard::changes.fetch_add(1, std::memory_order_release);
+}
+
+std::unique_ptr<PluginChain::Slot> PluginChain::makeSlot(std::unique_ptr<juce::AudioPluginInstance> plugin)
+{
+    auto slot = std::make_unique<Slot>();
+    const auto [psr, pbs] = getPrepared();
+    const bool ready = psr > 0.0 && pbs > 0;
+    if (! preparePlugin(*plugin, ready ? psr : 48000.0, ready ? pbs : 512, ready))
+        setTrouble(*slot, Slot::Trouble::prepare);
+    plugin->addListener(this);   // レイテンシ変更 (latencyChanged) を購読
+    if (auto* b = dynamic_cast<BuiltInEffect*>(plugin.get())) slot->seenEdits = b->getEditCount();
+    slot->plugin = std::move(plugin);
+    return slot;
+}
+
 void PluginChain::addPlugin(std::unique_ptr<juce::AudioPluginInstance> plugin)
 {
     if (plugin == nullptr) return;
     const LatencyWatch latencyWatch(*this);
-
-    // サイドチェイン等の非メインバスを無効化してから 2ch I/O に固定。
-    // これをしないとコンソール系/ダイナミクス系プラグインがメイン以外のバッファを
-    // 期待して null ポインタアクセスでクラッシュすることがある (bx_console 等)。
-    // また、createPluginInstance 内部で既に preparedToPlay されているプラグインを
-    // 再 prepareToPlay する際は releaseResources してから行う（Nectar 4 等で必須）。
-    plugin->releaseResources();
-    plugin->disableNonMainBuses();
-    const auto [psr, pbs] = getPrepared();
-    const double sr = psr > 0.0 ? psr : 48000.0;
-    const int    bs = pbs > 0   ? pbs : 512;
-    plugin->setPlayConfigDetails(2, 2, sr, bs);
-    if (psr > 0.0 && pbs > 0)
-        plugin->prepareToPlay(psr, pbs);
-    plugin->addListener(this);   // レイテンシ変更 (latencyChanged) を購読
-
-    auto* slot = new Slot();
-    if (auto* b = dynamic_cast<BuiltInEffect*>(plugin.get())) slot->seenEdits = b->getEditCount();
-    slot->plugin = std::move(plugin);
+    auto slot = makeSlot(std::move(plugin));
     {
         const juce::ScopedLock sl(chainLock);
-        slots.add(slot);
+        slots.add(slot.release());
         activePluginCount.store(slots.size(), std::memory_order_release);
     }
     if (onChainChanged) onChainChanged();
@@ -77,35 +93,95 @@ void PluginChain::insertPluginAt(int slotIdx, std::unique_ptr<juce::AudioPluginI
     const LatencyWatch latencyWatch(*this);
     missingPlugins.erase(slotIdx);   // 読み込めなかったプラグインの位置へ挿したら、それと置き換える
 
-    plugin->releaseResources();
-    plugin->disableNonMainBuses();
-    const auto [psr, pbs] = getPrepared();
-    const double sr = psr > 0.0 ? psr : 48000.0;
-    const int    bs = pbs > 0   ? pbs : 512;
-    plugin->setPlayConfigDetails(2, 2, sr, bs);
-    if (psr > 0.0 && pbs > 0)
-        plugin->prepareToPlay(psr, pbs);
-    plugin->addListener(this);   // レイテンシ変更 (latencyChanged) を購読
-
+    auto slot = makeSlot(std::move(plugin));
+    std::unique_ptr<Slot> replaced;
     {
         const juce::ScopedLock sl(chainLock);
         // slotIdx までの隙間を空スロットで埋める
         while (slots.size() <= slotIdx)
             slots.add(new Slot());
-
-        auto* slot = slots[slotIdx];
-        if (slot->plugin)
-        {
-            slot->plugin->removeListener(this);
-            slot->plugin->releaseResources();   // 既存があれば差し替え
-        }
-        slot->seenEdits = 0;
-        if (auto* b = dynamic_cast<BuiltInEffect*>(plugin.get())) slot->seenEdits = b->getEditCount();
-        slot->plugin   = std::move(plugin);
-        slot->bypassed = false;
+        replaced.reset(slots.removeAndReturn(slotIdx));
+        slots.insert(slotIdx, slot.release());
         activePluginCount.store(slots.size(), std::memory_order_release);
     }
+    if (replaced != nullptr && replaced->plugin != nullptr)
+    {
+        replaced->plugin->removeListener(this);
+        PluginGuard::call([&] { replaced->plugin->releaseResources(); });
+    }
     if (onChainChanged) onChainChanged();
+}
+
+PluginChain::Held PluginChain::take(int index)
+{
+    Held h;
+    h.bypassed = isBypassed(index);
+    if (index >= 0 && index < slots.size()) h.lastState = slots[index]->lastState;
+    h.plugin = extractPlugin(index);
+    return h;
+}
+
+void PluginChain::put(int slotIdx, Held held)
+{
+    if (held.plugin == nullptr) return;
+    insertPluginAt(slotIdx, std::move(held.plugin));
+    rememberState(slotIdx, held.lastState);
+    if (! held.bypassed) return;
+    setBypassed(slotIdx, true);
+    if (onChainChanged) onChainChanged();   // 挿した時の知らせはバイパスの前なので、表示をもう一度合わせる
+}
+
+bool PluginChain::isFailed(int index) const
+{
+    const juce::ScopedLock sl(chainLock);
+    return index >= 0 && index < slots.size() && slots[index]->trouble != Slot::Trouble::none;
+}
+
+PluginChain::Failures PluginChain::takeFailures()
+{
+    Failures out;
+    const juce::ScopedLock sl(chainLock);
+    for (auto* s : slots)
+    {
+        if (s->plugin == nullptr) continue;
+        const bool bad = s->trouble != Slot::Trouble::none;
+        if (bad != s->seenTrouble) { s->seenTrouble = bad; out.changed = true; }
+        if (bad && ! s->audioTold)             out.audio.add(s->plugin->getName());
+        if (s->stateFailed && ! s->stateTold)  out.state.add(s->plugin->getName());
+        s->audioTold = bad;
+        s->stateTold = s->stateFailed;
+    }
+    return out;
+}
+
+juce::String PluginChain::readState(int index)
+{
+    if (index < 0 || index >= slots.size() || slots[index]->plugin == nullptr) return {};
+    auto* plugin = slots[index]->plugin.get();
+    juce::MemoryBlock block;
+    const bool ok = PluginGuard::call([&] { plugin->getStateInformation(block); });
+
+    // 設定を出している途中で自分の画面を出すプラグインがあり、その間に枠が変わることがある
+    Slot* slot = nullptr;
+    for (auto* s : slots) if (s->plugin.get() == plugin) slot = s;
+    const auto state = ok && block.getSize() > 0 ? block.toBase64Encoding() : juce::String();
+    if (slot == nullptr) return state;
+    if (slot->stateFailed == ok)
+    {
+        slot->stateFailed = ! ok;
+        PluginGuard::changes.fetch_add(1, std::memory_order_release);
+    }
+    if (ok)
+    {
+        slot->lastState = state;
+        slot->stateTold = false;
+    }
+    return slot->lastState;
+}
+
+void PluginChain::rememberState(int index, const juce::String& base64)
+{
+    if (index >= 0 && index < slots.size()) slots[index]->lastState = base64;
 }
 
 bool PluginChain::consumeUserEdits()
@@ -129,12 +205,8 @@ void PluginChain::removePlugin(int index)
     {
         const juce::ScopedLock sl(chainLock);
         if (index < 0 || index >= slots.size()) return;
-        auto* slot = slots[index];
-        if (slot)
-        {
-            removedPlugin = std::move(slot->plugin);
-            slot->bypassed = false;
-        }
+        removedPlugin = std::move(slots[index]->plugin);
+        slots.set(index, new Slot());
         // 末尾の空スロットを掃除
         while (slots.size() > 0
                && (slots.getLast()->plugin == nullptr))
@@ -144,7 +216,7 @@ void PluginChain::removePlugin(int index)
     if (removedPlugin)
     {
         removedPlugin->removeListener(this);
-        removedPlugin->releaseResources();
+        PluginGuard::call([&] { removedPlugin->releaseResources(); });
     }
     if (onChainChanged) onChainChanged();
 }
@@ -163,11 +235,8 @@ std::unique_ptr<juce::AudioPluginInstance> PluginChain::extractPlugin(int index)
     {
         const juce::ScopedLock sl(chainLock);
         if (index < 0 || index >= slots.size()) return nullptr;
-        if (auto* slot = slots[index])
-        {
-            taken = std::move(slot->plugin);
-            slot->bypassed = false;
-        }
+        taken = std::move(slots[index]->plugin);
+        slots.set(index, new Slot());
         while (slots.size() > 0
                && (slots.getLast()->plugin == nullptr))
             slots.removeLast();
@@ -176,7 +245,7 @@ std::unique_ptr<juce::AudioPluginInstance> PluginChain::extractPlugin(int index)
     if (taken)
     {
         taken->removeListener(this);   // 移動先チェーンが自分のリスナーを付け直す
-        taken->releaseResources();
+        PluginGuard::call([&] { taken->releaseResources(); });
     }
     if (onChainChanged) onChainChanged();
     return taken;
@@ -191,13 +260,7 @@ void PluginChain::swapSlots(int a, int b)
         const int maxIdx = juce::jmax(a, b);
         while (slots.size() <= maxIdx)
             slots.add(new Slot());
-        auto* sa = slots[a];
-        auto* sb = slots[b];
-        if (sa && sb)
-        {
-            std::swap(sa->plugin,   sb->plugin);
-            std::swap(sa->bypassed, sb->bypassed);
-        }
+        slots.swap(a, b);
         // 読み込めなかったプラグインも一緒に入れ替える (チップの D&D で位置を変えられるように)
         auto ma = missingPlugins.find(a), mb = missingPlugins.find(b);
         std::unique_ptr<juce::XmlElement> xa = ma != missingPlugins.end() ? std::move(ma->second) : nullptr;
@@ -300,11 +363,8 @@ juce::AudioPluginInstance* PluginChain::getPlugin(int index) const
 // chainLock 保持下で呼ぶ 1 プラグインの prepare シーケンス (prepareToPlay / setOfflineRenderMode 共用)。
 void PluginChain::prepareSlot(Slot* s, double sampleRate, int blockSize)
 {
-    if (s == nullptr || s->plugin == nullptr) return;
-    s->plugin->releaseResources();      // 既存リソース解放
-    s->plugin->disableNonMainBuses();   // サイドチェイン等を切る
-    s->plugin->setPlayConfigDetails(2, 2, sampleRate, blockSize);
-    s->plugin->prepareToPlay(sampleRate, blockSize);
+    if (s == nullptr || s->plugin == nullptr || s->trouble == Slot::Trouble::process) return;
+    setTrouble(*s, preparePlugin(*s->plugin, sampleRate, blockSize, true) ? Slot::Trouble::none : Slot::Trouble::prepare);
 }
 
 void PluginChain::prepareToPlay(double sampleRate, int blockSize)
@@ -320,7 +380,7 @@ void PluginChain::releaseResources()
     const juce::ScopedLock sl(chainLock);
     for (auto* s : slots)
         if (s && s->plugin)
-            s->plugin->releaseResources();
+            PluginGuard::call([s] { s->plugin->releaseResources(); });
     // prepared 済みフラグを落とす。これをしないと releaseResources 後も isPreparedFor が
     // stale な true を返し、次の processBlock が未 prepare のプラグインを叩いてクラッシュしうる。
     setPrepared(0.0, 0);
@@ -335,7 +395,7 @@ void PluginChain::setOfflineRenderMode(bool offline, double sampleRate, int bloc
     for (auto* s : slots)
     {
         if (s == nullptr || s->plugin == nullptr) continue;
-        s->plugin->setNonRealtime(offline);   // prepareToPlay より前に設定する (契約)
+        PluginGuard::call([&] { s->plugin->setNonRealtime(offline); });   // prepareToPlay より前に設定する (契約)
         prepareSlot(s, sampleRate, blockSize);
     }
 }
@@ -348,7 +408,7 @@ void PluginChain::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
 
     for (auto* s : slots)
     {
-        if (s == nullptr || s->plugin == nullptr || s->bypassed) continue;
+        if (s == nullptr || ! s->usable() || s->bypassed) continue;
 
         // 再生位置情報を供給する。setPlayHead はポインタ代入のみ (audio thread から安全)。
         // 毎ブロック設定するのは再生中にプラグインが追加されても確実に行き渡らせるため。
@@ -367,7 +427,13 @@ void PluginChain::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
             for (int c = oldCh; c < needed; ++c)
                 buffer.clear(c, 0, buffer.getNumSamples());
         }
-        s->plugin->processBlock(buffer, midi);
+        if (! PluginGuard::call([&] { s->plugin->processBlock(buffer, midi); }))
+        {
+            // 途中まで書かれた音は使わない。次のブロックからは、このプラグインを飛ばす
+            buffer.clear();
+            setTrouble(*s, Slot::Trouble::process);
+            continue;
+        }
 
         // 出力ガード: プラグインが内部再構成中 (UI のモード切替等) に吐く未初期化バッファ由来の
         // 巨大値 / NaN / Inf を修復し、爆音の出力直行と後段の状態汚染を防ぐ。正常時は検出のみ。
@@ -385,7 +451,15 @@ void PluginChain::setBypassed(int index, bool bypassed)
 {
     const juce::ScopedLock sl(chainLock);
     if (index < 0 || index >= slots.size()) return;
-    slots[index]->bypassed = bypassed;
+    auto& s = *slots[index];
+    // エラーで止めたものは、バイパスを入れて切るともう一度試す
+    if (s.bypassed && ! bypassed && s.trouble == Slot::Trouble::process)
+    {
+        setTrouble(s, Slot::Trouble::none);
+        s.audioTold = false;   // 試してまただめなら、もう一度知らせる
+        if (const auto [sr, bs] = getPrepared(); sr > 0.0 && bs > 0) prepareSlot(&s, sr, bs);
+    }
+    s.bypassed = bypassed;
 }
 
 bool PluginChain::isBypassed(int index) const
@@ -400,7 +474,7 @@ int PluginChain::getTotalLatencySamples() const
     const juce::ScopedLock sl(chainLock);
     int total = 0;
     for (auto* s : slots)
-        if (s && s->plugin && !s->bypassed)
+        if (s && s->usable() && ! s->bypassed)
             total += s->plugin->getLatencySamples();
     return total;
 }

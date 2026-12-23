@@ -17,6 +17,7 @@
 #include <JuceHeader.h>
 #include <cmath>
 #include "../Source/VST/PluginChain.h"
+#include "../Source/Edit/PluginActions.h"
 #include "../Source/Audio/builtin/BuiltInEQ.h"
 
 namespace
@@ -91,6 +92,28 @@ public:
     }
 };
 
+// 指定した所で例外を投げる。それ以外は 2 倍にする。設定は文字列 1 つ
+class ThrowingFakePlugin : public ChainFakePluginBase
+{
+public:
+    enum { inPrepare = 1, inProcess = 2, inRelease = 4, inState = 8 };
+    explicit ThrowingFakePlugin(int whereIn = 0) : where(whereIn) {}
+    std::atomic<int> where;
+    int processed { 0 }, prepared { 0 };
+    juce::String state;
+    void check(int w) const { if ((where.load() & w) != 0) throw std::runtime_error("plugin bug"); }
+    void prepareToPlay(double, int) override { check(inPrepare); ++prepared; }
+    void releaseResources() override         { check(inRelease); }
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        ++processed;
+        b.applyGain(2.0f);
+        if ((where.load() & inProcess) != 0) { b.applyGain(1000.0f); throw 42; }   // std::exception でないものも投げる
+    }
+    void getStateInformation(juce::MemoryBlock& m) override
+    { m.append("half", 4); check(inState); m.replaceAll(state.toRawUTF8(), state.getNumBytesAsUTF8()); }
+};
+
 class PluginChainTests : public juce::UnitTest
 {
 public:
@@ -127,9 +150,115 @@ public:
         testDownstreamPluginIsProtected();
         testLatencyChangeNotification();
         testBypassSkipsProcessing();
+        testThrowWhileProcessing();
+        testThrowWhilePreparing();
+        testThrowWhileSaving();
+        testTroubleTravelsWithUndo();
     }
 
 private:
+    static float levelAfter(PluginChain& chain, float in = 0.25f)
+    {
+        auto b = makeBuffer(in); juce::MidiBuffer m; chain.processBlock(b, m);
+        for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < b.getNumSamples(); ++i) if (b.getSample(ch, i) != b.getSample(0, 0)) return -1.0f;
+        return b.getSample(0, 0);
+    }
+    static juce::String decode(const juce::String& b64) { juce::MemoryBlock m; m.fromBase64Encoding(b64); return m.toString(); }
+
+    void testThrowWhileProcessing()
+    {
+        beginTest("a plugin that throws while processing is stopped, the sound goes on without it");
+        PluginChain chain; chain.prepareToPlay(48000.0, 256);
+        auto own = std::make_unique<ThrowingFakePlugin>(); auto* p = own.get(); p->reportLatency(300);
+        chain.addPlugin(std::move(own)); chain.addPlugin(std::make_unique<ThrowingFakePlugin>());
+        expectEquals(levelAfter(chain), 1.0f); expectEquals(chain.getTotalLatencySamples(), 300);
+        expect(! chain.isFailed(0) && ! chain.takeFailures().changed);
+        const int before = PluginGuard::changes.load();
+        p->where = ThrowingFakePlugin::inProcess;
+        expectEquals(levelAfter(chain), 0.0f, "the broken block is silence, not half a result");
+        expectEquals(levelAfter(chain), 0.5f, "then only the other one works"); expectEquals(p->processed, 2, "not called again");
+        expect(chain.isFailed(0) && ! chain.isFailed(1)); expectEquals(chain.getTotalLatencySamples(), 0, "its delay is gone too");
+        expectEquals(PluginGuard::changes.load(), before + 1, "announced once");
+        auto f = chain.takeFailures(); expect(f.changed && f.audio.size() == 1 && f.state.isEmpty());
+        f = chain.takeFailures(); expect(! f.changed && f.audio.isEmpty(), "told once");
+
+        beginTest("a stopped plugin stays stopped until bypass is turned on and off");
+        chain.prepareToPlay(44100.0, 128); chain.setOfflineRenderMode(true, 44100.0, 128); chain.setOfflineRenderMode(false, 44100.0, 128);
+        expectEquals(levelAfter(chain), 0.5f); chain.setBypassed(0, false); expect(chain.isFailed(0), "no change of the switch, no new try");
+        p->where = 0; const int prepared = p->prepared;
+        chain.setBypassed(0, true); expect(chain.isFailed(0)); chain.setBypassed(0, false);
+        expect(! chain.isFailed(0)); expectEquals(p->prepared, prepared + 1, "prepared before it is used again");
+        expectEquals(levelAfter(chain), 1.0f); expectEquals(chain.getTotalLatencySamples(), 300);
+        f = chain.takeFailures(); expect(f.changed && f.audio.isEmpty(), "the slot is redrawn without a notice");
+        p->where = ThrowingFakePlugin::inProcess; levelAfter(chain); expectEquals(chain.takeFailures().audio.size(), 1, "a new failure is told again");
+    }
+
+    void testThrowWhilePreparing()
+    {
+        beginTest("a plugin that throws while it is prepared is not used, and is tried again next time");
+        for (const bool readyFirst : { true, false })
+        {
+            PluginChain chain; if (readyFirst) chain.prepareToPlay(192000.0, 256);
+            auto own = std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inPrepare); auto* p = own.get();
+            chain.insertPluginAt(2, std::move(own)); if (! readyFirst) chain.prepareToPlay(192000.0, 256);
+            expect(chain.isFailed(2) && chain.getPlugin(2) == p); expectEquals(levelAfter(chain), 0.25f); expectEquals(p->processed, 0);
+            expectEquals(chain.takeFailures().audio.size(), 1);
+            chain.prepareToPlay(96000.0, 256); expect(chain.takeFailures().audio.isEmpty(), "the same trouble is not told twice");
+            p->where = 0; chain.prepareToPlay(48000.0, 256);
+            expect(! chain.isFailed(2)); expectEquals(levelAfter(chain), 0.5f);
+        }
+
+        beginTest("a plugin that throws while it is released does no harm");
+        {
+            PluginChain chain; chain.prepareToPlay(48000.0, 256);
+            chain.addPlugin(std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inRelease));
+            expectEquals(levelAfter(chain), 0.5f); chain.prepareToPlay(44100.0, 256); expectEquals(levelAfter(chain), 0.5f);
+            chain.releaseResources(); chain.prepareToPlay(48000.0, 256);
+            chain.insertPluginAt(0, std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inRelease)); expectEquals(levelAfter(chain), 0.5f);
+            auto out = chain.extractPlugin(0); expect(out != nullptr); chain.addPlugin(std::move(out)); chain.removePlugin(0);
+            chain.addPlugin(std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inRelease));
+        }
+    }
+
+    void testThrowWhileSaving()
+    {
+        beginTest("a plugin that throws while it is saved keeps the settings read last");
+        PluginChain chain;
+        auto own = std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inState); auto* p = own.get(); p->state = "one";
+        chain.insertPluginAt(1, std::move(own));
+        expectEquals(chain.readState(1), juce::String(), "nothing known yet, and no half-written data");
+        expectEquals(chain.takeFailures().state.size(), 1); chain.readState(1); expect(chain.takeFailures().state.isEmpty(), "told once");
+        chain.rememberState(1, juce::MemoryBlock("saved", 5).toBase64Encoding());
+        expectEquals(decode(chain.readState(1)), juce::String("saved"), "the settings from the file");
+        p->where = 0; expectEquals(decode(chain.readState(1)), juce::String("one"));
+        p->where = ThrowingFakePlugin::inState; p->state = "two";
+        expectEquals(decode(chain.readState(1)), juce::String("one")); expectEquals(chain.takeFailures().state.size(), 1, "a new failure is told again");
+        expect(! chain.isFailed(1), "its sound goes on"); expectEquals(levelAfter(chain), 0.5f);
+        chain.swapSlots(1, 4); expectEquals(decode(chain.readState(4)), juce::String("one"), "goes along when the order changes");
+        expectEquals(chain.readState(1) + chain.readState(-1) + chain.readState(99), juce::String());
+    }
+
+    void testTroubleTravelsWithUndo()
+    {
+        using namespace EditActions;
+        beginTest("the settings read last go along with undo and with a move to another track");
+        PluginChain a, b;
+        auto own = std::make_unique<ThrowingFakePlugin>(); auto* p = own.get(); p->state = "mine";
+        a.put(0, { std::move(own), true, {} }); a.readState(0); p->where = ThrowingFakePlugin::inState;
+        const auto inA = [&] { return &a; }; const auto inB = [&] { return &b; };
+        const auto is = [&](PluginChain& c, int slot, const char* when)
+        { expect(c.getPlugin(slot) == p && c.isBypassed(slot), when); expectEquals(decode(c.readState(slot)), juce::String("mine"), when); };
+
+        PluginMoveAction move(inA, 0, inB, 3, {}, {});
+        expect(move.perform()); is(b, 3, "moved"); expect(move.undo()); is(a, 0, "moved back");
+        PluginSlotAction remove(inA, 0, nullptr, {}, {});
+        for (int i = 0; i < 2; ++i) { expect(remove.perform()); expect(a.getPlugin(0) == nullptr); expect(remove.undo()); is(a, 0, "deleted and undone"); }
+        PluginSlotAction replace(inA, 0, std::make_unique<ThrowingFakePlugin>(), {}, {});
+        expect(replace.perform()); expect(a.getPlugin(0) != p && ! a.isBypassed(0)); expect(replace.undo()); is(a, 0, "replaced and undone");
+        PluginMoveAction onto(inB, 0, inA, 0, {}, {}); b.addPlugin(std::make_unique<ThrowingFakePlugin>());
+        expect(onto.perform()); expect(a.getPlugin(0) != p); expect(onto.undo()); is(a, 0, "covered by another one and undone");
+    }
+
     static juce::AudioBuffer<float> makeBuffer(float value, int numSamples = 256)
     {
         juce::AudioBuffer<float> b(2, numSamples);

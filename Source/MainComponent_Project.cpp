@@ -879,8 +879,7 @@ void MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlug
                              && chain->getMissingPlugin(slot) != nullptr;
     if (stillWanted && instance != nullptr)
     {
-        chain->insertPluginAt(slot, std::move(instance));
-        if (d.bypassed) chain->setBypassed(slot, true);
+        chain->put(slot, { std::move(instance), d.bypassed, d.stateB64 });
     }
     else if (stillWanted)
         missingPluginsAtLoad.push_back({ d.track != nullptr ? d.track->getName() : juce::String(), d.name });
@@ -970,6 +969,57 @@ void MainComponent::showMissingPluginsIfAny()
                         u8"プラグインを使える状態にしてから開き直すと元に戻ります。\n\n")
                      + list)
         .withButton("OK", 0), [](int) {});   // 待たずに戻る (保存の途中からも呼ばれる)
+}
+
+// エラーを起こしたプラグインを利用者に知らせる (timerCallback から。どのスレッドで起きても、ここで拾う)
+void MainComponent::reportPluginTroubles()
+{
+    const int changes = PluginGuard::changes.load(std::memory_order_acquire);
+    // 書き出し中 (書き出しスレッドがプラグインを使っている) と曲を開いている途中は、終わってからまとめて
+    if (changes == seenPluginTroubles || isModalTaskBusy() || isRecording || pluginsBeingMade > 0 || ! pendingPluginRestores.empty()) return;
+    seenPluginTroubles = changes;
+
+    juce::StringArray audio, state;
+    bool changed = false;
+    const auto look = [&](PluginChain& chain, const juce::String& owner)
+    {
+        const auto f = chain.takeFailures();
+        for (auto& n : f.audio) audio.add(owner + ": " + n);
+        for (auto& n : f.state) state.add(owner + ": " + n);
+        if (! f.changed) return;
+        changed = true;
+        // 枠の表示を直す。プラグイン側の都合なので、未保存の変更には数えない
+        ++chainRestoreQuiet;
+        if (chain.onChainChanged) chain.onChainChanged();
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::MessageManager::callAsync([safe] { if (safe != nullptr) --safe->chainRestoreQuiet; });
+    };
+    look(audioEngine.getMasterChain(), tr(u8"マスター"));
+    for (int i = 0; i < trackManager.getTrackCount(); ++i)
+        if (auto* t = trackManager.getTrack(i)) look(t->getPluginChain(), t->getName());
+    const auto ara = araHost.takeFailedPlugins();
+    if (changed) audioEngine.invalidatePlayback();   // 止めた分の遅れを除いて、遅れの補正を作り直す
+
+    juce::StringArray parts;
+    const auto add = [&](const juce::String& text, const juce::StringArray& names)
+    {
+        if (names.isEmpty()) return;
+        juce::String list;
+        for (int i = 0; i < juce::jmin(10, names.size()); ++i) list << "\n  " << juce::String::fromUTF8(u8"•") << " " << names[i];
+        if (names.size() > 10) list << "\n" << tr(u8"  ... ほか ") << juce::String(names.size() - 10) << tr(u8" 件\n").trimEnd();
+        parts.add(text + list);
+    };
+    add(tr(u8"音の処理中にエラーを起こしたため、次のプラグインを止めました。止めている間は音に掛かりませんが、設定は残しています。"
+           u8"バイパスを入れて切るか、曲を開き直すと、もう一度試します。書き出し中だった場合は、書き出し直してください。"), audio);
+    add(tr(u8"次のプラグインは、今の設定を受け取れませんでした。曲のファイルには、最後に受け取れた設定を入れています。"), state);
+    add(tr(u8"次の ARA プラグインは、音の処理中にエラーを起こしたため止めました。このプラグインで編集した波形は鳴りません。"
+           u8"曲を保存してから開き直してください。"), ara);
+    if (parts.isEmpty()) return;
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon)
+        .withTitle(tr(u8"プラグインでエラーが起きました"))
+        .withMessage(parts.joinIntoString("\n\n"))
+        .withButton("OK", 0), [](int) {});
 }
 
 void MainComponent::saveProject()

@@ -4,6 +4,7 @@
 #include "AraHost.h"
 #include "../Localisation.h"
 #include "../VST/PluginManager.h"
+#include "../VST/PluginGuard.h"
 #include "../Tracks/TrackManager.h"
 #include "../Tracks/Track.h"
 #include "../Audio/ExternalClipRenderer.h"
@@ -61,9 +62,8 @@ public:
     {
         const SpinLock::ScopedLockType l(lock);
         if (instance == nullptr || sampleRate <= 0.0 || maxBlockSize <= 0) return;
-        if (prepared) instance->releaseResources();
-        prepared = false;
-        instance->setNonRealtime(offline);
+        releaseLocked();
+        PluginGuard::call([&] { instance->setNonRealtime(offline); });
         preparedSr = sampleRate;
         preparedBs = maxBlockSize;
         if (! deactivated)
@@ -83,7 +83,11 @@ private:
         view.clear();
         instance->setPlayHead(playHead);
         MidiBuffer mb;
-        instance->processBlock(view, mb);
+        if (! PluginGuard::call([&] { instance->processBlock(view, mb); }))
+        {
+            fail();
+            return false;
+        }
 
         const int outCh = out.getNumChannels();
         const int srcCh = view.getNumChannels();
@@ -99,8 +103,7 @@ public:
         const SpinLock::ScopedLockType l(lock);
         if (deactivated) return;
         deactivated = true;
-        if (prepared && instance != nullptr) instance->releaseResources();
-        prepared = false;
+        releaseLocked();
     }
     void reactivate()
     {
@@ -114,17 +117,40 @@ public:
     {
         const SpinLock::ScopedLockType l(lock);
         if (instance == nullptr) return;
-        if (prepared) instance->releaseResources();
-        prepared = false;
+        releaseLocked();
         instance.reset();
     }
 
+    // エラーで止まったことを、最初の 1 回だけ true で知らせる (message thread)
+    bool takeFailure() noexcept { return failed.load() && ! std::exchange(told, true); }
+
 private:
+    void releaseLocked()
+    {
+        if (prepared && instance != nullptr) PluginGuard::call([&] { instance->releaseResources(); });
+        prepared = false;
+    }
+    void fail() noexcept
+    {
+        prepared = false;
+        latency.store(0);
+        failed.store(true);
+        PluginGuard::changes.fetch_add(1, std::memory_order_release);
+    }
+
     void prepareLocked()
     {
-        if (prepared) instance->releaseResources();
-        instance->setRateAndBufferSizeDetails(preparedSr, preparedBs);
-        instance->prepareToPlay(preparedSr, preparedBs);
+        releaseLocked();
+        if (failed.load()) return;   // エラーを起こしたものは二度と使わない (曲を開き直すと作り直す)
+        if (! PluginGuard::call([&]
+            {
+                instance->setRateAndBufferSizeDetails(preparedSr, preparedBs);
+                instance->prepareToPlay(preparedSr, preparedBs);
+            }))
+        {
+            fail();
+            return;
+        }
         const int ch = juce::jmax(2, instance->getTotalNumInputChannels(),
                                      instance->getTotalNumOutputChannels());
         work.setSize(ch, preparedBs, false, true, false);
@@ -139,6 +165,8 @@ private:
     int    preparedBs { 0 };
     bool   prepared    { false };
     bool   deactivated { false };
+    std::atomic<bool> failed { false };
+    bool   told        { false };
     std::atomic<int> latency { 0 };
 };
 
@@ -1545,16 +1573,19 @@ struct AraHost::Impl
             pb.add(*re->region);
         }
 
-        inst->setNonRealtime(true);
-        inst->setRateAndBufferSizeDetails(sr, bs);
-        inst->prepareToPlay(sr, bs);
+        bool pluginOk = PluginGuard::call([&]
+        {
+            inst->setNonRealtime(true);
+            inst->setRateAndBufferSizeDetails(sr, bs);
+            inst->prepareToPlay(sr, bs);
+        });
         const int lat = juce::jmax(0, inst->getLatencySamples());
         const int procCh = juce::jmax(2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
         const int outCh  = (re->mod != nullptr && re->mod->source != nullptr && re->mod->source->channels == 1) ? 1 : 2;
         const int64 total = (int64) std::llround(c->getDuration() * sr);
         const int64 startSample = (int64) std::llround(c->getStartPosition() * sr);
 
-        bool ok = total > 0;
+        bool ok = pluginOk && total > 0;
         {
             std::unique_ptr<AudioFormatWriter> writer;
             if (ok)
@@ -1587,7 +1618,8 @@ struct AraHost::Impl
                 AudioBuffer<float> view(buf.getArrayOfWritePointers(), procCh, n);
                 view.clear();
                 ph.timeInSamples = startSample - lat + rendered;   // 遅延ぶん前から描いて頭を揃える
-                inst->processBlock(view, midi);
+                pluginOk = PluginGuard::call([&] { inst->processBlock(view, midi); });
+                if (! pluginOk) { ok = false; break; }
                 const int skip = (int) juce::jlimit<int64>(0, n, lat - rendered);
                 const int keep = (int) juce::jmin<int64>(n - skip, total - written);
                 if (keep > 0)
@@ -1608,7 +1640,7 @@ struct AraHost::Impl
             }
             inst->setPlayHead(nullptr);
         }
-        inst->releaseResources();
+        PluginGuard::call([&] { inst->releaseResources(); });
         {
             const ARAEditGuard g(doc->controller());
             pb.remove(*re->region);
@@ -1619,7 +1651,8 @@ struct AraHost::Impl
         if (! ok)
         {
             outFile.deleteFile();
-            err = tr(u8"音声ファイルを書き出せませんでした。ディスクの空き容量を確認してください。");
+            err = pluginOk ? tr(u8"音声ファイルを書き出せませんでした。ディスクの空き容量を確認してください。")
+                           : tr(u8"プラグイン内部でエラーが発生しました") + ": " + doc->desc.name;
         }
         return ok;
     }
@@ -1664,6 +1697,15 @@ void AraHost::prepareForFileMove() { impl->prepareForFileMove(); }
 void AraHost::loadArchives(const juce::File& d) { impl->loadArchives(d); }
 bool AraHost::isAnalysisPending() { return impl->analysisPending(); }
 std::map<juce::String, float> AraHost::getAnalysingFiles() { return impl->analysingFiles(); }
+juce::StringArray AraHost::takeFailedPlugins()
+{
+    juce::StringArray out;
+    for (auto& [pid, doc] : impl->docs)
+        for (auto& [track, ta] : doc->tracks)
+            if (ta->renderer != nullptr && ta->renderer->takeFailure())
+                out.add(juce::String::fromUTF8(ta->seqName.c_str()) + ": " + doc->desc.name);
+    return out;
+}
 bool AraHost::renderClipToFile(Track* t, AudioClip* c, const juce::File& f, double sr, int bs, juce::String& err)
 {
     return impl->renderClip(t, c, f, sr, bs, err);
@@ -1688,6 +1730,7 @@ void AraHost::prepareForFileMove() {}
 void AraHost::loadArchives(const juce::File&) {}
 bool AraHost::isAnalysisPending() { return false; }
 std::map<juce::String, float> AraHost::getAnalysingFiles() { return {}; }
+juce::StringArray AraHost::takeFailedPlugins() { return {}; }
 bool AraHost::renderClipToFile(Track*, AudioClip*, const juce::File&, double, int, juce::String& err)
 {
     err = "ARA is not available in this build";

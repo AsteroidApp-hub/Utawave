@@ -63,6 +63,7 @@ void MainComponent::timerCallback()
             if (auto* ed = w->getEditor()) ed->setTiming(appSettings);
 
     checkAudioHealth();
+    reportPluginTroubles();
     if (isPlaying) audioEngine.refreshGainEnvelopes();
     if (midiEditedSincePlay)
     {
@@ -1489,8 +1490,9 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
         auto* srcPlugin = srcChain.getPlugin(i);
         if (!srcPlugin) continue;  // 空スロットはスキップ
 
-        juce::MemoryBlock state;   // 状態 (パラメータ・プリセット位置) を転送
-        srcPlugin->getStateInformation(state);
+        const auto lastState = srcChain.readState(i);   // 状態 (パラメータ・プリセット位置) を転送
+        juce::MemoryBlock state;
+        state.fromBase64Encoding(lastState);
         juce::String err;
         auto newInstance = pluginManager.createInstance(srcPlugin->getPluginDescription(), pluginSr, pluginBs, err, &state);
         if (newInstance == nullptr)
@@ -1500,9 +1502,7 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
             continue;
         }
 
-        dstChain.insertPluginAt(i, std::move(newInstance));
-        if (srcChain.isBypassed(i))
-            dstChain.setBypassed(i, true);
+        dstChain.put(i, { std::move(newInstance), srcChain.isBypassed(i), lastState });
     }
     dstChain.copyMissingPluginsFrom(srcChain);   // 読み込めなかったプラグインの設定も引き継ぐ
 

@@ -12,6 +12,7 @@
 #include "Audio/AudioFileImporter.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "VST/PluginManager.h"
+#include "VST/PluginGuard.h"
 #include "Mac/GlobalKeyMonitor.h"
 #include "Tracks/TrackManager.h"
 #include "Recording/RecordingManager.h"
@@ -632,6 +633,8 @@ private:
     // 遅延復元が全部終わった時点でまとめて案内する (保存データは各チェーンが預かって書き戻す)
     std::vector<std::pair<juce::String, juce::String>> missingPluginsAtLoad;
     void showMissingPluginsIfAny();
+    void reportPluginTroubles();
+    int  seenPluginTroubles { PluginGuard::changes.load() };
     // 遅延復元の insertPluginAt が発火する onChainChanged → (callAsync) → onTrackChanged 経由の
     // markProjectDirty を抑止するカウンタ。開いた直後のプロジェクトが「未保存の変更あり」に
     // ならないようにする (対の decrement は callAsync で FIFO 順にチップ再構築より後に走る)

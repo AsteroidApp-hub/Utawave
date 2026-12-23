@@ -564,6 +564,13 @@ void TrackHeaderView::rebuildInsertChips()
                     + (chain.isBypassed(i)
                         ? tr(u8"（バイパス中）")
                         : juce::String()));
+                if (chain.isFailed(i))   // エラーで止めている: 音は素通し
+                {
+                    btn->setButtonText(juce::String::fromUTF8(u8"\u26A0 ") + shortenPluginName(p->getName()));
+                    btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xff3a2a2a));
+                    btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffd08a8a));
+                    btn->setTooltip(p->getName() + tr(u8"（エラーが起きたため止めています。バイパスを入れて切ると、もう一度試します）"));
+                }
                 const int slotIdx = i;
                 btn->onClick = [this, slotIdx]
                 {

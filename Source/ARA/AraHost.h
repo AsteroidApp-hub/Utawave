@@ -87,6 +87,8 @@ public:
     std::function<void(juce::AudioPluginInstance*)> onInstanceWillBeDestroyed;
     // プラグインの画面で編集された (message thread)。解析の完了による変化は含めない
     std::function<void()> onEdited;
+    // 音の処理中にエラーを起こして止めたプラグイン (「トラック名: プラグイン名」)。1 つにつき 1 回だけ返す
+    juce::StringArray takeFailedPlugins();
     // 生成失敗などのユーザー向け通知 (プラグイン種別ごとに 1 回)。
     std::function<void(const juce::String& message)> onError;
 
