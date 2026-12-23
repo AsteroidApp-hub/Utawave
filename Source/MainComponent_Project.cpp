@@ -5,6 +5,7 @@
 // MainComponent.cpp が肥大化したため分割。
 
 #include "MainComponent.h"
+#include "CallLater.h"
 #include "Project/UnusedAudioFiles.h"
 #include "Localisation.h"
 #include "Project/RecentProjects.h"
@@ -72,7 +73,7 @@ void MainComponent::performAutoSave()
     if (isModalTaskBusy())
     {
         juce::Component::SafePointer<MainComponent> sp(this);
-        juce::Timer::callAfterDelay(5000, [sp] { if (sp != nullptr) sp->performAutoSave(); });
+        callLater(5000, [sp] { if (sp != nullptr) sp->performAutoSave(); });
         return;
     }
 
@@ -505,6 +506,8 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // ステータスバー表示もプロジェクト設定に追従
     statusBar.setSampleRate((int) appSettings.projectSampleRate);
     statusBar.setBitDepth(appSettings.projectBitDepth);
+    // 保存されていた I (入力モニター) / R (録音待機) をエンジンへ。前の曲の状態もここで消える
+    syncInputMonitorStateToEngine();
     // AudioThumbnail の非同期ロード完了を待って波形を再描画。
     // デコードが走った場合は updateWaveformLoadingStatus() の完了時にディスクキャッシュへ保存する。
     scheduleWaveformRefresh();
@@ -878,7 +881,7 @@ void MainComponent::startPendingPluginRestores()
     // callAsync だと初回ペイント前に重い生成が始まりうるため、少し遅らせて
     // 「タイムラインが即表示 → プラグインが後から入る」体感を確実にする
     juce::Component::SafePointer<MainComponent> safe(this);
-    juce::Timer::callAfterDelay(100, [safe]
+    callLater(100, [safe]
     {
         if (safe.getComponent() != nullptr) safe->processNextPendingPluginRestore();
     });
@@ -903,7 +906,7 @@ void MainComponent::processNextPendingPluginRestore()
                          + juce::String(done) + "/" + juce::String(pendingPluginRestoreTotal), 10000);
     // callAsync 連打でなく小さな遅延を挟み、描画/入力イベントに息継ぎさせる
     juce::Component::SafePointer<MainComponent> safe(this);
-    juce::Timer::callAfterDelay(15, [safe]
+    callLater(15, [safe]
     {
         if (safe.getComponent() != nullptr) safe->processNextPendingPluginRestore();
     });
@@ -941,7 +944,7 @@ void MainComponent::showMissingPluginsIfAny()
                         u8"この間は音に掛かりませんが、設定はプロジェクトに残しています。"
                         u8"プラグインを使える状態にしてから開き直すと元に戻ります。\n\n")
                      + list)
-        .withButton("OK", 0), nullptr);
+        .withButton("OK", 0), [](int) {});   // 待たずに戻る (保存の途中からも呼ばれる)
 }
 
 void MainComponent::saveProject()
@@ -982,6 +985,7 @@ bool MainComponent::createNewProject(const juce::File& projectFile,
     // オーディオデバイスをプロジェクトのサンプリングレートに追従させる
     // (デバイスが要求 SR を出せない場合は appSettings.projectSampleRate が実デバイス SR に確定する)
     applyProjectSampleRateToDevice();
+    syncInputMonitorStateToEngine();   // 前の曲で返していた声を止める
 
     // 次回の新規作成ダイアログへ引き継ぐため、確定した SR / ビット深度を記憶する (アプリ全体設定)。
     // SR は applyProjectSampleRateToDevice で実際に確定した値 (要求値とは限らない) を保存する。

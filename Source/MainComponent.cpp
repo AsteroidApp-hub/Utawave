@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "MainComponent.h"
+#include "CallLater.h"
 #include "MIDI/MidiRecorder.h"
 #include "Localisation.h"
 #include "AppColours.h"
@@ -1232,7 +1233,7 @@ MainComponent::MainComponent()
         }
         else
         {
-            juce::Timer::callAfterDelay(5000, [safe = juce::Component::SafePointer<MainComponent>(this)]
+            callLater(5000, [safe = juce::Component::SafePointer<MainComponent>(this)]
             {
                 if (safe == nullptr || safe->pluginManager.isScanning()) return;
                 safe->pluginManager.startAraRecheck([safe](int found, bool completed)

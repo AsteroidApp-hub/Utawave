@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PianoRollEditor.h"
+#include "../CallLater.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
 #include "UtawaveLookAndFeel.h"
@@ -554,7 +555,7 @@ void PianoRollEditor::firePreview(int note, float velocity, double durationSec)
     previewActiveNote = note;
     const int ms = juce::jlimit(50, 5000, (int)(durationSec * 1000.0));
     juce::Component::SafePointer<PianoRollEditor> safe(this);
-    juce::Timer::callAfterDelay(ms, [safe, note]
+    callLater(ms, [safe, note]
     {
         auto* self = safe.getComponent();
         if (!self || !self->onPreviewNote) return;

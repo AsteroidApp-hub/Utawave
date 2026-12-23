@@ -5,6 +5,7 @@
 // 画面・ファイル・録音した中身 (1 サンプル単位) を確かめる。機器は FlowDevice (仮のもの)。
 
 #include "FlowCommon.h"
+#include "../../Source/VST/PluginChain.h"
 
 // ── 新規作成 → 録音 → 保存 → 開く ──
 struct FlowRecordSaveReopen : FlowTest
@@ -892,6 +893,101 @@ struct FlowDiskFull : FlowTest
 };
 static FlowDiskFull flowDiskFull;
 #endif
+
+// この環境に無いプラグインが入った曲
+struct MissingPlugin : public juce::AudioPluginInstance
+{
+    MissingPlugin() : AudioPluginInstance(BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo())) {}
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    const juce::String getName() const override { return "Not Installed"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock& mb) override { mb.append("knobs", 5); }
+    void setStateInformation(const void*, int) override {}
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = "Not Installed"; d.pluginFormatName = "VST3"; }
+};
+
+struct FlowMissingPlugin : FlowTest
+{
+    FlowMissingPlugin() : FlowTest("missing plug-in") {}
+    void runTest() override
+    {
+        const auto f = projectPath("Missing");
+        {
+            App app;
+            create(app, f);
+            app.addTrack()->getPluginChain().addPlugin(std::make_unique<MissingPlugin>());
+            app.engine().getMasterChain().addPlugin(std::make_unique<MissingPlugin>());
+            expect(app.saveTo(f));
+        }
+        beginTest("opening the song tells once, and the app keeps running after closing the message");
+        for (int round = 0; round < 2; ++round)   // 2 回目 = 使えないまま保存し直した曲
+        {
+            App app;
+            answering({ { u8"読み込めなかったプラグイン", "OK", [] { pump(150); } } }, [&] { app.mc.openExistingProject(f); });
+            pump(150);
+            draw(app);
+            expect(app.saveTo(f), "save");
+            expect(f.loadFileAsString().contains("Not Installed"), "the settings stay in the song");
+        }
+
+        beginTest("saving before the plug-ins have been looked up also works");
+        App app;
+        answering({ { u8"読み込めなかったプラグイン", "OK", [] { pump(150); } } }, [&]
+        {
+            app.mc.openExistingProject(f);
+            expect(app.saveTo(f), "save right after opening");
+        });
+        expect(f.loadFileAsString().contains("Not Installed"));
+    }
+};
+static FlowMissingPlugin flowMissingPlugin;
+
+struct FlowMonitorAcrossSongs : FlowTest
+{
+    FlowMonitorAcrossSongs() : FlowTest("input monitor across songs") {}
+    float heard()   // 止めている時に出ている音 (= 入力モニターの返し)
+    {
+        pump(100);   // 切り替えのつなぎが終わるのを待つ
+        FlowDevice::get().takeOutputPeak();
+        pump(300);
+        return FlowDevice::get().takeOutputPeak();
+    }
+    void runTest() override
+    {
+        const auto on = projectPath("On"), off = projectPath("Off");
+        App app;
+        create(app, off);
+        app.addTrack();
+        expect(app.saveTo(off));
+        create(app, on);
+        app.addTrack()->setInputMonitor(true);
+        app.headers().onTrackChanged();
+        expect(app.saveTo(on));
+        expectGreaterThan(heard(), 0.0f, "monitoring");
+
+        beginTest("what is heard follows the I button of the song that is open");
+        app.mc.openExistingProject(off);
+        expectEquals(heard(), 0.0f, "not lit: silent");
+        app.mc.openExistingProject(on);
+        expect(app.tracks().getTrack(0)->isInputMonitor());
+        expectGreaterThan(heard(), 0.0f, "lit: heard without touching anything");
+        create(app, projectPath("New"));
+        app.addTrack();
+        expectEquals(heard(), 0.0f, "a new song starts silent");
+    }
+};
+static FlowMonitorAcrossSongs flowMonitorAcrossSongs;
 
 // ── 再生・録音中のプロジェクトの切り替え ──
 struct FlowSwitch : FlowTest
