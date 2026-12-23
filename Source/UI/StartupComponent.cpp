@@ -411,8 +411,11 @@ void StartupComponent::browseExisting()
 void StartupComponent::createNewProject()
 {
     // 前後の . と空白は除く ("." や ".." は親/同じフォルダを指し、Windows は末尾の . と空白を
-    // 落としてフォルダ名がずれる)
+    // 落としてフォルダ名がずれる)。名前はフォルダとファイルの両方に付くので、長すぎると Windows の
+    // パスの長さ制限 (260 文字) を超えて保存できない
+    constexpr int kMaxNameLength = 80;
     auto name = juce::File::createLegalFileName(nameEditor.getText().trim())
+                    .substring(0, kMaxNameLength)
                     .trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
     if (name.isEmpty()) name = "Untitled";
 
@@ -598,20 +601,14 @@ void StartupComponent::populateSampleRateBox()
 void StartupComponent::syncSampleRateBoxToDevice()
 {
     if (srUserPicked) return;   // 手動選択を尊重
-    // 優先: 前回作成したプロジェクトの SR (引き継ぎ) → 無ければデバイスの現在 SR。
-    int sr = (int) lastProjectSrPref;
-    if (sr <= 0)
-    {
-        double devSr = startupDeviceManager.getAudioDeviceSetup().sampleRate;
-        if (auto* dev = startupDeviceManager.getCurrentAudioDevice())
-            if (dev->getCurrentSampleRate() > 0.0) devSr = dev->getCurrentSampleRate();
-        sr = (int) devSr;
-    }
-    if (sr <= 0) return;
-    // コンボに該当 SR がある時だけ既定として選ぶ (無ければ現状維持)。onChange が
-    // srUserPicked を立てないよう dontSendNotification で設定する。
-    for (int i = 0; i < sampleRateBox.getNumItems(); ++i)
-        if (sampleRateBox.getItemId(i) == sr)
+    double deviceRate = startupDeviceManager.getAudioDeviceSetup().sampleRate;
+    if (auto* dev = startupDeviceManager.getCurrentAudioDevice())
+        if (dev->getCurrentSampleRate() > 0.0) deviceRate = dev->getCurrentSampleRate();
+
+    // 前回作成した曲の SR → この機器で使えなければ、機器が今動いている SR。
+    // onChange が srUserPicked を立てないよう dontSendNotification で設定する。
+    for (const int sr : { (int) lastProjectSrPref, (int) deviceRate })
+        if (sr > 0 && sampleRateBox.indexOfItemId(sr) >= 0)
         {
             sampleRateBox.setSelectedId(sr, juce::dontSendNotification);
             return;

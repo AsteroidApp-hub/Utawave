@@ -54,7 +54,7 @@ namespace peek
 
 namespace
 {
-juce::String u(const char* s) { return juce::String::fromUTF8(s); }
+juce::String u(const char* s) { return platformShortcutText(juce::String::fromUTF8(s)); }   // 画面の表記 (Windows は Cmd → Ctrl)
 
 template <typename Fn> void eachChild(juce::Component& c, Fn fn)
 {

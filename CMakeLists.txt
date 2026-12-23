@@ -623,6 +623,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/PokeTests.cpp
         Tests/Flow/PreferencesTests.cpp
         Tests/Flow/ShortcutTests.cpp
+        Tests/Flow/StartupTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)
@@ -634,6 +635,9 @@ if(UTAWAVE_BUILD_TESTS)
         JUCE_PLUGINHOST_AU=0
         ${UTAWAVE_ARA_DEFS}
         $<$<PLATFORM_ID:Darwin>:JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1>
+        # 起動画面のテストで公式サイトへ通信しないように、つながらない番地にする
+        UTAWAVE_VERSION_URL="http://127.0.0.1:9/version.json"
+        UTAWAVE_AD_FEED_URL="http://127.0.0.1:9/feed.json"
         JUCE_APPLICATION_NAME_STRING="UtawaveFlowTests"
         UTAWAVE_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests"
         JUCE_APPLICATION_VERSION_STRING="0.1.0"
