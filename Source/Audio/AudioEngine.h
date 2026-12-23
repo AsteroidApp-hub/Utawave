@@ -36,7 +36,6 @@ public:
 
     juce::AudioDeviceManager& getDeviceManager() { return deviceManager; }
     juce::AudioFormatManager& getFormatManager()  { return formatManager; }
-    juce::MixerAudioSource&   getMixer()          { return mixer; }
 
     // Transport
     void play();
@@ -423,8 +422,6 @@ private:
         double       skippedRight   { 0.0 };
         bool         cutLeft        { false };
         bool         cutRight       { false };
-        float        trackGain      { 1.0f };  // トラックゲイン（dB→linear）
-        float        gain           { 1.0f };  // 旧フィールド（互換のため残す）
         float        fadeInSecs     { 0.0f };
         float        fadeOutSecs    { 0.0f };
         double       fileSampleRate { 48000.0 };
@@ -450,15 +447,14 @@ private:
         }
     };
 
-    // allowStreaming: 先読みボイスを使ってよいか。audio コールバックのみ true。オフライン書き出し
-    // (renderOfflineRange・別スレッド) は false にして reader を直読みする。ボイスのリングは SPSC
-    // (consumer = audio thread 1 本) 前提なので、書き出しスレッドから触ると二重 consumer になるため。
-    // scratch: クリップ読み出し用の一時バッファ。**呼び出し側が用意する** (マルチスレッド描画では
-    // トラックごとに別インスタンスを渡す = 共有メンバだと並列で競合するため)。容量は blockSize 分。
-    void renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
-                    juce::AudioBuffer<float>& scratch,
-                    double posStart, int numSamples, bool preFader = false,
-                    bool allowStreaming = true);
+    // scratch: 読み出しに使う一時バッファ。トラックごとに別のものを渡す (同時に描くので共有できない)。
+    // allowStreaming: 先読みを使ってよいか。先読みの読み手は audio thread だけの決まりなので、書き出しでは使わない
+    void renderClip(const PlaybackClip& pc, juce::AudioBuffer<float>& output, juce::AudioBuffer<float>& scratch,
+                    double posStart, int numSamples, bool allowStreaming);
+    double audibleEndOf(const PlaybackClip& pc) const;
+    void applyClipFades(const PlaybackClip& pc, juce::AudioBuffer<float>& audio, int numSamples, double posInClip, double end);
+    void prepareScratch(int outputChannels);
+    void prepareForNewDevice();
 
     // ── audio thread の処理 (AudioEngine_Playback.cpp) ──
 
@@ -526,7 +522,6 @@ private:
 
     juce::AudioDeviceManager deviceManager;
     juce::AudioFormatManager formatManager;
-    juce::MixerAudioSource   mixer;
 
     // ── ディスクストリーミング (先読み) ──
     // 全 FileStreamVoice が共有する先読みスレッド。コンストラクタで起動し shutdown() で停止する。

@@ -329,7 +329,6 @@ void AudioEngine::shutdown()
     voicePool.clear();
     streamThread.stopThread(2000);
 
-    mixer.releaseResources();
     deviceManager.closeAudioDevice();
 }
 
@@ -527,143 +526,86 @@ void AudioEngine::refreshGainEnvelopes()
     }
 }
 
-void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
-                              juce::AudioBuffer<float>& scratch,
-                              double posStart, int numSamples, bool preFader, bool allowStreaming)
+// 録音中のトラックに元からあったクリップは、録音の始まった所から先を鳴らさない (ほかのトラックはそのまま)
+double AudioEngine::audibleEndOf(const PlaybackClip& pc) const
 {
-    // パンチイン中: 録音先トラック (recArmed) の古いクリップだけをミュート。
-    // 他のトラック (インストなど) はそのまま再生を続ける。
-    double effectiveClipEnd = pc.clipEnd;
-    if (isRecordingActive.load()
-        && pc.sourceTrack != nullptr
-        && pc.sourceTrack->isRecArmed())
-    {
-        double recStart = recordingStartSecs.load();
-        if (effectiveClipEnd > recStart)
-            effectiveClipEnd = recStart;
-    }
+    const bool recordedOver = isRecordingActive.load() && pc.sourceTrack != nullptr && pc.sourceTrack->isRecArmed();
+    return recordedOver ? juce::jmin(pc.clipEnd, recordingStartSecs.load()) : pc.clipEnd;
+}
 
-    if (!pc.reader) return;
+// 位置はすべて整数サンプルに直してから計算する。秒のまま掛け戻して端数を切り捨てると、浮動小数の誤差で
+// 境界のたびに 1 サンプルの重複 / 抜けが出る。丸めの境目を 0.5 からわずかにずらし、拍の位置などで端数が
+// ちょうど 0.5 になっても誤差で行き来しないようにする
+static juce::int64 toSample(double secs, double sampleRate) { return (juce::int64) std::floor(secs * sampleRate + 0.501); }
 
-    // 位置はすべて整数サンプルに直してから計算する。秒のまま掛け戻して端数を切り捨てると、
-    // 浮動小数の誤差で境界のたびに 1 サンプルの重複/抜けが出る (2026-12)。丸めの境目を 0.5 から
-    // わずかにずらし、拍の位置などで端数がちょうど 0.5 になっても誤差で行き来しないようにする
-    const double sr = currentSampleRate;
-    auto toSample = [sr](double secs) { return (juce::int64) std::floor(secs * sr + 0.501); };
-    const juce::int64 blockStart = toSample(posStart);
-    const juce::int64 clipStartS = toSample(pc.clipStart);
-    const juce::int64 clipEndS   = toSample(effectiveClipEnd);
+// 1 クリップの、このブロックに掛かる部分を output に足す (クリップの音量とフェードまで。トラックの音量は後で掛ける)
+void AudioEngine::renderClip(const PlaybackClip& pc, juce::AudioBuffer<float>& output, juce::AudioBuffer<float>& scratch,
+                             double posStart, int numSamples, bool allowStreaming)
+{
+    if (pc.reader == nullptr) return;
+    const double sr  = currentSampleRate;
+    const double end = audibleEndOf(pc);
 
-    // 出力バッファへの書き込み開始オフセット（クリップが途中から始まる場合）と
-    // 読み取るサンプル数（クリップ末端でクランプ）
-    const int bufOffset = (int) juce::jlimit((juce::int64) 0, (juce::int64) numSamples, clipStartS - blockStart);
-    const int nRead = (int) juce::jmin((juce::int64) (numSamples - bufOffset),
-                                       clipEndS - (blockStart + bufOffset));
-    if (nRead <= 0) return;
+    const auto blockStart = toSample(posStart, sr);
+    const int  offset = (int) juce::jlimit<juce::int64>(0, numSamples, toSample(pc.clipStart, sr) - blockStart);
+    const int  length = (int) juce::jmin<juce::int64>(numSamples - offset, toSample(end, sr) - (blockStart + offset));
+    if (length <= 0) return;
+    const double posInClip = juce::jmax(0.0, posStart - pc.clipStart);
 
-    // ファイル内の読み取り開始位置。クリップ開始ではなく「ファイル先頭のタイムライン位置」から
-    // 数えるので、分割したクリップ同士も継ぎ目で 1 サンプルもずれない
-    const double playPosInClip = juce::jmax(0.0, posStart - pc.clipStart);
-    const juce::int64 fileSample = std::abs(pc.fileSampleRate - sr) < 0.5
-        ? juce::jmax((juce::int64) 0, blockStart + bufOffset + toSample(pc.fileOffset - pc.clipStart))
-        : (juce::int64) std::floor((pc.fileOffset + playPosInClip) * pc.fileSampleRate + 0.501);
+    // ファイルの中の位置は、クリップの始まりではなく「ファイルの先頭が曲のどこに当たるか」から数える。
+    // こうすると、分割したクリップ同士も継ぎ目で 1 サンプルもずれない
+    const auto fileSample = std::abs(pc.fileSampleRate - sr) < 0.5
+        ? juce::jmax<juce::int64>(0, blockStart + offset + toSample(pc.fileOffset - pc.clipStart, sr))
+        : toSample(pc.fileOffset + posInClip, pc.fileSampleRate);
 
-    // 一時バッファに読み取り。チャンネル数は 2 にクランプする (read の useLeft/useRight
-    // 経路は L/R しか使わない)。事前確保 (audioDeviceAboutToStart) は 2ch × バッファ長なので、
-    // クランプしないと多チャンネル WAV で audio thread 上の再確保が起きる
-    scratch.setSize(juce::jmin(2, (int)pc.reader->numChannels), nRead, false, false, true);
+    // 2 チャンネルまでしか使わない。前もって確保した大きさに収まるので、ここでは確保が起きない
+    scratch.setSize(juce::jmin(2, (int) pc.reader->numChannels), length, false, false, true);
     scratch.clear();
-    // ディスクストリーミング: ボイスがあれば先読みリングから (ヒット時 audio スレッドの I/O ゼロ)、
-    // 無ければ / OFF なら従来どおり reader を直接同期読み。ボイスのミスもボイス内部で同期読みする
-    // ので、いずれの経路でも結果はビット同一 (FileStreamVoiceTests で担保)。
     if (allowStreaming && pc.voice != nullptr && diskStreamingEnabled.load(std::memory_order_relaxed))
-        pc.voice->read(scratch, 0, nRead, fileSample);
+        pc.voice->read(scratch, 0, length, fileSample);
     else
-        pc.reader->read(&scratch, 0, nRead, fileSample, true, true);
+        pc.reader->read(&scratch, 0, length, fileSample, true, true);
 
-    // フェードイン／アウト適用。ブロックがフェード範囲と重なる時だけサンプルループを回す。
-    // パンチインで effectiveClipEnd が recStart まで詰められた時 (#M4) も「覆われて切られた」のと同じ扱い:
-    // フェードは元の端を基準にした形のまま、パンチ点には短いフェードだけを足す。
-    // 位置計算は double で行う (#L5)。float だと長尺クリップ (20-30分) の末尾付近で
-    // ULP が invSR を上回り、フェードアウトのゲインランプが階段状になりジッパーノイズが出る。
-    const double clipDuration = effectiveClipEnd - pc.clipStart;
+    applyClipFades(pc, scratch, length, posInClip, end);
+
+    float gain = pc.sourceClip != nullptr ? pc.sourceClip->getGain() : 1.0f;   // 再生中に動かしても、すぐ効く
+    const auto* env = pc.envelope != nullptr ? pc.envelope->current.load(std::memory_order_acquire) : nullptr;
+    if (env != nullptr && ! env->empty())
+    {
+        const double from = posInClip + pc.skippedLeft;
+        const auto gainAt = [&](double t) { return gain * juce::Decibels::decibelsToGain(AudioClip::envelopeDBAt(*env, t), -60.0f); };
+        scratch.applyGainRamp(0, length, gainAt(from), gainAt(from + (double) length / sr));
+        gain = 1.0f;
+    }
+    for (int ch = 0; ch < output.getNumChannels(); ++ch)
+        output.addFrom(ch, offset, scratch, juce::jmin(ch, scratch.getNumChannels() - 1), 0, length, gain);
+}
+
+// フェードに掛かっている時だけ、1 サンプルずつ音量を掛ける。録音で途中から消える時は「手前のクリップに
+// 覆われて切られた」のと同じ扱い: フェードは元の端を基準にした形のまま、切れ目に短いフェードだけを足す。
+// 位置は double で計算する (float だと、20 分を超えるクリップの終わりで音量が階段状になりノイズが出る)
+void AudioEngine::applyClipFades(const PlaybackClip& pc, juce::AudioBuffer<float>& audio, int numSamples, double posInClip, double end)
+{
     ClipFades fades;
     fades.fadeIn     = (double) pc.fadeInSecs;
     fades.fadeOut    = (double) pc.fadeOutSecs;
     fades.skippedIn  = pc.skippedLeft;
-    fades.skippedOut = pc.skippedRight + (pc.clipEnd - effectiveClipEnd);
+    fades.skippedOut = pc.skippedRight + (pc.clipEnd - end);
     fades.cutLeft    = pc.cutLeft;
-    fades.cutRight   = pc.cutRight || effectiveClipEnd < pc.clipEnd - 1.0e-9;
+    fades.cutRight   = pc.cutRight || end < pc.clipEnd - 1.0e-9;
     if (pc.sourceClip != nullptr)
     {
         fades.inCurve  = pc.sourceClip->getFadeInCurve();
         fades.outCurve = pc.sourceClip->getFadeOutCurve();
     }
-    if (fades.touches(playPosInClip, playPosInClip + (double) nRead / currentSampleRate, clipDuration))
-    {
-        const double invSR = 1.0 / currentSampleRate;
-        const int    numCh = scratch.getNumChannels();
-        float* const* w = scratch.getArrayOfWritePointers();
-        double posInClip = playPosInClip;
-        for (int i = 0; i < nRead; ++i)
-        {
-            const float fadeGain = fades.gainAt(posInClip, clipDuration);
-            for (int ch = 0; ch < numCh; ++ch) w[ch][i] *= fadeGain;
-            posInClip += invSR;
-        }
-    }
+    const double duration = end - pc.clipStart, step = 1.0 / currentSampleRate;
+    if (! fades.touches(posInClip, posInClip + (double) numSamples / currentSampleRate, duration)) return;
 
-    // ゲイン適用（クリップゲイン・トラックVol/Panはライブ参照 → 再生中の調整も反映）
-    float liveClipGain  = pc.sourceClip  ? pc.sourceClip->getGain()                        : 1.0f;
-    // Pre-fader はトラック Vol/Pan を無視（クリップゲインのみ・センター固定）するため、
-    // その場合は decibelsToGain (pow) や getPan の読み出しを行わない。
-    float liveTrackGain;
-    float liveTrackPan;
-    if (preFader)
+    float* const* channels = audio.getArrayOfWritePointers();
+    for (int i = 0; i < numSamples; ++i, posInClip += step)
     {
-        liveTrackGain = 1.0f;
-        liveTrackPan  = 0.0f;
-    }
-    else
-    {
-        liveTrackGain = pc.sourceTrack ? juce::Decibels::decibelsToGain(pc.sourceTrack->getVolume()) : pc.trackGain;
-        liveTrackPan  = pc.sourceTrack ? pc.sourceTrack->getPan()                                    : 0.0f;
-    }
-    float baseGain      = liveTrackGain * liveClipGain;
-
-    const auto [panL, panR] = balancePan(liveTrackPan);
-
-    // エンベロープがある場合: ブロックの開始/終端でのdBから線形ランプ
-    const auto* env = pc.envelope != nullptr ? pc.envelope->current.load(std::memory_order_acquire) : nullptr;
-    if (env != nullptr && ! env->empty())
-    {
-        double clipPlayStartT = juce::jmax(0.0, posStart - pc.clipStart) + pc.skippedLeft;
-        double clipPlayEndT   = clipPlayStartT + (double)nRead / currentSampleRate;
-        float envDBStart      = AudioClip::envelopeDBAt(*env, clipPlayStartT);
-        float envDBEnd        = AudioClip::envelopeDBAt(*env, clipPlayEndT);
-        float envGainStart    = juce::Decibels::decibelsToGain(envDBStart, -60.0f);
-        float envGainEnd      = juce::Decibels::decibelsToGain(envDBEnd, -60.0f);
-
-        // scratch 自身にゲインランプを適用してミックス
-        scratch.applyGainRamp(0, nRead, baseGain * envGainStart, baseGain * envGainEnd);
-
-        const int numOutCh = output.getNumChannels();
-        for (int ch = 0; ch < numOutCh; ++ch)
-        {
-            int srcCh = juce::jmin(ch, scratch.getNumChannels() - 1);
-            float chPan = (numOutCh >= 2) ? (ch == 0 ? panL : panR) : 1.0f;
-            output.addFrom(ch, bufOffset, scratch, srcCh, 0, nRead, chPan);
-        }
-    }
-    else
-    {
-        const int numOutCh = output.getNumChannels();
-        for (int ch = 0; ch < numOutCh; ++ch)
-        {
-            int srcCh = juce::jmin(ch, scratch.getNumChannels() - 1);
-            float chPan = (numOutCh >= 2) ? (ch == 0 ? panL : panR) : 1.0f;
-            output.addFrom(ch, bufOffset, scratch, srcCh, 0, nRead, baseGain * chPan);
-        }
+        const float g = fades.gainAt(posInClip, duration);
+        for (int ch = 0; ch < audio.getNumChannels(); ++ch) channels[ch][i] *= g;
     }
 }
 
@@ -745,7 +687,7 @@ void AudioEngine::renderTrackClips(PlaybackSnapshot& snap, int trackIdx, juce::A
     if (trackIdx < 0 || trackIdx >= (int) snap.clipsByTrack.size()) return;
     for (const int ci : snap.clipsByTrack[(size_t) trackIdx])
         if (auto& clip = snap.clips[(size_t) ci]; ! clip.externallyRendered)
-            renderClip(clip, buf, scratch, posStart, numSamples, /*preFader*/ true, allowStreaming);
+            renderClip(clip, buf, scratch, posStart, numSamples, allowStreaming);
 }
 
 // 合成したクリック (左だけに入っている) を両 ch に広げ、CLICK トラックの INS と遅延補正を通す
@@ -757,114 +699,72 @@ void AudioEngine::finishClick(Track* click, juce::AudioBuffer<float>& buf, juce:
     applyDelayLine(delay, buf, numSamples);
 }
 
+// 音の機器が動き出す直前。まだコールバックは来ないので、audio thread と共有するものをここで用意してよい
 void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
     currentSampleRate = device->getCurrentSampleRate();
     currentBufferSize = device->getCurrentBufferSizeSamples();
-    // SR / buffer size が変わったら VU 係数を必ず再計算させる
-    vuCoefForSamples = -1;
+    vuCoefForSamples  = -1;   // レートやブロックの長さが変わったら計算し直す
 
-    // 録音レイテンシ補正用: デバイス報告の入出力レイテンシ合計を公開する
     if (currentSampleRate > 0.0)
     {
-        deviceRoundTripSecs.store((device->getInputLatencyInSamples()
-                                   + device->getOutputLatencyInSamples())
-                                  / currentSampleRate);
-        // MIDI 録音のタイムスタンプ補正用: 出力レイテンシ単体も公開する
-        // (演奏者は「聞こえた音」= エンジン位置より出力レイテンシ分過去に合わせて弾く)
-        deviceOutputLatencySecs.store(device->getOutputLatencyInSamples() / currentSampleRate);
+        // 往復の遅れは録音の位置の補正に、出力だけの遅れは MIDI 録音の時刻に使う (演奏者は「聞こえた音」に
+        // 合わせて弾くので、エンジンの位置より出力の遅れの分だけ過去になる)
+        const int in = device->getInputLatencyInSamples(), out = device->getOutputLatencyInSamples();
+        deviceRoundTripSecs.store((in + out) / currentSampleRate);
+        deviceOutputLatencySecs.store(out / currentSampleRate);
     }
-    mixer.prepareToPlay(currentBufferSize, currentSampleRate);
-    workBuffer.setSize(2, currentBufferSize);
-    // 停止中シンセプレビュー用に十分なサイズで先に確保 (audio thread での realloc を回避)
-    const int previewCh = juce::jmax(2, device->getActiveOutputChannels().countNumberOfSetBits());
-    previewBuf.setSize(previewCh, currentBufferSize);
-    // ライブ MIDI の drain 先も先に確保 (最初の和音/キュー溢れ時の audio thread realloc を回避)
-    liveMidiScratch.ensureSize(4096);
-    // クリップ読み出し用スクラッチは PlaybackSnapshot::clipScratch (トラック単位) に移行した
-    // (マルチコア描画でワーカーが並列に renderClip を呼んでも競合しないように)。確保は
-    // preparePlayback で行う。これにより mono→stereo 切替時の renderClip 内 setSize も容量内に収まる。
-
-    // モニター返し用リバーブはデバイス開始時に準備する (再生 preparePlayback に依存せず、
-    // 停止中の入力モニターだけでも返しにリバーブを掛けられるようにするため)。
-    prepareReverb(monitorReverbBus, currentSampleRate);
-    monitorReverbBuf.setSize(2, currentBufferSize, false, true, true);
-
-    // モニター FX 経由用スクラッチ。audio thread でのヒープ確保を避けるため先に確保。
-    // (モニタ対象トラックのチェーン自体の prepare は下のトラックチェーン再 prepare ループが担う)
-    monitorChainBuf.setSize(2, currentBufferSize, false, true, true);
-
-    // 再生用の簡易リバーブ送りバスもデバイス開始時に準備する (preparePlayback から移動)。
-    // これにより preparePlayback は audio thread と共有する masterReverbBus/reverbSend を
-    // 触らずに済み、スナップショットを lock-free に公開できる。aboutToStart はコールバック
-    // 再開前に呼ばれるため audio thread とは競合しない。
-    prepareReverb(masterReverbBus, currentSampleRate);
-    reverbSend.buf.setSize(2, currentBufferSize, false, true, true);
-
-    // メトロノーム合成 → CLICK トラック INS チェーン用スクラッチ (audio thread でのヒープ確保回避)。
-    clickBuf.setSize(2, currentBufferSize, false, true, true);
-
-    // 配信ミラー出力: デバイス再起動 (SR 変更含む) でソース SR を更新し、reader に溜め直しを
-    // 指示する。aboutToStart はコールバック再開前なので writer (audio thread) とは競合しない。
+    prepareScratch(juce::jmax(2, device->getActiveOutputChannels().countNumberOfSetBits()));
+    prepareReverb(monitorReverbBus, currentSampleRate);   // 停止中の入力モニターにも掛けるので、再生の準備とは別にここで
+    prepareReverb(masterReverbBus,  currentSampleRate);
     {
+        // 配信ミラー: レートが変わったことを伝え、溜め直させる (アプリの音の取り込みは、読む側が毎回合わせる)
         const juce::SpinLock::ScopedLockType l(mirrorRingLock);
-        if (activeMirrorRing != nullptr)
-            activeMirrorRing->reset(currentSampleRate);
+        if (activeMirrorRing != nullptr) activeMirrorRing->reset(currentSampleRate);
     }
+    // 音の処理を分けるスレッド。音の本体と画面に 1 つずつ残す
+    workerPool.start(forcedWorkerCount >= 0 ? forcedWorkerCount : juce::jmax(0, juce::SystemStats::getNumCpus() - 2));
 
-    // アプリ音声取り込み用スクラッチ (audio thread でのヒープ確保回避)。リング自体は触らない
-    // (ソース SR はキャプチャ側のもので、エンジンのデバイス再起動では変わらない。reader の
-    // SR 変換は毎ブロック dstRate = currentSampleRate を読むので勝手に追従する)。
-    appCapScratchL.assign((size_t) currentBufferSize, 0.0f);
-    appCapScratchR.assign((size_t) currentBufferSize, 0.0f);
+    if (currentSampleRate > 0.0 && currentBufferSize > 0) prepareForNewDevice();
+}
 
-    // audio callback のアクティブトラック収集スクラッチを事前確保 (毎ブロックの再確保回避)。
-    // clear() で長さ 0 に戻しても容量は保たれるため、以後 push_back で再確保が起きない。
+// 音の処理の途中でメモリの確保が起きないよう、使う分を先に取っておく
+void AudioEngine::prepareScratch(int outputChannels)
+{
+    const int n = currentBufferSize;
+    workBuffer.setSize(2, n);
+    previewBuf.setSize(outputChannels, n);
+    for (auto* b : { &monitorReverbBuf, &monitorChainBuf, &reverbSend.buf, &clickBuf })
+        b->setSize(2, n, false, true, true);
+    liveMidiScratch.ensureSize(4096);
+    appCapScratchL.assign((size_t) n, 0.0f);
+    appCapScratchR.assign((size_t) n, 0.0f);
     activeTrackIdxScratch.reserve((size_t) kMaxTracksMeters);
     activeTracksScratch.reserve((size_t) kMaxTracksMeters);
+}
 
-    // オーディオのマルチコア用ワーカーを起動 (コールバック再開前なので audio thread と競合しない)。
-    // 既定はコア数-2 (audio スレッド本体 + システム/UI に各 1 つ残す)。テストは固定数で上書きできる。
-    {
-        const int autoN = juce::jmax(0, juce::SystemStats::getNumCpus() - 2);
-        workerPool.start(forcedWorkerCount >= 0 ? forcedWorkerCount : autoN);
-    }
+// プラグインと再生の準備を、新しいレートとブロックの長さでやり直す。古いまま動かすと、想定より長いブロックを
+// 受け取って落ちるプラグインがあり、遅れを揃える処理も確保した範囲の外へ書いてしまう
+void AudioEngine::prepareForNewDevice()
+{
+    masterChain->prepareToPlay(currentSampleRate, currentBufferSize);
+    if (lastTrackManager != nullptr)
+        for (int i = 0; i < lastTrackManager->getTrackCount(); ++i)
+            if (auto* track = lastTrackManager->getTrack(i))
+                track->getPluginChain().prepareToPlay(currentSampleRate, currentBufferSize);
 
-    // デバイス変更で SR / blockSize が変わった場合、全プラグインチェーンを新しい
-    // 設定で prepareToPlay し直す。これをしないとプラグインが旧 SR/blockSize のまま
-    // 動作し続け、特に blockSize が大きくなったときに想定外のサンプル数を受け取って
-    // 落ちるプラグインがある。aboutToStart はコールバック再開前に呼ばれるため、
-    // ここでチェーンを触っても audio thread とは競合しない。
-    if (currentSampleRate > 0.0 && currentBufferSize > 0)
-    {
-        masterChain->prepareToPlay(currentSampleRate, currentBufferSize);
-        if (lastTrackManager != nullptr)
-            for (int ti = 0; ti < lastTrackManager->getTrackCount(); ++ti)
-                if (auto* tr = lastTrackManager->getTrack(ti))
-                    tr->getPluginChain().prepareToPlay(currentSampleRate, currentBufferSize);
-        // 再生バッファ (reader / 内蔵シンセ / PDC) の再構築は次の play() で行わせる。
-        playbackDirty.store(true);
-
-        // **再生中**のデバイス再起動 (Audio Settings のバッファサイズ/SR 変更等) は次の play() を
-        // 待たず今すぐ再構築する。スナップショットの trackBuffers/clipScratch/trackDelays は
-        // preparePlayback 時の blockSize で確保されており、旧サイズのまま大きい numSamples を
-        // 受けると PDC の遅延ライン (applyDelayLine) が範囲外書き込み = ヒープ破壊になっていた
-        // (実クラッシュ id46。applyDelayLine 側にもチャンクガードあり)。aboutToStart は
-        // コールバック再開前なので audio thread と競合しない。preparePlayback は message thread
-        // 専用 (readerPool) のため、外部要因のデバイス再起動が背景スレッドで来た場合 (Mac の
-        // デバイス構成変更等) は呼ばず dirty のまま残す (その間はチャンクガードが破壊を防ぎ、
-        // 次の play() / 編集で再構築される)。
-        if (playing.load() && lastTrackManager != nullptr
-            && juce::MessageManager::getInstanceWithoutCreating() != nullptr
-            && juce::MessageManager::getInstanceWithoutCreating()->isThisTheMessageThread())
-            preparePlayback(*lastTrackManager);
-    }
+    // 停止中なら、次に再生する時に作り直す。再生中は今すぐ。作り直しは message thread でしかできないので、
+    // 別のスレッドから機器が動き直した時 (Mac の機器の構成の変更など) は、次の再生か編集まで待つ
+    // (その間は applyDelayLine が範囲を守る)
+    playbackDirty.store(true);
+    const auto* mm = juce::MessageManager::getInstanceWithoutCreating();
+    if (playing.load() && lastTrackManager != nullptr && mm != nullptr && mm->isThisTheMessageThread())
+        preparePlayback(*lastTrackManager);
 }
 
 void AudioEngine::audioDeviceStopped()
 {
     workerPool.stop();   // audio コールバックはもう来ない → ワーカーも止める
-    mixer.releaseResources();
     workBuffer.setSize(0, 0);
     previewBuf.setSize(0, 0);
 }

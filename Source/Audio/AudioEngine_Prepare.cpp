@@ -126,7 +126,6 @@ private:
             auto* lane = playLane(*track);
             if (lane == nullptr) continue;
 
-            const float trackGain = juce::Decibels::decibelsToGain(track->getVolume());
             for (auto& clip : lane->clips)
             {
                 const auto key    = poolKey(ti, clip->getFile());
@@ -142,8 +141,6 @@ private:
                 pc.clipStart      = clip->getStartPosition();
                 pc.clipEnd        = clip->getEndPosition();
                 pc.fileOffset     = clip->getFileOffset();
-                pc.trackGain      = trackGain;
-                pc.gain           = trackGain * clip->getGain();
                 pc.fadeInSecs     = (float) clip->getFadeInSecs();
                 pc.fadeOutSecs    = (float) clip->getFadeOutSecs();
                 pc.fileSampleRate = reader->sampleRate;
