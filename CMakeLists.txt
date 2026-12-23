@@ -591,6 +591,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/TimelineClipToolsTests.cpp
         Tests/PianoRollEditTests.cpp
         Tests/PianoRollScreenTests.cpp
+        Tests/PianoRollTraceTests.cpp
         Tests/RecordingStopTests.cpp
         Tests/ThreadRaceTests.cpp
         ${UTAWAVE_TIMELINE_SOURCES}
@@ -664,6 +665,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/FlowTests.cpp
         Tests/Flow/SessionTests.cpp
         Tests/Flow/PokeTests.cpp
+        Tests/Flow/ScreenTraceTests.cpp
         Tests/Flow/PreferencesTests.cpp
         Tests/Flow/ShortcutTests.cpp
         Tests/Flow/StartupTests.cpp

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2025-2026 Utawave
+
+// 画面の作り直しで、見た目と動きが変わっていないことを確かめるためのテスト。
+// でたらめに触り (再生・録音はしない)、1 操作ごとに 画面の画像・開いたメニューの項目・曲の中身 の指紋を取る。
+//   ・ふだんは、同じ操作を 2 回して記録が同じになることを見る (= 画面が、触った順だけで決まる)
+//   ・UTAWAVE_SCREEN_TRACE=ファイル で記録を書き出す。作り直しの前後で書き出して比べる
+//   ・種と長さ: UTAWAVE_SCREEN_SEEDS=開始,個数  UTAWAVE_SCREEN_STEPS=操作の回数  UTAWAVE_SCREEN_PICTURES=フォルダ (画像も残す)
+
+#include "Poker.h"
+#include "../PictureHash.h"
+
+namespace peek
+{
+    FLOW_EXPOSE(masterPanel, MasterPanel MainComponent::*)
+}
+
+namespace
+{
+
+struct FlowScreenTrace : FlowTest
+{
+    FlowScreenTrace() : FlowTest("same touch, same screen") {}
+
+    void runTest() override
+    {
+        const auto env = [](const char* n, const char* d) { return juce::SystemStats::getEnvironmentVariable(n, d); };
+        const auto seeds = juce::StringArray::fromTokens(env("UTAWAVE_SCREEN_SEEDS", "1,1"), ",", "");
+        const auto out   = env("UTAWAVE_SCREEN_TRACE", {});
+        const int  steps = env("UTAWAVE_SCREEN_STEPS", out.isEmpty() ? "40" : "150").getIntValue();
+        pictures = env("UTAWAVE_SCREEN_PICTURES", {});
+        juce::StringArray all;
+        for (int i = 0; i < seeds[1].getIntValue(); ++i)
+        {
+            const int seed = seeds[0].getIntValue() + i;
+            beginTest("seed " + juce::String(seed));
+            const auto a = run(seed, steps);
+            if (out.isNotEmpty()) { all.addArray(a); continue; }
+            const auto b = run(seed, steps);
+            for (int n = 0; n < juce::jmax(a.size(), b.size()); ++n)
+                if (a[n] != b[n]) { expect(false, "the second time was different\n    " + a[n] + "\n    " + b[n]); break; }
+            expectEquals(a.size(), b.size());
+        }
+        if (out.isNotEmpty()) juce::File(out).replaceWithText(all.joinIntoString("\n") + "\n");
+    }
+
+private:
+    juce::String pictures;
+
+    static juce::String hex(const juce::String& s) { return juce::String::toHexString((juce::int64) s.hashCode64()).substring(0, 10); }
+
+    juce::String look(juce::Component& c, const juce::String& name) const
+    { return pictureHash(c, pictures.isNotEmpty() ? juce::File(pictures).getChildFile(name + ".png") : juce::File()); }
+
+    juce::StringArray run(int seed, int steps)
+    {
+        FlowDevice::get().silent = true;   // 入力メーターを動かさない
+        App app;
+        app.mc.setSize(1400, 900);
+        const auto f = projectPath("Look" + juce::String(seed));
+        f.getParentDirectory().deleteRecursively();
+        create(app, f);
+        app.toolbar().onImport = nullptr;
+        app.toolbar().onPlay   = [] {};
+        app.toolbar().onRecord = [] {};
+        juce::StringArray lines;
+        Poker p { app, f, juce::Random((juce::int64) ((juce::uint64) seed * 0x9E3779B97F4A7C15ull)), {}, {},
+                  juce::SystemStats::getEnvironmentVariable("UTAWAVE_POKE_VERBOSE", {}).isNotEmpty(), true };
+        p.seen = [&](const juce::String& what) { lines.add("    " + what.replaceCharacter('\n', '|')); };
+        for (int i = 0; i < 3; ++i)
+        {
+            p.wavs.push_back(root.getChildFile("src" + juce::String(i) + ".wav"));
+            if (! p.wavs.back().existsAsFile()) writeTone(p.wavs.back(), 1.0 + i * 0.9, 220.0 * (i + 1));
+        }
+        for (int i = 0; i < 2; ++i) FLOW_GET(app.mc, importAudioFilesAtDrop)({ p.wavs[(size_t) i] }, 0.5 * i, -1);
+        app.headers().onAddMidiTrack();
+        app.addTrack();
+
+        for (int i = 0; i < steps; ++i)
+        {
+            const int logged = p.log.size();
+            p.step();
+            p.closeModals();
+            if (p.stuck.isNotEmpty()) { expect(false, "a window that cannot be closed: " + p.stuck); break; }
+            settle(2);
+            waitFor([&] { bool ready = true; app.tracks().forEachAudioClip([&](AudioClip& c) { ready = ready && c.getThumbnail().isFullyLoaded(); return ready; }); return ready; });
+            settle(1);
+            juce::String did;
+            for (int k = logged; k < p.log.size(); ++k) did << (k > logged ? " ; " : "") << p.log[k];
+            const auto name = "s" + juce::String(seed) + "_" + juce::String(i).paddedLeft('0', 3) + "_";
+            juce::String line = "seed " + juce::String(seed) + " " + juce::String(i) + " "
+                + look(app.headers(), name + "headers") + " " + look(app.timeline(), name + "timeline") + " " + look(app.toolbar(), name + "toolbar") + " "
+                + look(FLOW_GET(app.mc, masterPanel), name + "master");
+            for (int w = 0; w < juce::TopLevelWindow::getNumTopLevelWindows(); ++w)
+                if (auto* roll = findPart<PianoRollEditor>(*juce::TopLevelWindow::getTopLevelWindow(w)))
+                    line << " roll " << look(*roll, name + "roll" + juce::String(w));
+            line << " song " << hex(songStateNow(app, f)) << " undo " << app.undo().getUndoDescriptions().size() << " | " << did;
+            lines.add(line);
+        }
+        for (int i = juce::TopLevelWindow::getNumTopLevelWindows(); --i >= 0;)
+            if (auto* d = dynamic_cast<juce::DocumentWindow*>(juce::TopLevelWindow::getTopLevelWindow(i))) d->closeButtonPressed();
+        pump(100);
+        p.closeModals();
+        dialogs->takeProblems();
+        return lines;
+    }
+    static juce::String songStateNow(App& app, const juce::File& f)
+    {
+        FLOW_GET(app.mc, saveProjectTo)(f, false);
+        return songState(f);
+    }
+};
+static FlowScreenTrace flowScreenTrace;
+
+} // namespace
