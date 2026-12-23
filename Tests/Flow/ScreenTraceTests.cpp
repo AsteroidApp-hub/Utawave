@@ -85,6 +85,7 @@ private:
             settle(2);
             waitFor([&] { bool ready = true; app.tracks().forEachAudioClip([&](AudioClip& c) { ready = ready && c.getThumbnail().isFullyLoaded(); return ready; }); return ready; });
             settle(1);
+            waitUntilStill(app.mc);
             juce::String did;
             for (int k = logged; k < p.log.size(); ++k) did << (k > logged ? " ; " : "") << p.log[k];
             const auto name = "s" + juce::String(seed) + "_" + juce::String(i).paddedLeft('0', 3) + "_";
@@ -103,6 +104,20 @@ private:
         p.closeModals();
         dialogs->takeProblems();
         return lines;
+    }
+    // 時間で変わる見た目を待つ・消す: 押したボタンは 0.1 秒へこんだまま / 文字の入力位置は点滅する
+    static void waitUntilStill(juce::Component& main)
+    {
+        std::vector<juce::Component*> roots { &main };
+        for (int w = 0; w < juce::TopLevelWindow::getNumTopLevelWindows(); ++w) roots.push_back(juce::TopLevelWindow::getTopLevelWindow(w));
+        const auto pressed = [](auto&& self, juce::Component& c) -> bool
+        {
+            if (auto* b = dynamic_cast<juce::Button*>(&c); b != nullptr && b->isDown()) return true;
+            if (dynamic_cast<juce::CaretComponent*>(&c) != nullptr) c.setVisible(false);
+            for (auto* k : c.getChildren()) if (self(self, *k)) return true;
+            return false;
+        };
+        waitFor([&] { for (auto* c : roots) if (pressed(pressed, *c)) return false; return true; }, 1000);
     }
     static juce::String songStateNow(App& app, const juce::File& f)
     {

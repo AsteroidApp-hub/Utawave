@@ -146,7 +146,7 @@ struct Poker
                 if (alive != nullptr && chance(0.3)) m->keyPressed(juce::KeyPress(juce::KeyPress::rightKey));
                 if (alive != nullptr && guard < 6 && chance(0.8)) m->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
                 else juce::PopupMenu::dismissAllActiveMenus();
-                pump(10);
+                pump(still ? 50 : 10);   // 選んだ結果と、次のメニューが出るのを待つ
             }
             else if (auto* l = dynamic_cast<juce::Label*>(m)) l->hideEditor(true);   // 数字の直接入力の途中
             else if (dynamic_cast<juce::AlertWindow*>(m) != nullptr || dynamic_cast<juce::DialogWindow*>(m) == nullptr)

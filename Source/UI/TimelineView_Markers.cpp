@@ -12,21 +12,20 @@
 #include <set>
 #include <map>
 
+// n 個目に置くマーカーの色。順に変えて、隣どうしを見分けやすくする
+static juce::Colour markerColour(size_t n)
+{
+    static const juce::uint32 palette[] = { 0xffffaa44, 0xffff5555, 0xff55cc55, 0xff5599ff, 0xffffdd44, 0xffaa66cc, 0xffff66aa, 0xff44cccc };
+    return juce::Colour(palette[n % std::size(palette)]);
+}
+
 void TimelineView::addMarkerAtTime(double t, const juce::String& name)
 {
-    static const std::array<juce::Colour, 8> palette = {{
-        juce::Colour(0xffffaa44), juce::Colour(0xffff5555),
-        juce::Colour(0xff55cc55), juce::Colour(0xff5599ff),
-        juce::Colour(0xffffdd44), juce::Colour(0xffaa66cc),
-        juce::Colour(0xffff66aa), juce::Colour(0xff44cccc)
-    }};
-    static juce::Random rng;
-
     auto markersCopy = ruler.getMarkers();
     Marker m;
     m.time   = snapTime(t);
     m.name   = name;
-    m.colour = palette[rng.nextInt((int)palette.size())];
+    m.colour = markerColour(markersCopy.size());
     markersCopy.push_back(m);
     ruler.setMarkers(markersCopy);   // 安定ソートなので、同じ位置では追加したマーカーが最後に来る
 
@@ -40,19 +39,13 @@ void TimelineView::addMarkerAtTime(double t, const juce::String& name)
 
 void TimelineView::addMarkersNoEdit(const std::vector<std::pair<double, juce::String>>& list)
 {
-    static const std::array<juce::Colour, 8> palette = {{
-        juce::Colour(0xffffaa44), juce::Colour(0xffff5555),
-        juce::Colour(0xff55cc55), juce::Colour(0xff5599ff),
-        juce::Colour(0xffffdd44), juce::Colour(0xffaa66cc),
-        juce::Colour(0xffff66aa), juce::Colour(0xff44cccc)
-    }};
     auto markersCopy = ruler.getMarkers();
     for (size_t i = 0; i < list.size(); ++i)
     {
         Marker m;
         m.time   = juce::jmax(0.0, list[i].first);
         m.name   = list[i].second;
-        m.colour = palette[(markersCopy.size() + i) % palette.size()];
+        m.colour = markerColour(markersCopy.size() + i);
         markersCopy.push_back(m);
     }
     ruler.setMarkers(markersCopy);   // 時刻順に並べ直される
