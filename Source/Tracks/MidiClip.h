@@ -97,6 +97,16 @@ public:
     MidiClip(double startPos, double durationSecs)
         : startPosition(startPos), duration(juce::jmax(0.0, durationSecs)) {}
 
+    std::unique_ptr<MidiClip> createCopy() const
+    {
+        auto copy = std::make_unique<MidiClip>(startPosition, duration);
+        copy->name     = name;
+        copy->colour   = colour;
+        copy->channel  = channel;
+        copy->sequence = sequence;
+        return copy;
+    }
+
     double getStartPosition() const { return startPosition; }
     double getDuration()      const { return duration; }
     double getEndPosition()   const { return startPosition + duration; }

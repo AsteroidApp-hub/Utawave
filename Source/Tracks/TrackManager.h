@@ -62,6 +62,7 @@ public:
     // includeTakeLanes=false なら Lane 0 のみコピーし、テイクレーン (Lane 1 以降) は複製しない。
     // プラグインチェーンは AudioPluginInstance の生成が非同期なので別途呼び出し側でクローンする。
     Track* duplicateTrack(int sourceIdx, bool includeTakeLanes = true);
+    juce::String nameForCopy(const juce::String& name) const;
     int    getTrackCount() const { return (int)tracks.size(); }
     // 範囲外は nullptr (UI 側の一時的な件数不一致を UB にしない)
     Track* getTrack(int i)      { return i >= 0 && i < (int) tracks.size() ? tracks[(size_t)i].get() : nullptr; }

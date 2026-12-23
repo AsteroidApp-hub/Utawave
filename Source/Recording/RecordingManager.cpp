@@ -53,40 +53,47 @@ juce::File RecordingManager::createRecordingFile(const juce::String& trackName) 
     return folder.getChildFile(name).getNonexistentSibling(false);
 }
 
-bool RecordingManager::startRecording(double recStartSec, double playFromSec,
-                                       bool loopRecording,
-                                       double loopStart, double loopEnd)
+// 録音ファイルを作って、裏で書く準備をする。作れなければ writer が空 (ディスクの空きや権限が無い)
+RecordingManager::OpenedFile RecordingManager::openRecordingFile(const Track& track, const juce::String& name,
+                                                                 std::shared_ptr<std::atomic<bool>> writeFailed)
+{
+    OpenedFile opened { createRecordingFile(name), nullptr };
+    std::unique_ptr<juce::AudioFormatWriter> writer;
+    if (auto stream = std::make_unique<juce::FileOutputStream>(opened.file); stream->openedOk())
+    {
+        using SF = juce::AudioFormatWriterOptions::SampleFormat;
+        std::unique_ptr<juce::OutputStream> out = std::move(stream);
+        writer = juce::WavAudioFormat().createWriterFor(out, juce::AudioFormatWriterOptions{}
+                     .withSampleRate(audioEngine.getSampleRate())
+                     .withNumChannels(track.isStereo() ? 2 : 1)
+                     .withBitsPerSample(recordingBitDepth)
+                     .withSampleFormat(recordingBitDepth >= 32 ? SF::floatingPoint : SF::integral));
+    }
+    if (writer == nullptr) { opened.file.deleteFile(); return opened; }
+    opened.writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(
+        new CheckedAudioWriter(std::move(writer), std::move(writeFailed)), backgroundThread, kWriteFifoSamples);
+    return opened;
+}
+
+bool RecordingManager::startRecording(double recStartSec, double playFromSec, bool loopRecording, double loopStart, double loopEnd)
 {
     if (recording) return false;
     lastStartFailures.clear();
-    recWriteFailed = std::make_shared<std::atomic<bool>>(false);
-    recDroppedBase = audioEngine.getRecordingDroppedBlocks();
-    sessionUsesRetro = false;
-    loopRounds = 0;
+    recWriteFailed    = std::make_shared<std::atomic<bool>>(false);
+    recDroppedBase    = audioEngine.getRecordingDroppedBlocks();
+    loopRounds        = 0;
+    activeLatencyComp = audioEngine.getRecordingLatencyCompSecs();   // 録音中に機器の設定が変わっても、置く時の補正は変えない
 
-    // 録音開始時点の補正量を確定 (停止時のクリップ配置で使う)
-    activeLatencyComp = audioEngine.getRecordingLatencyCompSecs();
-
-    // 遡及録音アクティブ + そのトラックがアーム中なら、Punch From Retro モードへ。
-    // 既存の retro writer をそのまま使い続け、stop 時に 1 つのクリップ（offset付き）として
-    // 配置する。他にアーム中のトラックがあれば下の通常ループで R 位置からの writer を作り
-    // 同時録音する (旧実装は retroTrack だけで early return しており、再生中のパンチインでは
-    // 2 本目以降のアームトラックが無警告で録音されない不具合があった)
-    if (retroActive && retroTrack != nullptr && retroTrack->isRecArmed()
-        && !loopRecording)
+    // 裏で録っている (遡及録音) トラックは、そのファイルをそのまま使う (Punch From Retro)。他のトラックは下で新しく録り始める
+    sessionUsesRetro = punchFromRetro = retroActive && retroTrack != nullptr && retroTrack->isRecArmed() && ! loopRecording;
+    if (punchFromRetro)
     {
-        punchFromRetro = true;
-        sessionUsesRetro = true;
         punchInRecStart = recStartSec;
-        // R 押下時点からライブ波形オーバーレイを表示開始。lead に補正量を含めることで
-        // 確定クリップ (fileOffset に retroLatencyComp が乗る) と同じ位置に描かれ、
-        // 確定した瞬間に波形が左へずれて見えない
         retroTrack->startLiveRecording(recStartSec, retroLatencyComp);
         audioEngine.setRetrospectiveLiveBuffer(&retroTrack->getLiveBuffer());
     }
 
-    // カウントイン/プリロール区間も遡及的に録る: 書き込みは再生開始位置 (playFromSec) から
-    // 始め、クリップは recStartSec に fileOffset 付きで置く (左端を伸ばすとブレスを復元できる)
+    // カウントインやプリロールの間も録る。クリップは R の位置から見せるので、左端を伸ばすとブレスを戻せる
     const double writeFrom = juce::jmin(recStartSec, playFromSec);
 
     // ループ再生中に R を押した時は、ファイルを用意している間に先頭へ折り返すことがある (歌い手が狙うのは
@@ -94,93 +101,42 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
     // 1 周がまるごと録れない。位置では待たず、用意ができ次第書く
     const bool punchInLoop = loopRecording && audioEngine.isCurrentlyPlaying() && playFromSec >= recStartSec;
 
-    const double sampleRate = audioEngine.getSampleRate();
-    juce::WavAudioFormat wavFormat;
-    const int bits = recordingBitDepth;
-    const auto sampleFormat = (bits >= 32)
-        ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
-        : juce::AudioFormatWriterOptions::SampleFormat::integral;
-
     std::vector<AudioEngine::RecordingTarget> targets;
     for (int i = 0; i < trackManager.getTrackCount(); ++i)
     {
         auto* track = trackManager.getTrack(i);
-        if (!track->isRecArmed()) continue;
-        // MIDI トラックの録音は音声 writer でなく MIDI キャプチャ
-        // (MainComponent::beginMidiCapture) が担当する
-        if (track->isMidiTrack()) continue;
-        if (punchFromRetro && track == retroTrack) continue;   // retro writer が担当
+        if (! track->isRecArmed() || track->isMidiTrack()) continue;   // MIDI は MainComponent::beginMidiCapture が録る
+        if (punchFromRetro && track == retroTrack) continue;
 
-        auto file   = createRecordingFile(track->getName());
-        auto stream = std::make_unique<juce::FileOutputStream>(file);
-        if (!stream->openedOk())
-        {
-            // ディスク満杯/権限などで開けない → 黙ってスキップせず呼び出し側へ報告
-            stream.reset();
-            file.deleteFile();
-            lastStartFailures.add(track->getName());
-            continue;
-        }
+        auto opened = openRecordingFile(*track, track->getName(), recWriteFailed);
+        if (opened.writer == nullptr) { lastStartFailures.add(track->getName()); continue; }
+        if (loopRecording) opened.writer->setFlushInterval((int) (audioEngine.getSampleRate() * 0.1));   // 1 周ごとに読み返すので、こまめに書き出す
 
-        const int numCh = track->isStereo() ? 2 : 1;
-        auto opts = juce::AudioFormatWriterOptions{}
-                        .withSampleRate(sampleRate)
-                        .withNumChannels((juce::uint32) numCh)
-                        .withBitsPerSample(bits)
-                        .withSampleFormat(sampleFormat);
-        std::unique_ptr<juce::OutputStream> outStream = std::move(stream);
-        auto writer = wavFormat.createWriterFor(outStream, opts);
-        if (writer == nullptr)
-        {
-            outStream.reset();
-            file.deleteFile();
-            lastStartFailures.add(track->getName());
-            continue;
-        }
-
-        // オーバーレイ表示は R 押下位置から。カウントイン/プリロールの先行録音分 +
-        // レイテンシ補正量をリード (非表示) としてバッファ先頭から読み飛ばす。
-        // 確定クリップの fileOffset (= preRecDur + comp) と同じスキップ量なので、
-        // 録音中の表示と確定後の波形位置が一致する (確定時の左ズレ見えを防ぐ)
-        track->startLiveRecording(recStartSec,
-                                  recStartSec - writeFrom + activeLatencyComp);
-
-        auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(
-            new CheckedAudioWriter(std::move(writer), recWriteFailed), backgroundThread, kWriteFifoSamples);
-        // ループ録音時はラップ毎にクリップを作成・読み出すため定期 flush を有効化
-        if (loopRecording)
-            tw->setFlushInterval((int)(sampleRate * 0.1));  // 100ms 毎にディスクへ反映
-
-        targets.push_back({ tw.get(), &track->getLiveBuffer(), track->getInputChannel(), track->isStereo() });
+        // 録音中の波形も、置いた後のクリップと同じだけ頭を読み飛ばして見せる (録り終えた時に波形がずれて見えない)
+        track->startLiveRecording(recStartSec, recStartSec - writeFrom + activeLatencyComp);
+        targets.push_back({ opened.writer.get(), &track->getLiveBuffer(), track->getInputChannel(), track->isStereo() });
 
         ActiveRecording ar;
         ar.track         = track;
-        ar.file          = file;
+        ar.file          = opened.file;
         ar.startPosition = recStartSec;
         ar.fileStartPos  = writeFrom;
-        ar.writer        = std::move(tw);
+        ar.writer        = std::move(opened.writer);
         ar.loopRec       = loopRecording;
         ar.punchIn       = punchInLoop;
         ar.loopStart     = loopStart;
         ar.loopEnd       = loopEnd;
-        // テイクのレーンは配置時に findFreeTakeLaneIndex で決める (通常録音の
-        // backupToTakeLane と同じく、空いている既存テイクレーンを再利用してから新規作成)
-        ar.takesAddedRealtime = 0;
         activeRecordings.push_back(std::move(ar));
-        // 全 Rec アーム済みトラックを順に登録 (break なし)
     }
 
-    // パンチイン録音開始時刻 (ミュート位置) と書き込み開始位置を AudioEngine に通知
+    recording = punchFromRetro || ! activeRecordings.empty();
     UTAWAVE_RACE_POINT("record.ready");
-    if (!activeRecordings.empty() || punchFromRetro)
+    if (recording)
         audioEngine.setRecordingActive(true, punchInLoop ? juce::jmin(recStartSec, loopStart) : recStartSec,
                                              punchInLoop ? juce::jmin(writeFrom, loopStart)   : writeFrom);
     // 全トラックのファイルを用意し終えてから、まとめて書き始める (同じブロックから始まる)
     UTAWAVE_RACE_POINT("record.targets");
-    if (! targets.empty())
-        audioEngine.setRecordingTargets(std::move(targets));
-
-    recording = punchFromRetro || !activeRecordings.empty();
+    if (! targets.empty()) audioEngine.setRecordingTargets(std::move(targets));
     return recording;
 }
 
@@ -449,88 +405,48 @@ bool RecordingManager::startRetrospectiveOnArmedTrack(double playStartSec)
     return false;
 }
 
-bool RecordingManager::startRetrospective(Track* targetTrack, double playStartSec)
+bool RecordingManager::startRetrospective(Track* track, double playStartSec)
 {
-    if (retroActive) return false;
-    if (!targetTrack || targetTrack->isMidiTrack()) return false;
-
-    const double sampleRate = audioEngine.getSampleRate();
-    juce::WavAudioFormat wavFormat;
-    const int bits = recordingBitDepth;
-    const auto sampleFormat = (bits >= 32)
-        ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
-        : juce::AudioFormatWriterOptions::SampleFormat::integral;
-
-    auto file   = createRecordingFile(targetTrack->getName() + "_retro");
-    auto stream = std::make_unique<juce::FileOutputStream>(file);
-    if (!stream->openedOk()) return false;
-
+    if (retroActive || track == nullptr || track->isMidiTrack()) return false;
     retroWriteFailed = std::make_shared<std::atomic<bool>>(false);
     retroDroppedBase = audioEngine.getRetroDroppedBlocks();
-    const int numCh = targetTrack->isStereo() ? 2 : 1;
-    auto opts = juce::AudioFormatWriterOptions{}
-                    .withSampleRate(sampleRate)
-                    .withNumChannels((juce::uint32) numCh)
-                    .withBitsPerSample(bits)
-                    .withSampleFormat(sampleFormat);
-    std::unique_ptr<juce::OutputStream> outStream = std::move(stream);
-    auto writer = wavFormat.createWriterFor(outStream, opts);
-    if (writer == nullptr)
-    {
-        outStream.reset();
-        file.deleteFile();
-        return false;
-    }
+    auto opened = openRecordingFile(*track, track->getName() + "_retro", retroWriteFailed);
+    if (opened.writer == nullptr) return false;
 
-    auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(
-        new CheckedAudioWriter(std::move(writer), retroWriteFailed), backgroundThread, kWriteFifoSamples);
-
-    // R 押下までは波形を表示しない（liveBuffer 無し）。書き出しのみ裏で行う。
-    audioEngine.setRetrospectiveTarget(tw.get(),
-                                       /*liveBuf*/ nullptr,
-                                       targetTrack->getInputChannel(),
-                                       targetTrack->isStereo());
-
-    retroTrack       = targetTrack;
-    retroFile        = file;
+    // R を押すまでは波形を見せない (裏で書くだけ)
+    audioEngine.setRetrospectiveTarget(opened.writer.get(), nullptr, track->getInputChannel(), track->isStereo());
+    retroTrack       = track;
+    retroFile        = opened.file;
+    retroWriter      = std::move(opened.writer);
     retroPlayStart   = playStartSec;
-    retroStereo      = targetTrack->isStereo();
     retroLatencyComp = audioEngine.getRecordingLatencyCompSecs();
-    retroWriter      = std::move(tw);
     retroActive      = true;
     return true;
 }
 
 bool RecordingManager::stopRetrospective(bool commit, double playEndSec)
 {
-    if (!retroActive || (recording && punchFromRetro)) return false;
-    bool placed = false;
-
+    if (! retroActive || (recording && punchFromRetro)) return false;
     audioEngine.setRetrospectiveTarget(nullptr);
-    retroWriter.reset();  // フラッシュ・クローズ
+    retroWriter.reset();   // ファイルを書き終える
+    retroActive = false;
+    auto* track     = std::exchange(retroTrack, nullptr);
+    const auto file = std::exchange(retroFile, juce::File());
+    track->cancelLiveRecording();
 
-    // ライブ波形オーバーレイをクリア
-    if (retroTrack) retroTrack->cancelLiveRecording();
-
-    if (commit && retroTrack && retroFile.existsAsFile())
+    if (commit && file.existsAsFile())
     {
-        // ファイル先頭 = 実書き込み開始位置 (登録遅れ対策・クリップ左端もそこへ置く)
-        const double fileStart = audioEngine.getRetroFirstWritePosSecs(retroPlayStart);
-        const double dur = playEndSec - fileStart;
-        const auto p = compensateLatency(fileStart, dur, 0.0, retroLatencyComp,
-                                         fileStart);
-        if (dur > kMinTakeSecs && p.dur > kMinClipSecs)
+        const double fileStart = audioEngine.getRetroFirstWritePosSecs(retroPlayStart);   // 実際に書き始めた位置
+        const double length    = playEndSec - fileStart;
+        const auto   placed    = compensateLatency(fileStart, length, 0.0, retroLatencyComp, fileStart);
+        if (length > kMinTakeSecs && placed.dur > kMinClipSecs)
         {
             RemovedClips removed;
-            placeOnMainLane(*retroTrack, retroFile, p, removed);
+            placeOnMainLane(*track, file, placed, removed);
             if (! removed.empty()) audioEngine.deferClipDestruction(std::move(removed));
-            placed = true;
+            return true;
         }
     }
-    if (! placed && retroFile.existsAsFile()) retroFile.deleteFile();
-
-    retroTrack    = nullptr;
-    retroFile     = juce::File();
-    retroActive   = false;
-    return placed;
+    file.deleteFile();
+    return false;
 }

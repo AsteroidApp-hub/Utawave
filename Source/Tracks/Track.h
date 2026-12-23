@@ -134,6 +134,8 @@ public:
     static constexpr int laneMaxHeight { 200 };
 
     int  getCustomHeight()    const { return customHeight; }
+    // 音・入力・見た目の設定をすべて写す。録音アームとソロは写さない (複製しただけで録音や再生の対象が変わらないように)
+    void copySettingsFrom(const Track&);
     void setCustomHeight(int h)     { customHeight = juce::jlimit(minHeight, maxHeight, h); }
     int  getMainHeight()      const { return juce::jlimit(minHeight, maxHeight, customHeight); }
     int  getLaneHeight()      const { return juce::jlimit(laneMinHeight, laneMaxHeight, customLaneHeight); }

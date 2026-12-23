@@ -264,3 +264,28 @@ int Track::getLaneAtY(int yInTrack) const
     if (yInTrack < mainH) return 0;
     return juce::jlimit(0, juce::jmax(0, getVisibleLaneCount() - 1), 1 + (yInTrack - mainH) / getLaneHeight());
 }
+
+void Track::copySettingsFrom(const Track& o)
+{
+    setColour(o.getColour());
+    setVolume(o.getVolume());
+    setPan(o.getPan());
+    setReverbSend(o.getReverbSend());
+    setMuted(o.isMuted());
+    setInputMonitor(o.isInputMonitor());
+    setInputChannel(o.getInputChannel());
+    setStereo(o.isStereo());
+    setMidiTrack(o.isMidiTrack());
+    setSynthWaveform(o.getSynthWaveform());
+    setSynthEnabled(o.isSynthEnabled());
+    setOctaveShift(o.getOctaveShift());
+    setSemitoneTranspose(o.getSemitoneTranspose());
+    setClickSound(o.getClickSound());
+    setClickAccent(o.isClickAccent());
+    setClickRate(o.getClickRate());
+    setCustomHeight(o.getCustomHeight());
+    setCustomLaneHeight(o.getLaneHeight());
+    setInsertSlotsVisible(o.isInsertSlotsVisible());
+    setLanesCollapsed(o.isLanesCollapsed());
+    setFolderParent(o.getFolderParent());
+}

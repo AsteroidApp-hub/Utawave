@@ -142,6 +142,12 @@ public:
 
 private:
     juce::File createRecordingFile(const juce::String& trackName) const;
+    struct OpenedFile
+    {
+        juce::File file;
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+    };
+    OpenedFile openRecordingFile(const Track&, const juce::String& name, std::shared_ptr<std::atomic<bool>> writeFailed);
 
     AudioEngine&                      audioEngine;
     TrackManager&                     trackManager;
@@ -211,7 +217,6 @@ private:
     juce::File retroFile;
     double     retroPlayStart { 0.0 };
     bool       retroActive   { false };
-    bool       retroStereo   { false };
     double     retroLatencyComp { 0.0 };   // startRetrospective 時に確定した補正量 (秒)
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> retroWriter;
 
