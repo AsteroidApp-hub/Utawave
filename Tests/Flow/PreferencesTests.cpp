@@ -374,6 +374,7 @@ private:
                 expect(! app.dirty(), "opening the window leaves the song unchanged");
             }
 
+            checkGuideLink(app);
             for (auto& it : items()) checkOne(app, it, scratch, file);
             checkLanguage(app, scratch);
             checkScale(app, scratch);
@@ -529,6 +530,26 @@ private:
         }
         const auto changed = changedKeys(was, everySetting(app, scratch));
         for (auto& k : changed) expect(k.startsWith("app.uiScale"), "nothing else changed: " + k);
+    }
+
+    // 使い方ドキュメントが無い時に、押しても何も起きないリンクを出さない
+    void checkGuideLink(App& app)
+    {
+        beginTest("streaming guide: the link is shown only when the bundled help exists");
+        const auto docs = juce::File::getSpecialLocation(juce::File::currentApplicationFile).getSiblingFile("Docs");
+        if (docs.exists()) { logMessage("a Docs folder is already here"); return; }
+        PrefsWindow w(app);
+        auto shown = [&] { auto* b = w.button(u8"(配信ソフト連携の手順を見る)"); return b != nullptr && b->isVisible(); };
+        expect(! shown(), "no help, no link");
+        {
+            const juce::ScopeGuard tidy { [&] { docs.deleteRecursively(); } };
+            expect(docs.createDirectory().wasOk() && docs.getChildFile("help.html").replaceWithText("<html></html>"));
+            w.reopen();
+            expect(shown(), "help, link");
+            saveImage(w, "with_help");
+        }
+        w.reopen();
+        expect(! shown());
     }
 
     // 本物の出力機器は鳴らさない: 機器を選ぶのは OFF の間だけ、ON にするのは何も選んでいない時だけ

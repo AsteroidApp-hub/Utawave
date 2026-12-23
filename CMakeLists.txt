@@ -206,6 +206,7 @@ target_sources(Utawave PRIVATE
     Source/UI/TimelineView_Stretch.cpp
     Source/UI/MasterPanel.cpp
     Source/UI/PianoRollEditor.cpp
+    Source/UI/PreferencesView.cpp
     Source/UI/BuiltInEffectEditor.cpp
     Source/UI/ModernEffectEditor.cpp
     Source/UI/BuiltInEQEditor.cpp

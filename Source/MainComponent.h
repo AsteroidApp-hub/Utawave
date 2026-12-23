@@ -158,6 +158,7 @@ private:
     // D&D 用: ファイルとドロップ位置を指定して MIDI 取り込みダイアログを表示
     void importMidiFromFile(const juce::File& midiFile, double dropTimeOverride);
     void showPreferences();
+    struct PreferencesPage;   // 環境設定の中身 (MainComponent_Preferences.cpp)
     void showExportDialog();
     // 書き出し本体 (ジョブ構築 → モーダル ExportTask → 完了処理)。showExportDialog の onExport
     // ラムダから委譲する。ラムダ内でやると exitModalState 後の runThread (入れ子モーダル) 中に
