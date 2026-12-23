@@ -179,6 +179,7 @@ target_sources(Utawave PRIVATE
     Source/Project/CrashReporter.cpp
     Source/Project/AdService.cpp
     Source/Project/UpdateChecker.cpp
+    Source/Project/TextDecode.cpp
     Source/Export/ExportEngine.cpp
     Source/Export/ExportDialog.cpp
     Source/Export/Mp3EncoderWriter.cpp
@@ -471,6 +472,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/BuiltInKeroVoiceEditor.cpp
         Source/Project/AdService.cpp
         Source/Project/UpdateChecker.cpp
+        Source/Project/TextDecode.cpp
         Source/Project/CrashReporter.cpp
         Source/Project/RecentProjects.cpp
         Source/Project/WindowState.cpp
@@ -518,6 +520,7 @@ if(UTAWAVE_BUILD_TESTS)
 
     target_sources(UtawaveTests PRIVATE
         Tests/ExportEngineTests.cpp
+        $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
         Tests/ExportDialogTests.cpp
         Source/Export/ExportDialog.cpp
         Tests/ToolbarTests.cpp
@@ -559,6 +562,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/AppPreferencesTests.cpp
         Tests/AdServiceTests.cpp
         Tests/UpdateCheckerTests.cpp
+        Tests/TextDecodeTests.cpp
         Tests/CrashReporterTests.cpp
         Tests/PitchEngineTests.cpp
         Tests/VocalCoreTests.cpp
@@ -643,6 +647,7 @@ if(UTAWAVE_BUILD_TESTS)
     list(FILTER _flow_app_sources EXCLUDE REGEX "Source/(Main|Audio/AudioDeviceSettings)\\.cpp")
     target_sources(UtawaveFlowTests PRIVATE
         Tests/Flow/FlowMain.cpp
+        $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
         Tests/Flow/FlowDevice.cpp
         Tests/Flow/FlowTests.cpp
         Tests/Flow/SessionTests.cpp

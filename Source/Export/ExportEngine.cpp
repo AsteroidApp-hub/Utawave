@@ -147,7 +147,7 @@ bool resampleBuffer(juce::AudioBuffer<float>& inOut, double srcSr, double dstSr,
 static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
                        std::function<void(double)> progress,
                        std::function<bool()> shouldCancel,
-                       juce::String* errorOut, bool& writingStarted)
+                       juce::String* errorOut)
 {
     using Format = ExportEngine::Format;
     auto setErr = [errorOut](const juce::String& s) { if (errorOut) *errorOut = s; };
@@ -258,9 +258,21 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
 
     // Phase 4: ファイル書き出し
     // ※ 同名衝突時の連番処理は呼び出し側 (MainComponent) で行う想定
-    juce::File outFile = opts.file;
-    writingStarted = true;
-    if (outFile.exists()) outFile.deleteFile();
+    // 同じフォルダの一時ファイルに書き、全部書けてから置き換える。途中で失敗・中止しても、
+    // 上書きしようとした前のファイルはそのまま残る (一時ファイルは temp が片付ける)
+    const juce::TemporaryFile temp(opts.file, opts.file.getSiblingFile("Utawave_export.tmp")
+                                                       .getNonexistentSibling(false));
+    const juce::File outFile = temp.getFile();
+    const auto finish = [&]
+    {
+        if (! temp.overwriteTargetFileWithTemporary())
+        {
+            setErr(tr(u8"書き出し先のファイルを置き換えられませんでした。ほかのアプリで開いている場合は閉じてから、もう一度書き出してください。"));
+            return false;
+        }
+        if (progress) progress(1.0);
+        return true;
+    };
 
     if (opts.format == Format::MP3)
     {
@@ -269,13 +281,11 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
         if (!Mp3EncoderWriter::encodeBuffer(buffer, dstSr, opts.mp3BitrateKbps, outFile, &e,
                                             shouldCancel))
         {
-            outFile.deleteFile();  // 部分書き込みの破損 MP3 を残さない
             if (shouldCancel && shouldCancel()) return false;  // キャンセルはエラー扱いしない
             setErr(tr(u8"MP3 書き出しに失敗しました: ") + e);
             return false;
         }
-        if (progress) progress(1.0);
-        return true;
+        return finish();
     }
 
     std::unique_ptr<juce::AudioFormat> format;
@@ -303,16 +313,12 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
     std::unique_ptr<juce::AudioFormatWriter> writer(format->createWriterFor(stream, wopts));
     if (!writer)
     {
-        stream.reset();
-        outFile.deleteFile();  // 空のファイルを残さない
         setErr(tr(u8"ライターを作成できません"));
         return false;
     }
 
     if (!writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples()))
     {
-        writer.reset();        // ストリームを閉じてから
-        outFile.deleteFile();  // 部分書き込みの破損ファイルを残さない
         setErr(tr(u8"書き出しに失敗しました"));
         return false;
     }
@@ -322,13 +328,10 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
     // 実際のファイルの大きさで確かめる (末尾の欠けたファイルを成功として渡さない)
     if (outFile.getSize() < (juce::int64) buffer.getNumSamples() * outChannels * (bits / 8))
     {
-        outFile.deleteFile();
         setErr(tr(u8"書き出しに失敗しました"));
         return false;
     }
-
-    if (progress) progress(1.0);
-    return true;
+    return finish();
 }
 
 bool ExportEngine::render(AudioEngine& engine, const Options& opts,
@@ -338,15 +341,13 @@ bool ExportEngine::render(AudioEngine& engine, const Options& opts,
 {
     // 書き出しは範囲全体をメモリに描く (1 時間のステレオで約 1.4GB・SR 変換でさらに増える)。
     // 確保に失敗すると書き出しスレッドの例外でアプリごと落ちるため、エラーとして返す
-    bool writingStarted = false;
     try
     {
         return renderBody(engine, opts, std::move(progress), std::move(shouldCancel),
-                          errorOut, writingStarted);
+                          errorOut);
     }
     catch (const std::bad_alloc&)
     {
-        if (writingStarted) opts.file.deleteFile();   // 書きかけのファイルを残さない
         if (errorOut != nullptr)
             *errorOut = tr(u8"メモリが足りず書き出せませんでした。書き出す範囲を短くするか、トラックを分けて書き出してください。");
         return false;

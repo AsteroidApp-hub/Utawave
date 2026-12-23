@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2025-2026 Utawave
+
+// テストが開く窓を、Mac の画面に見せないようにする (UtawaveTests / UtawaveFlowTests)。
+//
+// テストは本物の窓を数百回開き閉めする。見えたままだと、作業の邪魔になるうえ、テストのプロセスが
+// 終了処理の途中で止まった時に窓が画面へ残り続ける (Mac を再起動するまで消せなかった)。
+// 窓は普段どおり作って開き、透明にしてマウスも素通りさせるだけなので、テストが確かめる内容は変わらない。
+// 窓を見ながら調べたい時は UTAWAVE_SHOW_TEST_WINDOWS=1 を付けて実行する。
+
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <cstdlib>
+
+@interface NSWindow (UtawaveTestWindows)
+@end
+
+@implementation NSWindow (UtawaveTestWindows)
+
+// 入れ替えた後は、ut_ の付いた名前が元の処理を指す
+- (instancetype) ut_initWithContentRect: (NSRect) r styleMask: (NSWindowStyleMask) m
+                                backing: (NSBackingStoreType) b defer: (BOOL) d
+{
+    NSWindow* w = [self ut_initWithContentRect: r styleMask: m backing: b defer: d];
+    [w setAlphaValue: 0.0];
+    [w setIgnoresMouseEvents: YES];
+    return w;
+}
+
+- (void) ut_setAlphaValue: (CGFloat) alpha
+{
+    (void) alpha;
+    [self ut_setAlphaValue: 0.0];
+}
+
+- (void) ut_setIgnoresMouseEvents: (BOOL) ignores
+{
+    (void) ignores;
+    [self ut_setIgnoresMouseEvents: YES];
+}
+
+@end
+
+static void swapMethods(SEL a, SEL b)
+{
+    method_exchangeImplementations(class_getInstanceMethod([NSWindow class], a),
+                                   class_getInstanceMethod([NSWindow class], b));
+}
+
+__attribute__((constructor)) static void hideTestWindows()
+{
+    if (getenv("UTAWAVE_SHOW_TEST_WINDOWS") != nullptr) return;
+    swapMethods(@selector(initWithContentRect:styleMask:backing:defer:),
+                @selector(ut_initWithContentRect:styleMask:backing:defer:));
+    swapMethods(@selector(setAlphaValue:), @selector(ut_setAlphaValue:));
+    swapMethods(@selector(setIgnoresMouseEvents:), @selector(ut_setIgnoresMouseEvents:));
+}

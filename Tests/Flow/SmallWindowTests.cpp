@@ -82,6 +82,17 @@ private:
         expectEquals(view()->getText().replace("\r", ""), words, "the words come back");
         expect(! a.dirty());
 
+        beginTest("lyrics: a text file saved by an old Japanese editor (Shift_JIS)");
+        {
+            const juce::TemporaryFile txt(".txt");
+            const char sjis[] = "\x89\xcc\x8e\x8c\r\n\x83\x5c\x95\x5c";
+            txt.getFile().replaceWithData(sjis, sizeof(sjis) - 1);
+            answering({ { u8"歌詞テキストを読み込む", u8"置き換える" } }, [&] { view()->filesDropped({ txt.getFile().getFullPathName() }, 1, 1); });
+            settle();
+            expectEquals(view()->getText().replace("\r", ""), jp(u8"歌詞\nソ表")); expect(a.dirty());
+            editor()->setText(words, true); settle(); a.pressSave();
+        }
+
         beginTest("lyrics: size of the letters");
         press(*view(), "A+"); expectEquals(view()->getFontSize(), LyricsView::kFontStep + AppPreferences {}.lyricsFontSize);
         for (int i = 0; i < 60; ++i) if (auto* b = findButton(*view(), "A+")) b->onClick();

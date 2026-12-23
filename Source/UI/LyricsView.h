@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Localisation.h"
+#include "../Project/TextDecode.h"
 
 // 歌詞表示ビュー: テキストをコピペで貼り付け、歌唱中に最前面の窓で読む用途。
 // 「ロック」ボタンで編集不可にできる (歌唱中に誤って消さないため。選択・コピーと文字サイズ変更は可)。
@@ -201,8 +202,11 @@ private:
     void replaceWithFile(const juce::File& file)
     {
         if (locked_ || ! file.existsAsFile()) return;   // 確認ダイアログ中にロックされた場合も含む
-        // loadFileAsString は BOM / UTF-8 / UTF-16 を判別して読む
-        editor.setText(file.loadFileAsString(), true);   // sendNotification=true で onTextChanged を発火 (保存される)
+        juce::MemoryBlock bytes;
+        file.loadFileAsData(bytes);
+        const auto text = TextDecode::decode(bytes.getData(), bytes.getSize(),
+                                             TextDecode::legacyCodePage(Localisation::getSavedLanguage()));
+        editor.setText(text, true);   // sendNotification=true で onTextChanged を発火 (保存される)
         editor.moveCaretToTop(false);
     }
 

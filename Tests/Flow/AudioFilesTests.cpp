@@ -129,6 +129,42 @@ private:
             expectEquals(files(), 7, "no leftovers"); expect(! a.dirty());
             expectEquals(fileOf(mainClip(a.tracks().getTrack(0))).getFileName(), juce::String("a.wav"));
         }
+
+        beginTest("rates: key-changed and stretched clips keep the link to the original sound");
+        file = projectPath("RatesKey");
+        FlowDevice::get().onlyRate = 0;
+        {
+            App a; create(a, file);
+            const double up2 = 440.0 * std::pow(2.0, 2.0 / 12.0);
+            writeTone(audio("a.wav"), 3.0, 440.0, 44100.0); writeTone(audio("a_pitch+2.wav"), 3.0, up2, 44100.0);
+            writeTone(audio("s.wav"), 3.0, 330.0, 44100.0); writeTone(audio("s_st15000_0_1.wav"), 4.5, 330.0, 44100.0);
+            auto* t = a.addTrack();
+            t->addClipToLane0(audio("a_pitch+2.wav"), 0.0, 2.0);   // 元の a.wav はどのクリップも使っていない
+            ClipStretch st; st.ratio = 1.5; st.source = audio("s.wav");
+            t->addClipToLane0(audio("s_st15000_0_1.wav"), 3.0, 3.0)->setStretch(st);
+            a.saveTo(file);
+        }
+        FlowDevice::get().onlyRate = 48000;
+        {
+            App a;
+            answering({ { title, convert } }, [&] { a.mc.openExistingProject(file); }); settle();
+            const auto clips = sortedClips(a.tracks().getTrack(0), 0);
+            if (clips.size() != 2) { expect(false, "clips"); return; }
+            const auto used = clips[0]->getFile();
+            expectEquals(used.getFileName(), juce::String("a_48000Hz_pitch+2.wav"));
+            double semitones = 0.0;
+            const auto original = TimelineView::findPitchOriginal(used, semitones);
+            expectEquals(original.getFileName(), juce::String("a_48000Hz.wav")); expectEquals(semitones, 2.0);
+            expectEquals(rateOf(original), kSr, "going back to the original key does not bring the old rate back");
+            expectWithinAbsoluteError(pitchOf(original, kSr), 440.0, 0.5); expectEquals(rateOf(used), kSr);
+            const auto source = clips[1]->getStretch().source;
+            expectEquals(source.getFileName(), juce::String("s_48000Hz.wav")); expectEquals(rateOf(source), kSr);
+            expectEquals(clips[1]->getStretch().ratio, 1.5);
+            // 整理の対象にも元の音は入らない
+            const auto all = audio("x").getParentDirectory().findChildFiles(juce::File::findFiles, false);
+            expect(! UnusedAudioFiles::find(all, { used, clips[1]->getFile(), source }).contains(original), "kept by the clean-up");
+            a.pressUndo(); expectEquals(sortedClips(a.tracks().getTrack(0), 0)[0]->getFile().getFileName(), juce::String("a_pitch+2.wav"), "undo");
+        }
         FlowDevice::get().onlyRate = 0;
     }
 

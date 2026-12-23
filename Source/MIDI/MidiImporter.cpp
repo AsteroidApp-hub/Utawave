@@ -3,12 +3,21 @@
 
 #include "MidiImporter.h"
 #include "../Localisation.h"
+#include "../Project/TextDecode.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace
 {
+// 曲名やマーカーの文字。文字コードの決まりが無く、日本語のファイルは Shift_JIS のことが多い
+// (UTF-8 と決めつけて読むと、文字化けするうえ不正な文字列を扱うことになる)
+juce::String textOf(const juce::MidiMessage& m)
+{
+    return TextDecode::decode(m.getMetaEventData(), (size_t) juce::jmax(0, m.getMetaEventLength()),
+                              TextDecode::legacyCodePage(Localisation::getSavedLanguage()));
+}
+
     inline juce::uint32 beInt32(const juce::uint8* p)
     {
         return ((juce::uint32) p[0] << 24) | ((juce::uint32) p[1] << 16)
@@ -235,7 +244,7 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
                     }
                     else if (m.isTextMetaEvent() && m.getMetaEventType() == 0x06)  // Marker
                     {
-                        result.markers.push_back({ m.getTimeStamp(), m.getTextFromTextMetaEvent() });
+                        result.markers.push_back({ m.getTimeStamp(), textOf(m) });
                     }
                 }
 
@@ -282,7 +291,7 @@ MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
             // トラック名 Meta (このトラック全体の基準名)
             if (m.isTrackNameEvent() || (m.isTextMetaEvent() && m.getMetaEventType() == 0x03))
             {
-                auto n = m.getTextFromTextMetaEvent().trim();
+                auto n = textOf(m).trim();
                 if (n.isNotEmpty()) baseName = n;
                 continue;
             }

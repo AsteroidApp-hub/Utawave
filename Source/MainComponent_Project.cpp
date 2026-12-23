@@ -728,30 +728,65 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
 
     std::map<juce::String, double> fileRates;
     scanProjectAudioRates(&fileRates);
-    juce::Array<juce::File> sources;
+    // 変換するファイル。キー変更したファイルは元の音のファイルも一緒に変換し、名前の対応 (<元>_pitch±N) を保つ。
+    // 対応が切れると、後からキーを変え直した時に「変更済みの音」をさらに変えることになり、元の音にも戻せない
+    struct Source
+    {
+        juce::File file;
+        juce::File original;          // キー変更したファイルなら、元の音のファイル (無ければ空)
+        bool usedByClip = true;       // false = 元の音を残すためだけに変換する (できなくても知らせない)
+    };
+    std::vector<Source> sources;
+    std::set<juce::String> planned;
+    auto& formats = trackManager.getFormatManager();
+    const auto needsConversion = [&](const juce::File& f)
+    {
+        if (! f.existsAsFile()) return false;
+        std::unique_ptr<juce::AudioFormatReader> r { formats.createReaderFor(f) };
+        return r != nullptr && r->sampleRate > 0.0 && SampleRateCheck::differs(r->sampleRate, targetSr);
+    };
+    const auto plan = [&](const juce::File& f, bool usedByClip)
+    {
+        double semitones = 0.0;
+        auto original = TimelineView::findPitchOriginal(f, semitones);
+        if (original == f || ! needsConversion(original)) original = juce::File();
+        if (original != juce::File() && planned.insert(original.getFullPathName()).second)
+            sources.push_back({ original, {}, fileRates.count(original.getFullPathName()) != 0 });
+        if (planned.insert(f.getFullPathName()).second)
+            sources.push_back({ f, original, usedByClip });
+    };
     for (auto& [path, sr] : fileRates)
-        if (sr > 0.0 && SampleRateCheck::differs(sr, targetSr))
-            sources.add(juce::File(path));
-    if (sources.isEmpty()) return;
+        if (sr > 0.0 && SampleRateCheck::differs(sr, targetSr)) plan(juce::File(path), true);
+    if (sources.empty()) return;
+    // 伸縮したクリップの元の音も変換する (倍率を変え直した時に、また元のレートの音が作られないように)
+    trackManager.forEachAudioClip([&](AudioClip& c)
+    {
+        if (const auto& st = c.getStretch(); st.isActive() && planned.count(st.source.getFullPathName()) == 0
+                                             && needsConversion(st.source))
+            plan(st.source, false);
+        return true;
+    });
 
     // 変換 (I/O のみ) はバックグラウンド。クリップの差し替えはメッセージスレッドで 1 Undo にまとめる
     struct ConvertTask : juce::ThreadWithProgressWindow
     {
         MainComponent& mc;
-        juce::Array<juce::File> srcs;
+        std::vector<Source> srcs;
         double target;
         std::map<juce::String, juce::File> done;   // 元パス → 変換後
         juce::StringArray failed;
-        ConvertTask(MainComponent& m, juce::Array<juce::File> s, double t)
+        ConvertTask(MainComponent& m, std::vector<Source> s, double t)
             : juce::ThreadWithProgressWindow(tr(u8"サンプリングレートを変換中..."), true, true, -1)   /* 途中で強制終了しない (書き出しと同じ) */,
               mc(m), srcs(std::move(s)), target(t) {}
         void run() override
         {
             const auto audioDir = mc.getProjectAudioFolder();
-            const int n = srcs.size();
+            const int n = (int) srcs.size();
             for (int i = 0; i < n && ! threadShouldExit(); ++i)
             {
-                const auto& src = srcs.getReference(i);
+                const auto& src = srcs[(size_t) i].file;
+                const auto& original = srcs[(size_t) i].original;
+                const bool report = srcs[(size_t) i].usedByClip;
                 setStatusMessage(tr(u8"変換中: ") + src.getFileName()
                                  + " (" + juce::String(i + 1) + "/" + juce::String(n) + ")");
                 auto r = mc.fileImporter.importFile(src, target, mc.appSettings.resampleOutputBits,
@@ -762,16 +797,20 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
                     });
                 if (! r.success || ! r.wasResampled || ! r.file.existsAsFile())
                 {
-                    if (! r.cancelled) failed.add(src.getFileName());
+                    if (! r.cancelled && report) failed.add(src.getFileName());
                     continue;
                 }
-                const auto name = src.getFileNameWithoutExtension()
-                                  + "_" + juce::String((int) std::llround(target)) + "Hz.wav";
+                const auto stem = src.getFileNameWithoutExtension();
+                auto name = stem + "_" + juce::String((int) std::llround(target)) + "Hz.wav";
+                // キー変更したファイルは、変換後の元の音の名前に「_pitch±N」を付ける
+                if (auto o = done.find(original.getFullPathName()); original != juce::File() && o != done.end())
+                    name = o->second.getFileNameWithoutExtension()
+                           + stem.substring(stem.lastIndexOf("_pitch")) + ".wav";
                 auto dest = audioDir.getChildFile(juce::File::createLegalFileName(name));
                 if (dest.existsAsFile()) dest = dest.getNonexistentSibling();
                 if (r.file.moveFileTo(dest) || (r.file.copyFileTo(dest) && r.file.deleteFile()))
                     done[src.getFullPathName()] = dest;
-                else
+                else if (report)
                     failed.add(src.getFileName());
             }
         }

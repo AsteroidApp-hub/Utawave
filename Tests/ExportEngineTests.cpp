@@ -1649,6 +1649,42 @@ public:
         expectEquals(d.len, (juce::int64) 9600);     // round(0.2 * 48000)
         expect(d.len != oldLen, "length replaced, not appended");
         expectAllClose(d.samples, 0, 0.5f, 1.0e-6f, "content is freshly rendered (0.5)");
+
+        // 上書きが途中で終わった時は、前のファイルがそのまま残る
+        beginTest("a stopped or failed export leaves the earlier file untouched");
+        const auto folder = outDir.getChildFile("ow_folder");
+        folder.deleteRecursively(); folder.createDirectory();
+        const auto kept = folder.getChildFile("kept.wav");
+        writeMonoConst(kept, (int) kSR, 0.9f);
+        juce::MemoryBlock before, after;
+        kept.loadFileAsData(before);
+        const auto untouched = [&](const char* what)
+        {
+            after.reset(); kept.loadFileAsData(after);
+            expect(before == after, juce::String(what) + ": the earlier file changed");
+            expectEquals(folder.getNumberOfChildFiles(juce::File::findFilesAndDirectories), 1, juce::String(what) + ": leftovers");
+        };
+        for (auto format : { ExportEngine::Format::WAV, ExportEngine::Format::AIFF, ExportEngine::Format::MP3 })
+        {
+            // 描き終わって書き始める頃に中止する (MP3 は書いている途中でも止まる)
+            auto opts = baseOpts(kept, 24, 20.0);
+            opts.format = format;
+            bool stop = false;
+            int asked = 0;
+            const bool done = ExportEngine::render(engine, opts, [&](double p) { stop = p >= 0.92; },
+                                                   [&] { return stop && ++asked > 3; }, &err);
+            if (format == ExportEngine::Format::MP3) { expect(! done, "stopped while encoding"); untouched("mp3"); }
+            else if (! done) untouched("stopped");
+            else { kept.replaceWithData(before.getData(), before.getSize()); }   // 書き始めてからは止まらない形式
+            expectEquals(folder.getNumberOfChildFiles(juce::File::findFilesAndDirectories), 1, "no leftovers");
+        }
+        // 置き換えられない相手 (同じ名前のフォルダ) では、理由を返して何も残さない
+        const auto blocked = folder.getChildFile("blocked.wav");
+        blocked.getChildFile("inside").createDirectory();
+        err = {};
+        expect(! ExportEngine::render(engine, baseOpts(blocked, 24, 0.2), {}, {}, &err) && err.isNotEmpty(), "reported");
+        expect(blocked.getChildFile("inside").isDirectory(), "the folder is left alone");
+        expectEquals(folder.getNumberOfChildFiles(juce::File::findFilesAndDirectories), 2, "no leftovers");
     }
 };
 
