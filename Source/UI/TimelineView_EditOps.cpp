@@ -625,7 +625,7 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
     for (auto& o : oldStates)
     {
         EditActions::ClipState n; n.capture(o.clip);
-        if (! o.differsFrom(n)) continue;
+        if (! o.differsFrom(n, EditActions::ClipState::kRounding)) { o.restore(); continue; }
         changedFrom.push_back(o);
         newStates.push_back(n);
     }

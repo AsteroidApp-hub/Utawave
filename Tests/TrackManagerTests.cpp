@@ -274,6 +274,27 @@ public:
     // ── FolderAssignAction: perform/undo/redo で所属と並びが往復する ──
     void testFolderAssignAction()
     {
+        beginTest("a new track never splits the tracks inside a folder");
+        {
+            juce::AudioFormatManager fmt;
+            TrackManager tm(fmt);
+            auto* f = tm.addFolderTrack();
+            auto* a = tm.addTrack("a"); auto* b = tm.addTrack("b"); auto* last = tm.addTrack("last");
+            a->setFolderParent(f); b->setFolderParent(f);
+            for (int after : { 0, 1, 2 })   // フォルダ自身 / 途中の子 / 最後の子
+            {
+                for (int kind = 0; kind < 3; ++kind)
+                {
+                    auto* t = kind == 0 ? tm.addTrack("new", false, after) : kind == 1 ? tm.addFolderTrack(after) : tm.addAppCaptureTrack(after);
+                    expect(tm.indexOf(t) == 3 && tm.indexOf(b) == 2 && tm.indexOf(last) == 4, "goes below the last child");
+                    expect(! tm.normalizeFolderContiguity(), "the order is already tidy");
+                    tm.extractTrack(3);
+                }
+            }
+            auto* t = tm.addTrack("new", false, 3);
+            expectEquals(tm.indexOf(t), 4, "outside a folder: right below the given track");
+        }
+
         beginTest("FolderAssignAction: membership + order round-trip");
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
         TrackManager tm(fmt);

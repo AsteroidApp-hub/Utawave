@@ -118,8 +118,9 @@ void TimelineView::deleteSelectionRange()
                 EditActions::ClipState after = before;
                 after.duration = plan.leftDuration;
                 after.fadeOut  = juce::jmin(0.010, plan.leftDuration * 0.5);
-                undoManager->perform(new EditActions::ClipsPropertyAction(
-                    { before }, { after }, editChangeCb, clipAlive));
+                if (isSplit || after.differsFrom(before, EditActions::ClipState::kRounding))   // 最短の長さで止まっていて変わらない時は積まない
+                    undoManager->perform(new EditActions::ClipsPropertyAction(
+                        { before }, { after }, editChangeCb, clipAlive));
             }
             else  // RightCut: 既存の頭を詰めて右部分にする
             {
@@ -129,8 +130,9 @@ void TimelineView::deleteSelectionRange()
                 after.gainPoints = AudioClip::trimmedEnvelope(before.gainPoints, plan.rightFileOffsetDelta);
                 after.duration   = plan.rightDuration;
                 after.fadeIn     = juce::jmin(0.010, plan.rightDuration * 0.5);
-                undoManager->perform(new EditActions::ClipsPropertyAction(
-                    { before }, { after }, editChangeCb, clipAlive));
+                if (after.differsFrom(before, EditActions::ClipState::kRounding))
+                    undoManager->perform(new EditActions::ClipsPropertyAction(
+                        { before }, { after }, editChangeCb, clipAlive));
             }
 
             if (isSplit)

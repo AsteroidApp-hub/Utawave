@@ -253,6 +253,11 @@ public:
         Scene s(1, SnapMode::Quarter);
         auto* c = s.add(0, 2.0, 2.0, { { 0.1, 0.2, 60 }, { 0.7, 0.6, 62 }, { 1.6, 0.3, 64 } }, { { 0.2, 90 }, { 1.7, 30 } });
         const auto before = s.sounds(0);
+        c->setStartPosition(0.1); c->setDuration(0.7);   // 0.1 + 0.7 - 0.1 が 0.7 ちょうどにならない値
+        s.click({ s.x(0.8) - 3.0f, s.body(0) });
+        s.click({ s.x(0.1) + 3.0f, s.body(0) });
+        expect(! s.undo.canUndo() && c->getDuration() == 0.7, "clicking an edge changes nothing");
+        c->setStartPosition(2.0); c->setDuration(2.0);
         edit(s, "right edge in", [&] { s.drag({ s.x(4.0) - 3.0f, s.body(0) }, { s.x(3.0) - 3.0f, s.body(0) }); });
         expectWithinAbsoluteError(c->getEndPosition(), 3.0, 1.0e-6, "on the grid");
         expectSounds(s.sounds(0), cut(before, 2.0, 3.0), "right edge in");

@@ -27,6 +27,17 @@ TrackManager::~TrackManager()
     AudioClip::unregisterThumbnailShards(thumbnailCache);
 }
 
+// 新しいトラックを入れる位置。insertAfter の直後 (範囲外は末尾)。フォルダの子の間には割り込ませず、
+// そのフォルダの最後の子の後ろにする (割り込むと、開き直した時に並びが変わる)
+int TrackManager::newTrackIndex(int insertAfter) const
+{
+    const int n = (int) tracks.size();
+    if (insertAfter < 0 || insertAfter >= n) return n;
+    int i = insertAfter + 1;
+    while (i < n && tracks[(size_t) i]->getFolderParent() != nullptr) ++i;
+    return i;
+}
+
 Track* TrackManager::addTrack(const juce::String& name, bool stereo, int insertAfter, bool midi)
 {
     juce::String n = name;
@@ -59,10 +70,7 @@ Track* TrackManager::addTrack(const juce::String& name, bool stereo, int insertA
     Track* ptr = track.get();
     // ヘッダビューは onChanged() で isMidiTrack() を読んで作られるので、その前に確定させる。
     if (midi) ptr->setMidiTrack(true);
-    if (insertAfter >= 0 && insertAfter < (int) tracks.size())
-        tracks.insert(tracks.begin() + insertAfter + 1, std::move(track));
-    else
-        tracks.push_back(std::move(track));
+    tracks.insert(tracks.begin() + newTrackIndex(insertAfter), std::move(track));
     if (onChanged) onChanged();
     return ptr;
 }
@@ -141,10 +149,7 @@ Track* TrackManager::addFolderTrack(int insertAfter)
     Track* ptr = track.get();
     // ヘッダビューは onChanged() で isFolderTrack() を読んで作られるので、その前に確定させる
     ptr->setFolderTrack(true);
-    if (insertAfter >= 0 && insertAfter < (int) tracks.size())
-        tracks.insert(tracks.begin() + insertAfter + 1, std::move(track));
-    else
-        tracks.push_back(std::move(track));
+    tracks.insert(tracks.begin() + newTrackIndex(insertAfter), std::move(track));
     if (onChanged) onChanged();
     return ptr;
 }
@@ -179,10 +184,7 @@ Track* TrackManager::addAppCaptureTrack(int insertAfter)
     Track* ptr = track.get();
     // ヘッダビューは onChanged() で isAppCaptureTrack() を読んで作られるので先に確定させる
     ptr->setAppCaptureTrack(true);
-    if (insertAfter >= 0 && insertAfter < (int) tracks.size())
-        tracks.insert(tracks.begin() + insertAfter + 1, std::move(track));
-    else
-        tracks.push_back(std::move(track));
+    tracks.insert(tracks.begin() + newTrackIndex(insertAfter), std::move(track));
     if (onChanged) onChanged();
     return ptr;
 }

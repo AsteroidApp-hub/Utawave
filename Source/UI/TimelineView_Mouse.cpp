@@ -241,6 +241,7 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
                 midiResizeLeft      = mh.leftEdge;
                 midiResizeOrigStart = mh.clip->getStartPosition();
                 midiResizeOrigEnd   = mh.clip->getEndPosition();
+                midiResizeOrigDur   = mh.clip->getDuration();
                 midiResizeOrigSeq   = mh.clip->getSequence();
                 return;
             }
@@ -557,6 +558,13 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
         extraSelections.clear();
         selectedClip = ref;
     }
+    else if (selectedClip.clip != ref.clip)
+    {
+        // つかんだクリップを主選択にする (ドラッグは主選択を基準に動かすので、入れ替えないと
+        // つかんでいないクリップが、つかんだクリップの位置へ飛んでしまう)
+        for (auto& r : extraSelections)
+            if (r.clip == ref.clip) { std::swap(r, selectedClip); break; }
+    }
 
     // クリップのクリックで選択範囲（loop range）もクリア。
     // clickedClipInSelection (= 範囲が乗っている選択中クリップの別位置を再クリック) の場合も
@@ -842,7 +850,7 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
         if (isClickJitter(e))   // クリックの手ぶれでは変えない
         {
             resizingMidiClip->setStartPosition(midiResizeOrigStart);
-            resizingMidiClip->setDuration(midiResizeOrigEnd - midiResizeOrigStart);
+            resizingMidiClip->setDuration(midiResizeOrigDur);
             resizingMidiClip->getSequence() = midiResizeOrigSeq;
             repaint();
             return;
@@ -1323,10 +1331,11 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
         auto* clip = resizingMidiClip;
         resizingMidiClip = nullptr;
         const double oldStart = midiResizeOrigStart;
-        const double oldDur   = midiResizeOrigEnd - midiResizeOrigStart;
+        const double oldDur   = midiResizeOrigDur;
         const double newStart = clip->getStartPosition();
         const double newDur   = clip->getDuration();
-        if (undoManager && (newStart != oldStart || newDur != oldDur))
+        constexpr double kRounding = EditActions::ClipState::kRounding;   // 計算の端数だけなら変わっていない
+        if (undoManager && (std::abs(newStart - oldStart) > kRounding || std::abs(newDur - oldDur) > kRounding))
         {
             undoManager->beginNewTransaction();
             undoManager->perform(new EditActions::MidiClipPropertyAction(
@@ -1743,8 +1752,15 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
     for (auto& kv : beforeByClip)
     {
         EditActions::ClipState now; now.capture(kv.first);
-        if (kv.second.differsFrom(now)) { didMove = true; break; }
+        if (kv.second.differsFrom(now, EditActions::ClipState::kRounding)) { didMove = true; break; }
     }
+
+    if (! didMove)
+        for (auto& kv : beforeByClip)
+        {
+            EditActions::ClipState now; now.capture(kv.first);
+            if (kv.second.differsFrom(now)) kv.second.restore();   // 計算の端数だけの差は残さない
+        }
 
     const bool isMoveDrag      = (dragMode == DragMode::Move
                                   || dragMode == DragMode::CrossfadeCenter);
@@ -2065,7 +2081,9 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
                     auto bit = beforeByClip.find(c);
                     if (bit == beforeByClip.end()) continue;
                     EditActions::ClipState after; after.capture(c);
-                    if (bit->second.differsFrom(after))
+                    if (! bit->second.differsFrom(after, EditActions::ClipState::kRounding))
+                        bit->second.restore();
+                    else
                     {
                         befores.push_back(bit->second);
                         afters.push_back(after);

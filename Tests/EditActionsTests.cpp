@@ -904,6 +904,12 @@ public:
 
         act.perform();   // redo
         expect(track.getMidiClipCount() == 1 && track.getMidiClip(0) == keep, "redo -> deleted again");
+        act.undo();
+
+        EditActions::MidiClipReplaceAction first(&track, { keep }, {}, [] {}, [] (MidiClip*) {});
+        first.perform();
+        first.undo();
+        expect(track.getMidiClip(0) == keep && track.getMidiClip(1) == del, "undo -> the original order");
     }
 
     // ── MidiClipReplaceAction (作成): undo で消え redo で再生成 ──

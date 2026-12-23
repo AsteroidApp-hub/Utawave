@@ -234,23 +234,28 @@ struct ClipState
         clip->getGainPointsRW() = gainPoints;
     }
 
-    bool differsFrom(const ClipState& other) const
+    // 計算の端数 (1 サンプルの 1/100 未満) だけの差か。これだけの時は「変わっていない」とみなし、
+    // 履歴に積まずに元の値へ戻す (kRounding を渡して判定する)
+    static constexpr double kRounding = 2.0e-7;
+
+    bool differsFrom(const ClipState& other, double tolerance = 0.0) const
     {
+        auto timeDiffers = [tolerance](double a, double b) { return ! (std::abs(a - b) <= tolerance); };
         if (file         != other.file
          || stretch      != other.stretch
          || ara      != other.ara
-         || startPos     != other.startPos
-         || duration     != other.duration
-         || fileOffset   != other.fileOffset
-         || fadeIn       != other.fadeIn
-         || fadeOut      != other.fadeOut
+         || timeDiffers(startPos,   other.startPos)
+         || timeDiffers(duration,   other.duration)
+         || timeDiffers(fileOffset, other.fileOffset)
+         || timeDiffers(fadeIn,     other.fadeIn)
+         || timeDiffers(fadeOut,    other.fadeOut)
          || gain         != other.gain
          || fadeInCurve  != other.fadeInCurve
          || fadeOutCurve != other.fadeOutCurve
          || name         != other.name) return true;
         if (gainPoints.size() != other.gainPoints.size()) return true;
         for (size_t i = 0; i < gainPoints.size(); ++i)
-            if (gainPoints[i].time != other.gainPoints[i].time
+            if (timeDiffers(gainPoints[i].time, other.gainPoints[i].time)
              || gainPoints[i].dB   != other.gainPoints[i].dB) return true;
         return false;
     }
@@ -858,11 +863,16 @@ public:
         if (track == nullptr) return false;
         // 既存クリップを取り除く (ピアノロールを閉じてから所有権を退避)
         removedStored.clear();
+        removedIndex.clear();
         for (auto* c : removePtrs)
         {
             if (willRemove) willRemove(c);
+            const int idx = track->indexOfMidiClip(c);
             if (auto p = track->extractMidiClip(c))
+            {
                 removedStored.push_back(std::move(p));
+                removedIndex.push_back(idx);
+            }
         }
         // 追加クリップ: 初回はパラメータから生成、redo 以降は同一インスタンスを戻す。
         // インスタンスを作り直さないのは、移動/リサイズの MidiClipPropertyAction が
@@ -910,12 +920,11 @@ public:
         }
         addedPtrs.clear();
         // 退避した元クリップを同一インスタンスで復活し、次回 redo 用にポインタを再特定
+        // (取り出した時と逆の順に戻して、重なりの前後も元のままにする)
         removePtrs.clear();
-        for (auto& p : removedStored)
-        {
-            removePtrs.push_back(p.get());
-            track->insertMidiClip(std::move(p));
-        }
+        for (auto& p : removedStored) removePtrs.push_back(p.get());
+        for (size_t i = removedStored.size(); i-- > 0;)
+            track->insertMidiClip(std::move(removedStored[i]), removedIndex[i]);
         removedStored.clear();
         if (onChange) onChange();
         return true;
@@ -930,6 +939,7 @@ private:
     std::function<void(MidiClip*)> willRemove;
 
     std::vector<std::unique_ptr<MidiClip>> removedStored;  // 取り除いた元クリップ (undo 復活用)
+    std::vector<int>                       removedIndex;   // 取り除いた時の並び順
     std::vector<std::unique_ptr<MidiClip>> addedStored;    // undo 中に退避した追加クリップ (redo 復活用)
     std::vector<MidiClip*>                 addedPtrs;      // 追加したクリップ (現在 track にある間)
 };

@@ -191,6 +191,7 @@ public:
     std::function<void()> onChanged;
 
 private:
+    int newTrackIndex(int insertAfter) const;
     juce::AudioFormatManager&  formatManager;
     // 保持上限はトラック/クリップ数をカバーする大きさに。64 だと 200+ トラックで
     // スラッシング (再デコード) が起きて遅くなる。

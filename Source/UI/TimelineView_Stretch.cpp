@@ -286,6 +286,7 @@ bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio,
     }
 
     EditActions::ClipState after; after.capture(clip);
+    if (! after.differsFrom(before, EditActions::ClipState::kRounding)) { before.restore(); return true; }   // 元のまま
     if (undoManager)
     {
         undoManager->beginNewTransaction("Time stretch");

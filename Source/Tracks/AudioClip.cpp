@@ -65,5 +65,6 @@ AudioClip::AudioClip(const juce::File& f, double startPos, double dur,
       name(f.getFileNameWithoutExtension()),
       thumbCache(&cache)
 {
+    setDuration(dur);   // 既定のフェード (10 ms) も短いクリップの長さに収める (後で収め直すと、元に戻した時だけ形が変わる)
     thumbnail = acquireThumbnail(file);
 }

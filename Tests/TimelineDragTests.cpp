@@ -93,6 +93,7 @@ public:
     {
         testShakyClick();
         testGroupToOtherTrack();
+        testGrabAnyOfTheGroup();
         testGroupKeepsCrossfade();
         testCrossfadeDragKeepsEnvelope();
         testRulerClicks();
@@ -386,6 +387,54 @@ public:
         expect(s.at(0, 1.5) && s.at(0, 4.5) && s.at(1, 4.5) && s.clips(2).empty(), "no room below: horizontal only");
         s.undo.undo();
         expect(s.at(0, 1.0) && s.at(0, 4.0) && s.at(1, 4.0), "the horizontal move can be undone");
+    }
+
+    // 複数選んだうち、どのクリップをつかんでも、つかんだものが基準になる
+    void testGrabAnyOfTheGroup()
+    {
+        beginTest("with several clips selected, the clip under the mouse is the one that is edited");
+        const double starts[] = { 1.0, 4.0 };
+        for (int grabbed : { 0, 1 })
+            for (int primary : { 0, 1 })
+            {
+                Scene s(1);
+                s.add(0, 1.0, 1.5);
+                s.add(0, 4.0, 2.0);
+                auto* g = s.at(0, starts[grabbed]);
+                auto* o = s.at(0, starts[1 - grabbed]);
+                g->setFadeInSecs(0.4);
+                const double gStart = g->getStartPosition(), gDur = g->getDuration();
+                const double oStart = o->getStartPosition(), oDur = o->getDuration(), oFade = o->getFadeInSecs();
+                auto same = [&] (AudioClip* c, double st, double d)
+                { return std::abs(c->getStartPosition() - st) < 1.0e-6 && std::abs(c->getDuration() - d) < 1.0e-6; };
+                auto select = [&]
+                {
+                    s.tv.clearSelectionsAfterExternalEdit();
+                    s.shiftClick({ s.x(starts[1 - primary] + 0.9), s.y(0) });
+                    s.shiftClick({ s.x(starts[primary] + 0.9), s.y(0) });
+                };
+                const auto tag = " (grabbed " + juce::String(grabbed) + ", selected last " + juce::String(primary) + ")";
+
+                select();
+                s.drag({ s.x(gStart + 0.9), s.y(0) }, { s.x(gStart + 1.4), s.y(0) });
+                expect(same(g, gStart + 0.5, gDur) && same(o, oStart + 0.5, oDur), "both move by the same amount" + tag);
+                expect(s.undo.undo(), "the move can be undone" + tag);
+                expect(same(g, gStart, gDur) && same(o, oStart, oDur), "undo brings both back" + tag);
+
+                select();
+                s.drag({ s.x(gStart + gDur) - 3.0f, s.y(0) }, { s.x(gStart + gDur - 0.5), s.y(0) });
+                expect(same(g, gStart, gDur - 0.5) && same(o, oStart, oDur), "only the grabbed edge moves" + tag);
+                expect(s.undo.undo(), "the trim can be undone" + tag);
+                expect(same(g, gStart, gDur) && same(o, oStart, oDur), "undo brings the length back" + tag);
+
+                select();
+                const float chipY = (float) (s.tv.getContentAreaForTests().getY() + 4);
+                s.drag({ s.x(gStart + 0.4) + 5.0f, chipY }, { s.x(gStart + 0.6) + 5.0f, chipY });
+                expect(g->getFadeInSecs() > 0.5, "the grabbed fade gets longer" + tag);
+                expect(same(o, oStart, oDur) && std::abs(o->getFadeInSecs() - oFade) < 1.0e-9, "the other clip is untouched" + tag);
+                expect(s.undo.undo(), "the fade can be undone" + tag);
+                expectWithinAbsoluteError(g->getFadeInSecs(), 0.4, 1.0e-6, "undo brings the fade back" + tag);
+            }
     }
 
     void testGroupKeepsCrossfade()

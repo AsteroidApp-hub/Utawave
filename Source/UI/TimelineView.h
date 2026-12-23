@@ -939,6 +939,7 @@ private:
     bool      midiResizeLeft     { false };
     double    midiResizeOrigStart{ 0.0 };
     double    midiResizeOrigEnd  { 0.0 };
+    double    midiResizeOrigDur { 0.0 };
     juce::MidiMessageSequence midiResizeOrigSeq;   // 左端リサイズ中もノートをタイムライン上で動かさないための元の並び
 
     // MIDI クリップ 新規作成 (Option+ドラッグ)。anchor は小節スナップ済みの開始位置。

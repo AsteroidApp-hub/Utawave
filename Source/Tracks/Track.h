@@ -191,9 +191,18 @@ public:
         return {};
     }
     // 取り出した MIDI クリップを戻す (Undo で同一インスタンスを復活させる)
-    void insertMidiClip(std::unique_ptr<MidiClip> clip)
+    // index を渡すとその並び順へ戻す (省略・範囲外は末尾)
+    void insertMidiClip(std::unique_ptr<MidiClip> clip, int index = -1)
     {
-        if (clip != nullptr) midiClips.push_back(std::move(clip));
+        if (clip == nullptr) return;
+        if (index < 0 || index >= (int) midiClips.size()) midiClips.push_back(std::move(clip));
+        else midiClips.insert(midiClips.begin() + index, std::move(clip));
+    }
+    int indexOfMidiClip(const MidiClip* clip) const
+    {
+        for (int i = 0; i < (int) midiClips.size(); ++i)
+            if (midiClips[(size_t) i].get() == clip) return i;
+        return -1;
     }
     // 必要に応じてレーンを追加して指定インデックスのレーンを返す
     Lane*       ensureLane(int index)
