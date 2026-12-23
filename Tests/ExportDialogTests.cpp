@@ -7,6 +7,7 @@
 #include <JuceHeader.h>
 #include "../Source/Export/ExportDialog.h"
 #include "../Source/Export/ExportFileNames.h"
+#include "../Source/Export/ExportJobs.h"
 #include "../Source/Localisation.h"
 
 namespace
@@ -65,6 +66,65 @@ public:
         expectEquals(calls, 2);
         testAiffDepth();
         testFileNames();
+        testJobs();
+    }
+
+    // 画面で選んだ内容 → 作るファイルの一覧
+    void testJobs()
+    {
+        beginTest("jobs: typed names become usable file names");
+        const auto name = [](const char* typed) { return ExportJobs::mixFileName(juce::String::fromUTF8(typed), "Song"); };
+        for (auto* n : { "mix", "mix.wav", " mix.MP3 ", "mix.aiff", "mix .wav" }) expectEquals(name(n), juce::String("mix"), n);
+        for (auto* n : { "", "  ", "/", ".wav" })                                  expectEquals(name(n), juce::String("Song"), n);
+        expectEquals(name("A/B:C"), juce::String("ABC"));
+        expectEquals(name("mix.v2"), juce::String("mix.v2"), "only audio extensions are removed");
+
+        beginTest("jobs: which tracks go into the 2-mix, and when the click is heard");
+        juce::AudioFormatManager fmt;
+        TrackManager tm(fmt);
+        auto* a = tm.addTrack("A"); auto* b = tm.addTrack("B"); auto* c = tm.addTrack("C");
+        auto* folder = tm.addFolderTrack();
+        b->setFolderParent(folder); tm.normalizeFolderContiguity();
+        ExportEngine::Options o;
+        o.file = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        for (auto* t : { a, b, c }) o.selectedTrackIndices.push_back(tm.indexOf(t));
+        const auto mixed = [&]
+        {
+            ExportFileNames names(false);
+            juce::String s;
+            for (auto& j : ExportJobs::forMix(tm, o, names, "Song"))
+                for (int ti : j.opts.selectedTrackIndices) s << tm.getTrack(ti)->getName();
+            return s;
+        };
+        expectEquals(mixed(), juce::String("ABC"));
+        a->setMuted(true);      expectEquals(mixed(), juce::String("BC"));
+        folder->setMuted(true); expectEquals(mixed(), juce::String("C"), "a muted folder silences its tracks");
+        c->setMuted(true);      expectEquals(mixed(), juce::String(), "nothing left: no job (an empty list would mean every track)");
+        a->setMuted(false); c->setMuted(false); a->setSoloed(true);
+        expectEquals(mixed(), juce::String("AC"), "solo is ignored");
+
+        a->setSoloed(false);
+        expect(! ExportJobs::isClickHeard(tm), "no click track");
+        auto* click = tm.addClickTrack();
+        expect(ExportJobs::isClickHeard(tm));
+        c->setSoloed(true);     expect(! ExportJobs::isClickHeard(tm), "another track is soloed");
+        click->setSoloed(true); expect(ExportJobs::isClickHeard(tm));
+        click->setMuted(true);  expect(! ExportJobs::isClickHeard(tm));
+
+        beginTest("jobs: stems keep each track's own choices, muted or not");
+        o.format = ExportEngine::Format::MP3; o.numChannels = 2;
+        o.selectedTrackIndices = { tm.indexOf(b), 99, tm.indexOf(click), tm.indexOf(c) };
+        o.trackChannelsMap[tm.indexOf(b)] = 1; o.trackPreFaderMap[tm.indexOf(b)] = true;
+        c->setName("b"); c->setMuted(true);
+        ExportFileNames names(false);
+        const auto jobs = ExportJobs::forTracks(tm, o, names);
+        expectEquals((int) jobs.size(), 2, "no job for a missing track or the click");
+        if (jobs.size() != 2) return;
+        expect(jobs[0].opts.numChannels == 1 && jobs[0].opts.preFader && ! jobs[0].opts.stems);
+        expect(jobs[1].opts.numChannels == 2 && ! jobs[1].opts.preFader);
+        expect(jobs[1].opts.selectedTrackIndices == std::vector<int> { tm.indexOf(c) });
+        expectEquals(jobs[0].opts.file.getFileName(), juce::String("B.mp3"));
+        expectEquals(jobs[1].opts.file.getFileName(), juce::String("b (2).mp3"), "names that differ only in case");
     }
 
     // 同じ名前のトラックを何度書き出しても、すべて別のファイルになる
