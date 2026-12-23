@@ -23,6 +23,7 @@
 #include "../Source/Tracks/Track.h"
 #include "../Source/Tracks/AudioClip.h"
 #include "../Source/VST/PluginChain.h"
+#include "../Source/Audio/builtin/BuiltInFactory.h"
 #include "../Source/Recording/RecordingManager.h"
 #include "../Source/Edit/ClipMixdown.h"
 
@@ -536,6 +537,32 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             m.add(two, 0.0, 2.0, 0.0);   // 左側を覆う
             expectWithinAbsoluteError(m.range(2.1, 2.9).getStart(), 0.5f, 0.002f, "before the drop");
             expectWithinAbsoluteError(m.range(3.1, 4.9).getEnd(), 0.05f, 0.002f, "drop stays at 3 s");
+        }
+
+        beginTest("overlap: a fade that is partly covered still follows its own line");
+        {
+            Mix m;
+            auto* c = m.add(one, 0.0, 10.0, 0.0);
+            c->setFadeInSecs(4.0);
+            c->setFadeOutSecs(4.0);
+            m.add(two, 1.0, 1.0, 0.0);   // フェードインの途中 (1〜2 秒) を覆う
+            m.add(two, 8.0, 3.0, 0.0);   // フェードアウトの途中 (8 秒から) を覆う
+            expectWithinAbsoluteError(m.range(0.5, 0.501).getEnd(), 0.0625f, 0.002f, "fading in");
+            expectWithinAbsoluteError(m.range(3.0, 3.001).getEnd(), 0.375f, 0.002f, "the fade-in goes on after the cover");
+            expectWithinAbsoluteError(m.range(5.0, 5.9).getStart(), 0.5f, 0.002f, "full level in the middle");
+            expectWithinAbsoluteError(m.range(7.0, 7.001).getEnd(), 0.375f, 0.002f, "fading out before the cover");
+            expectWithinAbsoluteError(m.range(8.1, 9.9).getEnd(), 0.1f, 0.002f, "covered");
+        }
+
+        beginTest("overlap: neighbours that touch within a rounding error are not cut");
+        {
+            for (const double tiny : { -1.0e-8, 0.0, 1.0e-8, 1.0e-6 })
+            {
+                Mix m;
+                m.add(one, 0.0, 2.0 + tiny, 0.0)->setFadeOutSecs(1.0);
+                m.add(one, 2.0, 2.0, 0.0);
+                expectWithinAbsoluteError(m.range(1.5, 1.501).getEnd(), 0.25f, 0.002f, "the long fade-out is kept");
+            }
         }
 
         beginTest("consolidate mixes overlapping clips exactly as they play");
@@ -2347,6 +2374,28 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             const float pOn = runWithInput(s.engine, 4, 0.25f);
             expect(std::abs(pOn - 0.5f) < 0.01f,
                    "monitor return resumes (through the chain) after the render flag clears (~0.5)");
+        }
+
+        // ── (4d) 直前まで返していた声の残響が、書き出したファイルの頭に混ざらない ──
+        {
+            Scene s;
+            auto wav = tempDir.getChildFile("monitor_tail.wav");
+            expect(writeMonoConstWav(wav, (int) kSR, 0.25f), "source write");
+            auto* t = s.tm->addTrack({}, false);
+            auto* c = t->addClip(wav, 1.0, 0.5);
+            c->setFadeInSecs(0.0); c->setFadeOutSecs(0.0);
+            t->setVolume(0.0f); t->setPan(0.0f);
+            t->getPluginChain().addPlugin(BuiltInFactory::create("utawave.reverb"));
+            s.start();
+            s.engine.setInputMonitoringActive(true);
+            s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
+            expect(runWithInput(s.engine, 40, 0.5f) > 0.1f, "the voice is returned through the reverb");
+            juce::AudioBuffer<float> out;
+            s.engine.renderOfflineRange(0.0, 1.5, out, {}, {}, false, true);
+            expect(out.getMagnitude(0, 0, (int) (kSR * 0.9)) < 1.0e-6f, "silent before the clip starts");
+            expect(out.getMagnitude(0, (int) (kSR * 1.1), 1000) > 0.05f, "the clip is there");
+            expect(! t->getPluginChain().getPlugin(0)->isNonRealtime(), "back to real time after the export");
+            expect(runWithInput(s.engine, 4, 0.5f) > 0.1f, "the return works again after the export");
         }
 
         // ── (5) mono 入力の返しはセンター (L=R) になる (L/R 分離バグの回帰テスト) ──

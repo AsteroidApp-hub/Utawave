@@ -3,6 +3,7 @@
 
 #include "AudioEngine.h"
 #include "ClipCover.h"
+#include "ClipFades.h"
 #include "PanLaw.h"
 #include "../Tracks/TrackManager.h"
 #include "../Tracks/MidiClip.h"
@@ -26,6 +27,14 @@ static inline juce::Reverb::Parameters makePlateReverbParams()
     p.width      = 1.0f;
     p.freezeMode = 0.0f;
     return p;
+}
+
+// 設定を先に渡す (setSampleRate が今の設定値で始める)。逆の順だと鳴り始めの 10ms だけ
+// 初期値から移っていき、原音が余計に混ざる
+static inline void prepareReverb(juce::Reverb& r, double sampleRate)
+{
+    r.setParameters(makePlateReverbParams());
+    r.setSampleRate(sampleRate);
 }
 
 // VU 時定数 (IEC 268-17 準拠 ~300ms 積分)。
@@ -904,10 +913,10 @@ void AudioEngine::preparePlayback(TrackManager& tm)
                     pc.clipStart     = segs[si].start;
                     pc.clipEnd       = segs[si].end;
                     pc.fileOffset   += skipped;
-                    pc.envelopeShift = skipped;
-                    // 切られた端では元の長いフェードをやり直さず、プチッと鳴らない程度の短いフェードにする
-                    if (segs[si].cutLeft)  pc.fadeInSecs  = juce::jmin(pc.fadeInSecs,  0.010f);
-                    if (segs[si].cutRight) pc.fadeOutSecs = juce::jmin(pc.fadeOutSecs, 0.010f);
+                    pc.skippedLeft   = skipped;
+                    pc.skippedRight  = whole.clipEnd - segs[si].end;
+                    pc.cutLeft       = segs[si].cutLeft;
+                    pc.cutRight      = segs[si].cutRight;
                     if (si == 0) newClips[it->second] = std::move(pc);
                     else         extra.push_back(std::move(pc));
                 }
@@ -1433,48 +1442,33 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
         pc.reader->read(&scratch, 0, nRead, fileSample, true, true);
 
     // フェードイン／アウト適用。ブロックがフェード範囲と重なる時だけサンプルループを回す。
-    // パンチインで effectiveClipEnd が recStart まで詰められた場合 (#M4): ユーザーの長い
-    // フェードアウトを「縮んだ末尾」基準で当てると、パンチ点の手前で旧音が早すぎる
-    // フェードになる。トリム時は短いデクリックのみを当て、旧音はフル音量でパンチ点まで
-    // 再生してから止める。
+    // パンチインで effectiveClipEnd が recStart まで詰められた時 (#M4) も「覆われて切られた」のと同じ扱い:
+    // フェードは元の端を基準にした形のまま、パンチ点には短いフェードだけを足す。
     // 位置計算は double で行う (#L5)。float だと長尺クリップ (20-30分) の末尾付近で
     // ULP が invSR を上回り、フェードアウトのゲインランプが階段状になりジッパーノイズが出る。
-    const bool   punchTrimmed = (effectiveClipEnd < pc.clipEnd - 1.0e-9);
     const double clipDuration = effectiveClipEnd - pc.clipStart;
-    const FadeCurve inCurve    = pc.sourceClip ? pc.sourceClip->getFadeInCurve()  : FadeCurve::Linear;
-    const FadeCurve outCurve   = pc.sourceClip ? pc.sourceClip->getFadeOutCurve() : FadeCurve::Linear;
-    const double fadeInSecs    = (double)pc.fadeInSecs;
-    const double fadeOutSecs   = punchTrimmed
-                                 ? juce::jmin((double)pc.fadeOutSecs, 0.010)
-                                 : (double)pc.fadeOutSecs;
-    const double blockStartInClip = playPosInClip;
-    const double blockEndInClip   = blockStartInClip + (double)nRead / currentSampleRate;
-    const double fadeOutStartSec  = clipDuration - fadeOutSecs;
-    const bool fadeInActive  = (fadeInSecs  > 0.0) && (blockStartInClip < fadeInSecs);
-    const bool fadeOutActive = (fadeOutSecs > 0.0) && (blockEndInClip   > fadeOutStartSec);
-
-    if (fadeInActive || fadeOutActive)
+    ClipFades fades;
+    fades.fadeIn     = (double) pc.fadeInSecs;
+    fades.fadeOut    = (double) pc.fadeOutSecs;
+    fades.skippedIn  = pc.skippedLeft;
+    fades.skippedOut = pc.skippedRight + (pc.clipEnd - effectiveClipEnd);
+    fades.cutLeft    = pc.cutLeft;
+    fades.cutRight   = pc.cutRight || effectiveClipEnd < pc.clipEnd - 1.0e-9;
+    if (pc.sourceClip != nullptr)
     {
-        const int numCh   = scratch.getNumChannels();
+        fades.inCurve  = pc.sourceClip->getFadeInCurve();
+        fades.outCurve = pc.sourceClip->getFadeOutCurve();
+    }
+    if (fades.touches(playPosInClip, playPosInClip + (double) nRead / currentSampleRate, clipDuration))
+    {
         const double invSR = 1.0 / currentSampleRate;
-
-        // チャンネル毎の生ポインタ（setSample/getSample の bounds check を回避）
-        float* writePtrs[8] = {};
-        const int chCount = juce::jmin(numCh, 8);
-        for (int ch = 0; ch < chCount; ++ch)
-            writePtrs[ch] = scratch.getWritePointer(ch);
-
-        double posInClip = blockStartInClip;
+        const int    numCh = scratch.getNumChannels();
+        float* const* w = scratch.getArrayOfWritePointers();
+        double posInClip = playPosInClip;
         for (int i = 0; i < nRead; ++i)
         {
-            float fadeGain = 1.0f;
-            if (fadeInActive && posInClip < fadeInSecs)
-                fadeGain *= AudioClip::applyFadeCurve((float)(posInClip / fadeInSecs), inCurve);
-            if (fadeOutActive && posInClip > fadeOutStartSec)
-                fadeGain *= AudioClip::applyFadeCurve((float)((clipDuration - posInClip) / fadeOutSecs), outCurve);
-            fadeGain = juce::jlimit(0.0f, 1.0f, fadeGain);
-            for (int ch = 0; ch < chCount; ++ch)
-                writePtrs[ch][i] *= fadeGain;
+            const float fadeGain = fades.gainAt(posInClip, clipDuration);
+            for (int ch = 0; ch < numCh; ++ch) w[ch][i] *= fadeGain;
             posInClip += invSR;
         }
     }
@@ -1503,7 +1497,7 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
     const auto* env = pc.envelope != nullptr ? pc.envelope->current.load(std::memory_order_acquire) : nullptr;
     if (env != nullptr && ! env->empty())
     {
-        double clipPlayStartT = juce::jmax(0.0, posStart - pc.clipStart) + pc.envelopeShift;
+        double clipPlayStartT = juce::jmax(0.0, posStart - pc.clipStart) + pc.skippedLeft;
         double clipPlayEndT   = clipPlayStartT + (double)nRead / currentSampleRate;
         float envDBStart      = AudioClip::envelopeDBAt(*env, clipPlayStartT);
         float envDBEnd        = AudioClip::envelopeDBAt(*env, clipPlayEndT);
@@ -1563,8 +1557,7 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 
     // モニター返し用リバーブはデバイス開始時に準備する (再生 preparePlayback に依存せず、
     // 停止中の入力モニターだけでも返しにリバーブを掛けられるようにするため)。
-    monitorReverbBus.setSampleRate(currentSampleRate);
-    monitorReverbBus.setParameters(makePlateReverbParams());
+    prepareReverb(monitorReverbBus, currentSampleRate);
     monitorReverbBuf.setSize(2, currentBufferSize, false, true, true);
 
     // モニター FX 経由用スクラッチ。audio thread でのヒープ確保を避けるため先に確保。
@@ -1575,8 +1568,7 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     // これにより preparePlayback は audio thread と共有する masterReverbBus/reverbSendBuf を
     // 触らずに済み、スナップショットを lock-free に公開できる。aboutToStart はコールバック
     // 再開前に呼ばれるため audio thread とは競合しない。
-    masterReverbBus.setSampleRate(currentSampleRate);
-    masterReverbBus.setParameters(makePlateReverbParams());
+    prepareReverb(masterReverbBus, currentSampleRate);
     reverbPreparedSr = currentSampleRate;
     reverbSendBuf.setSize(2, currentBufferSize, false, true, true);
 
@@ -1879,8 +1871,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     // rs > 0 のトラックがある限り毎ブロック処理するので、クリップ終了後のテールも乗る。
     // Pre-Fader 書き出しでは送り自体を出さない (素のクリップ音のみ・addTrackOut 参照)
     juce::Reverb offlineReverbBus;
-    offlineReverbBus.setSampleRate(sr);
-    offlineReverbBus.setParameters(makePlateReverbParams());
+    prepareReverb(offlineReverbBus, sr);
     juce::AudioBuffer<float> sendBuf(2, blockSize);
 
     // ── メトロノーム (CLICK トラック) 合成の書き出し用ローカル状態 (2026-07 追加) ──
@@ -1904,10 +1895,7 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     // プラグインは宣言した最大ブロックと異なるブロックで叩かれると内部で再バッファして報告外の遅延が
     // 乗るため、処理と同じブロックサイズで prepare されていれば報告値と実挙動が一致する。通常は
     // preparePlayback / audioDeviceAboutToStart が currentBufferSize で prepare 済みなので下の
-    // prepareAndLat は素通りする。書き出し中はモニタ返しも休止する (mixInputMonitoring の
-    // offlineRenderActive ガード) が、フラグ設定前に飛んでいた in-flight callback がまだモニタ
-    // チェーンを処理している可能性があるため、モニタチェーンだけは isPreparedFor ガード付きの
-    // realtime prepare に留める (下の bouncePrepareChain の除外参照)。
+    // 値は変わらず、書き出し用に準備し直すだけになる。
     std::unordered_map<int,int> pdcTrackLatById;   // 絶対トラック index → プラグイン遅延サンプル
     int  pdcMaxLat = 0, pdcMaxTrackIdx = -1, clickChainLat = 0;
     bool clickWillPlay = false;
@@ -1918,14 +1906,16 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
     // 書き出しは JUCE のオフラインレンダーなので、各プラグインを setNonRealtime(true) にして
     // 再 prepare する (オーバーサンプリング/ルックアヘッド系が realtime 前提の確保のまま叩かれて
     // クラッシュするのを防ぐ)。書き出し後は setNonRealtime(false) で realtime へ復帰させる。
-    // **入力モニター中のチェーンは除外**する — モニタ返し自体は書き出し中休止する (mixInputMonitoring
-    // の offlineRenderActive ガード) が、フラグ設定前に飛んでいた in-flight callback がまだこの
-    // チェーンを処理している可能性があり、chainLock 保持下の releaseResources がそれをブロック
-    // (優先度逆転) するため。書き出し中は再生停止 (offlineRenderActive でプレビューもスキップ) +
-    // モニタ休止なので、チェーンは書き出しスレッドが唯一の使用者 = 安全に再 prepare できる。
+    // 入力モニター中のチェーンも同じく準備し直す (しないと、直前まで返していた声の残響や
+    // ゲート/コンプの状態が曲の頭に混ざる)。書き出し中はモニタ返しもプレビューも休むので、
+    // フラグを立てる前から動いていたコールバックが抜ければ、このスレッドだけが使う。
+    // 機器が固まっていて抜けない時だけ、モニタ中のチェーンには触らない。
     PluginChain* monChainNow = nullptr;
-    { const juce::SpinLock::ScopedLockType l(monConfigLock);
-      if (activeMonConfig) monChainNow = activeMonConfig->chain; }
+    if (! waitForCallbackToLeave())
+    {
+        const juce::SpinLock::ScopedLockType l(monConfigLock);
+        if (activeMonConfig) monChainNow = activeMonConfig->chain;
+    }
     std::vector<PluginChain*> bouncedChains;   // setNonRealtime(true) にしたチェーン (復帰用)
     std::vector<std::shared_ptr<ExternalClipRenderer>> bouncedRenderers;   // 同じく ARA の再生役
     const int restoreBlock = (currentBufferSize > 0) ? currentBufferSize : blockSize;
@@ -1934,7 +1924,6 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
         if (chain.getNumPlugins() == 0) return;
         if (&chain == monChainNow)
         {
-            // モニタ中: realtime のまま。二重 prepare (状態リセット) を避けるため isPreparedFor ガード
             if (sr > 0.0 && blockSize > 0 && !chain.isPreparedFor(sr, blockSize))
                 chain.prepareToPlay(sr, blockSize);
             return;
@@ -1943,17 +1932,11 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
         bouncedChains.push_back(&chain);
     };
 
-    // チェーンを書き出し blockSize で prepare し「直す」のは、まだそのサイズで prepare されて
-    // いないときだけにする (isPreparedFor ガード)。通常は blockSize == currentBufferSize なので
-    // preparePlayback 済み = 素通りし、latency だけ読む。無条件に prepareToPlay すると、
-    // 入力モニター中 (audio thread が同じチェーンを processBlock 中) の書き出しで chainLock 保持
-    // 下の releaseResources + 再確保がオーディオスレッドをブロックし、プラグイン状態もリセット
-    // されてグリッチになる (setMonitorChain と同じ作法・CLAUDE.md「停止中 prepare (肝)」)。
     auto prepareAndLat = [&](Track* trk) -> int
     {
         auto& chain = trk->getPluginChain();
         if (chain.getNumPlugins() == 0) return 0;
-        bouncePrepareChain(chain);   // setNonRealtime(true) + 再 prepare (モニタ中は除外)
+        bouncePrepareChain(chain);   // setNonRealtime(true) + 再 prepare
         return chain.getTotalLatencySamples();
     };
     // ── 書き出し対象フィルタ (書き出し全体で凍結・唯一の実体) ──
@@ -2652,6 +2635,18 @@ void AudioEngine::renderActiveTrack(PlaybackSnapshot& snap, int ai,
     applyTrackDelay(snap.trackDelays, tidx, trackBuf, numSamples);
 }
 
+// いま動いているコールバックが抜けるまで待つ。機器が止まっていて抜けない時は false
+bool AudioEngine::waitForCallbackToLeave() const
+{
+    const juce::uint32 entered = callbackEntered.load();
+    for (int i = 0; i < 300; ++i)
+    {
+        if ((juce::int32) (callbackLeft.load() - entered) >= 0) return true;
+        juce::Thread::sleep(1);
+    }
+    return false;
+}
+
 // ループの末尾がブロックの途中に来る時は、そこでブロックを 2 つに分けて処理する。分けないと
 // 末尾を行き過ぎた分だけループの先頭が鳴らない (先頭ちょうどの MIDI ノートは丸ごと抜ける)。
 void AudioEngine::audioDeviceIOCallbackWithContext(
@@ -2661,6 +2656,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
     const juce::AudioIODeviceCallbackContext&)
 {
     callbackCount.fetch_add(1, std::memory_order_relaxed);
+    callbackEntered.fetch_add(1);
+    struct Leave { std::atomic<juce::uint32>& n; ~Leave() { n.fetch_add(1); } } leave { callbackLeft };
 
     constexpr int kMaxCh = 64;
     const bool canSplit = numInputChannels <= kMaxCh && numOutputChannels <= kMaxCh;

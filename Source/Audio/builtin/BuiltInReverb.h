@@ -32,6 +32,8 @@ public:
     float getOutputDb() const { return meterOutputDb.load(std::memory_order_relaxed); }
 
 private:
+    juce::Reverb::Parameters currentParams() const;
+
     juce::Reverb reverb;
     juce::AudioBuffer<float> wetBuf;
     std::atomic<float> meterOutputDb { -100.0f };

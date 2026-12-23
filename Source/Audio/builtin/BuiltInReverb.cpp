@@ -22,8 +22,23 @@ BuiltInReverb::BuiltInReverb()
 
 const juce::String BuiltInReverb::getName() const { return tr(u8"リバーブ"); }
 
+juce::Reverb::Parameters BuiltInReverb::currentParams() const
+{
+    juce::Reverb::Parameters p;
+    p.roomSize   = getP(Size);
+    p.damping    = getP(Damping);
+    p.width      = getP(Width);
+    p.wetLevel   = 1.0f;   // ウェットのみ取り出し、ドライは手動で混ぜる
+    p.dryLevel   = 0.0f;
+    p.freezeMode = 0.0f;
+    return p;
+}
+
 void BuiltInReverb::prepareToPlay(double sampleRate, int blockSize)
 {
+    // 設定を先に渡す (setSampleRate が今の設定値で始める)。逆の順だと鳴り始めの 10ms だけ
+    // 初期値から移っていき、原音が余計に混ざる
+    reverb.setParameters(currentParams());
     reverb.setSampleRate(sampleRate > 0.0 ? sampleRate : 48000.0);
     reverb.reset();
     wetBuf.setSize(2, juce::jmax(1, blockSize), false, false, true);
@@ -33,14 +48,7 @@ void BuiltInReverb::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuf
 {
     juce::ScopedNoDenormals noDenormals;
 
-    juce::Reverb::Parameters p;
-    p.roomSize   = getP(Size);
-    p.damping    = getP(Damping);
-    p.width      = getP(Width);
-    p.wetLevel   = 1.0f;   // ウェットのみ取り出し、ドライは手動で混ぜる
-    p.dryLevel   = 0.0f;
-    p.freezeMode = 0.0f;
-    reverb.setParameters(p);
+    reverb.setParameters(currentParams());
 
     const int n   = buffer.getNumSamples();
     const float mix = juce::jlimit(0.0f, 1.0f, getP(MixPct) * 0.01f);

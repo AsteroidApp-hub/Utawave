@@ -40,6 +40,9 @@ namespace ClipCover
     }
 
     // clips[index] の鳴らす区間 (開始順)。全部覆われていれば空
+    // 隣り合うクリップの境目は、保存や計算の端数でごくわずかに重なる。1 サンプル未満の重なりでは切らない
+    constexpr double kTouch = 2.0e-5;
+
     inline std::vector<Segment> visibleSegments(const std::vector<Clip>& clips, size_t index)
     {
         const Clip& c = clips[index];
@@ -47,13 +50,13 @@ namespace ClipCover
         for (size_t j = index + 1; j < clips.size() && ! segs.empty(); ++j)
         {
             const Clip& f = clips[j];
-            if (f.end <= f.start || f.end <= c.start || f.start >= c.end || isCrossfade(c, f)) continue;
+            if (f.end <= f.start || f.end <= c.start + kTouch || f.start >= c.end - kTouch || isCrossfade(c, f)) continue;
             std::vector<Segment> next;
             for (const auto& s : segs)
             {
-                if (f.end <= s.start || f.start >= s.end) { next.push_back(s); continue; }
-                if (f.start > s.start) next.push_back({ s.start, f.start, s.cutLeft, true });
-                if (f.end   < s.end)   next.push_back({ f.end, s.end, true, s.cutRight });
+                if (f.end <= s.start + kTouch || f.start >= s.end - kTouch) { next.push_back(s); continue; }
+                if (f.start > s.start + kTouch) next.push_back({ s.start, f.start, s.cutLeft, true });
+                if (f.end   < s.end - kTouch)   next.push_back({ f.end, s.end, true, s.cutRight });
             }
             segs.swap(next);
         }

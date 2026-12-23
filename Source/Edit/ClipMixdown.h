@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include <vector>
 #include "../Audio/ClipCover.h"
+#include "../Audio/ClipFades.h"
 #include "../Tracks/AudioClip.h"
 
 // 同じレーンのクリップ群を 1 本の音声へ混ぜる (クリップの結合で使う)。再生と同じ規則で、前面の
@@ -28,8 +29,9 @@ namespace ClipMixdown
             {
                 const double skipped = seg.start - clip->getStartPosition();
                 const double segDur  = seg.end - seg.start;
-                const double fIn  = seg.cutLeft  ? juce::jmin(clip->getFadeInSecs(),  0.010) : clip->getFadeInSecs();
-                const double fOut = seg.cutRight ? juce::jmin(clip->getFadeOutSecs(), 0.010) : clip->getFadeOutSecs();
+                const ClipFades fades { clip->getFadeInSecs(), clip->getFadeOutSecs(),
+                                        skipped, clip->getEndPosition() - seg.end, seg.cutLeft, seg.cutRight,
+                                        clip->getFadeInCurve(), clip->getFadeOutCurve() };
 
                 const int destStart = juce::roundToInt((seg.start - mixStart) * sr);
                 const int numSamps  = juce::jmin(juce::roundToInt(segDur * sr), mixBuf.getNumSamples() - destStart);
@@ -49,11 +51,7 @@ namespace ClipMixdown
                         const double pos = (double) i / sr;
                         if (hasEnv && (i % 16) == 0)
                             g0 = clip->getGain() * juce::Decibels::decibelsToGain(clip->getEnvelopeDBAt(pos + skipped), -60.0f);
-                        float g = g0;
-                        if (fIn > 0.0 && pos < fIn)
-                            g *= AudioClip::applyFadeCurve((float) (pos / fIn), clip->getFadeInCurve());
-                        if (fOut > 0.0 && pos > segDur - fOut)
-                            g *= AudioClip::applyFadeCurve((float) ((segDur - pos) / fOut), clip->getFadeOutCurve());
+                        const float g = g0 * fades.gainAt(pos, segDur);
                         for (int ch = 0; ch < mixBuf.getNumChannels(); ++ch)
                             mixBuf.addSample(ch, destStart + i, tmp.getSample(juce::jmin(ch, tmp.getNumChannels() - 1), j) * g);
                     }

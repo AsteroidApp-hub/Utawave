@@ -407,7 +407,11 @@ private:
         double       clipStart      { 0.0 };
         double       clipEnd        { 0.0 };
         double       fileOffset     { 0.0 };
-        double       envelopeShift  { 0.0 };  // 左を覆われて clipStart を進めた量 (音量カーブは元の先頭基準)
+        // 前面のクリップに覆われて切り落とした長さ (音量カーブとフェードは元のクリップの端が基準)
+        double       skippedLeft    { 0.0 };
+        double       skippedRight   { 0.0 };
+        bool         cutLeft        { false };
+        bool         cutRight       { false };
         float        trackGain      { 1.0f };  // トラックゲイン（dB→linear）
         float        gain           { 1.0f };  // 旧フィールド（互換のため残す）
         float        fadeInSecs     { 0.0f };
@@ -611,6 +615,10 @@ private:
     // 入力モニタ返し (mixInputMonitoring) が同じチェーンを並行処理して書き出し音声を
     // 壊さないよう、書き出し中はプレビューとモニタ返しの両方をスキップする。
     std::atomic<bool>  offlineRenderActive { false };
+    // 音声コールバックの入口/出口で 1 ずつ進める。書き出しスレッドが「フラグを立てる前から動いていた
+    // コールバックが抜けた」ことを確かめるために使う (両方 seq_cst)
+    std::atomic<juce::uint32> callbackEntered { 0 }, callbackLeft { 0 };
+    bool waitForCallbackToLeave() const;
     std::atomic<double> currentPosition { 0.0 };
     std::atomic<float> masterGain      { 1.0f };
 
