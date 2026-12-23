@@ -615,7 +615,7 @@ private:
         expect(! dev->isEnabled(), "the device list is disabled while off");
         toggle(on);
         juce::PopupMenu::dismissAllActiveMenus();
-        pump(60);
+        settle();   // 1 台だけの時の自動選択は少し後に届く
         expect(AppPreferences::load().midiInputEnabled && dev->isEnabled());
         expect(opened() == (dev->getNumItems() == 1), "opens by itself only when there is exactly one keyboard");
         int index = -1;
