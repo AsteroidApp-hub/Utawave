@@ -8,3 +8,7 @@ race:juce::ThreadWithProgressWindow::setProgress
 # macOS の描画 (Metal) は、画面側で作り終えた部品を Metal 自身の仕組みで別スレッドへ渡す。その受け渡しは
 # 検査から見えないので競合に見える (指摘の stopGpuCommandSubmission は atomic で、作った時に 1 回だけ初期化)
 race:juce::CoreGraphicsMetalLayerRenderer
+
+# MIDI 入力の受け取り役 (JUCE) は、画面側で作り終えてから macOS へ渡し、macOS のスレッドがそれを読む。その受け渡しは
+# 検査から見えないので競合に見える。作っている最中の書き込みだけを除く (受け取った後の自前コードの検出は隠さない)
+race:juce::CoreMidiHelpers::ConnectionToSrc::ConnectionToSrc

@@ -171,6 +171,7 @@ target_sources(Utawave PRIVATE
     Source/Tracks/TrackManager.cpp
     Source/Recording/RecordingManager.cpp
     Source/Project/ProjectManager.cpp
+    Source/Project/ProjectPlugins.cpp
     Source/Project/BackupManager.cpp
     Source/Project/RecentProjects.cpp
     Source/Project/WindowState.cpp
@@ -476,6 +477,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/Project/AppPreferences.cpp
         Source/Project/BackupManager.cpp
         Source/Project/ProjectManager.cpp
+        Source/Project/ProjectPlugins.cpp
         Source/VST/PluginManager.cpp
         Source/VST/PluginScannerProcess.cpp
         Source/ARA/AraHost.cpp
@@ -546,6 +548,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/LufsMeterTests.cpp
         Tests/BpmDetectorTests.cpp
         Tests/ProjectManagerTests.cpp
+        Tests/ProjectFileTests.cpp
         Tests/LegacyProjectTests.cpp
         Tests/InternalSynthTests.cpp
         Tests/MeterDrawTests.cpp

@@ -10,6 +10,7 @@
 #include "Localisation.h"
 #include "Project/RecentProjects.h"
 #include "Project/BackupManager.h"
+#include "Project/ProjectPlugins.h"
 #include "VST/PluginChain.h"
 #include "Audio/SampleRateCheck.h"
 
@@ -817,16 +818,6 @@ bool MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlug
     else if (trackStillExists(d.track))     chain = &d.track->getPluginChain();
     if (chain == nullptr) return false;
 
-    // KnownPluginList から ID → 名前の順で照合 (ProjectManager::load の同期経路と同じ規則)
-    const juce::Array<juce::PluginDescription> types =
-        pluginManager.getKnownPluginListRW().getTypes();
-    juce::PluginDescription desc;
-    bool found = false;
-    for (const auto& t : types)
-        if (t.createIdentifierString() == d.id) { desc = t; found = true; break; }
-    if (!found)
-        for (const auto& t : types)
-            if (t.name == d.name) { desc = t; found = true; break; }
     // 読み込めなかったプラグインは保存データをチェーンに預ける (保存時に書き戻す = 設定を失わない)
     auto keepMissing = [&]
     {
@@ -837,21 +828,9 @@ bool MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlug
         juce::Component::SafePointer<MainComponent> sq(this);
         juce::MessageManager::callAsync([sq] { if (sq.getComponent() != nullptr) --sq->chainRestoreQuiet; });
     };
-    if (!found) { DBG("Deferred plugin not found: " << d.id); keepMissing(); return false; }
-
     const double sr = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
-    juce::String err;
-    std::unique_ptr<juce::AudioPluginInstance> instance(
-        pluginManager.getFormatManager().createPluginInstance(desc, sr, 512, err));
-    if (!instance) { DBG("Deferred plugin load failed: " << err); keepMissing(); return false; }
-
-    const auto b64 = d.stateB64;
-    if (b64.isNotEmpty())
-    {
-        juce::MemoryBlock mb;
-        if (mb.fromBase64Encoding(b64) && mb.getSize() > 0)
-            instance->setStateInformation(mb.getData(), (int) mb.getSize());
-    }
+    auto instance = ProjectPlugins::create(pluginManager, d.id, d.name, d.stateB64, sr, 512);
+    if (instance == nullptr) { keepMissing(); return false; }
 
     // insertPluginAt の onChainChanged はヘッダのチップ再構築 (callAsync) 経由で
     // onTrackChanged → markProjectDirty に届く。復元は「開いた直後の状態」なので dirty に

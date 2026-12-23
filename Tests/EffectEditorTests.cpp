@@ -87,7 +87,17 @@ private:
         }
         juce::Image picture() { return editor->createComponentSnapshot(editor->getLocalBounds()); }
     };
-    static void tick(int ms = 90) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }
+    // 画面の更新 (30Hz のタイマー) が確実に 1 回以上済むまで待つ。時間だけで待つと、遅い/混んだマシンでは
+    // 更新が 1 度も来ないまま進んでしまう。後から始めた 40ms のタイマーが 2 回来れば、先のものは済んでいる
+    static void tick(int ms = 90)
+    {
+        struct Beat : juce::Timer { int count = 0; void timerCallback() override { ++count; } } beat;
+        beat.startTimer(40);
+        const auto start = juce::Time::getMillisecondCounter();
+        do juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        while ((beat.count < 2 || juce::Time::getMillisecondCounter() - start < (juce::uint32) ms)
+               && juce::Time::getMillisecondCounter() - start < 10000);
+    }
 
     void expectNear(float got, float want, float tolerance, const juce::String& what) { expectWithinAbsoluteError(got, want, tolerance, what); }
 
