@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<UtawaveProject version="1.0">
+  <Transport bpm="128.0" initialBpm="128.0" playheadSecs="1.25">
+    <BpmChanges>
+      <BpmChange timeSec="0.0" bpm="128.0"/>
+      <BpmChange timeSec="1.7" bpm="96.0"/>
+    </BpmChanges>
+  </Transport>
+  <View pixelsPerBeat="173.0"/>
+  <Meter numerator="4" denominator="4">
+    <MeterChanges>
+      <MeterChange barIndex="0" numerator="4" denominator="4"/>
+      <MeterChange barIndex="1" numerator="3" denominator="4"/>
+    </MeterChanges>
+  </Meter>
+  <Loop active="0" startSecs="0.5" endSecs="2.5"/>
+  <Markers>
+    <Marker time="0.5" name="A&#12513;&#12525;" colour="#ffffaa44"/>
+    <Marker time="2.0" name="Hook &amp; &lt;end&gt;" colour="#ff44aaff"/>
+  </Markers>
+  <Settings countInBars="2" preRollSecs="1.0" retrospectiveEnabled="1" playheadFollowsSelection="1"
+            autoCrossfade="0" zeroCrossingFade="1" crossfadeDuration="0.02"
+            showClipGain="1" snapMode="8" useMarkerColors="0" toolMode="0"
+            resampleOutputBits="24" projectSampleRate="48000.0" projectBitDepth="24"
+            masterInsertSlotsVisible="1" masterPanelCollapsed="1" rulerTimeRowVisible="1"
+            rulerBarsRowVisible="1" autoSaveIntervalMinutes="15" maxBackups="50"
+            vuReferenceLevel="-14.0" loudnessTargetLufs="-18.0" returnToStartOnStop="0"
+            autoNormalizeOnImport="0" stripImportedMetadata="0" zoomToMousePosition="0"
+            exportPeakGuard="0"/>
+  <Lyrics>&#19968;&#34892;&#30446; &lt;A &amp; B&gt;
+&#20108;&#34892;&#30446;
+</Lyrics>
+  <Tracks>
+    <Track name="Oke" colour="#ff336699" volume="-6.0" pan="0.25" reverbSend="0.0"
+           muted="0" soloed="0" recArmed="0" inputMonitor="0" inputChannel="0"
+           isStereo="1" isClickTrack="0" clickSound="0" clickAccent="1"
+           clickRate="0" customHeight="100" customLaneHeight="48" lanesCollapsed="1"
+           insertSlotsVisible="0" isMidiTrack="0">
+      <Lanes>
+        <Lane muted="0" soloed="0">
+          <Clip file="Audio/oke.wav" startPosition="0.0" duration="3.8" fileOffset="0.0"
+                gain="1.0" name="oke" colour="#ff3a6ea5" customColour="0" fadeIn="0.3"
+                fadeOut="0.8" fadeInCurve="0" fadeOutCurve="0"/>
+        </Lane>
+      </Lanes>
+    </Track>
+    <Track name="&#27468;" colour="#ff5aa55a" volume="-2.0" pan="-0.4000000059604645"
+           reverbSend="0.4000000059604645" muted="0" soloed="0" recArmed="1"
+           inputMonitor="1" inputChannel="1" isStereo="0" isClickTrack="0"
+           clickSound="0" clickAccent="1" clickRate="0" customHeight="140"
+           customLaneHeight="48" lanesCollapsed="1" insertSlotsVisible="0"
+           isMidiTrack="0">
+      <Plugins>
+        <Plugin slotIndex="0" id="Utawave-utawave.eq-741e17df-55744551" name="utawave.eq"
+                manufacturer="Utawave" format="Utawave" bypassed="0" state="308.VMjLgrR....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKkEmHfXWYx0iHwHBHnAmYHoWOhDiLv3BLh.BaucGR50iHx.CLt.iHfv1a2QjX8HBLt.iHfv1a2EUOh.iK1jSN4jSN4fCNvbSNvbSLh.Bau0TZjgjd8HxL0.iKvHBHr8VSoQFQh0iHv3BLh.Bau0TZjEUOhDiKvHBHskFYHoWOhHCNv.iKvHBHskFYDIVOhPiKvHBHskFYQ0iHw3BLh.BZo0TZjgjd8HRMv.CLt.iHffVZMkFYDIVOh.iKvHBHnkVSoQVT8HRLt.iHfDVZxgjd8HRLv.CLv3BLh.RXoIGQh0iHsLiKvHxK9.."/>
+        <Plugin slotIndex="2" id="Utawave-utawave.comp-e4f6b982-55744350" name="utawave.comp"
+                manufacturer="Utawave" format="Utawave" bypassed="0" state="187.VMjLgHK....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKi8VavIBH1Ulb8HRLh.BcnIWYyg1arQFQh0iHsHCLt.iHfHWXzk1a8HxLt.iHfDFczE1Xq0zb8HRLv3BLh.hbkwVYgMWYMMWOhDiLv3BLh.RagsVY0AGQh0iHv3BLh.RX0Q2aGEVZt0iHv3BLh7hO.."/>
+      </Plugins>
+      <Lanes>
+        <Lane muted="0" soloed="0">
+          <Clip file="Audio/vocal 1.wav" startPosition="0.25" duration="1.25"
+                fileOffset="0.0" gain="1.0" name="1&#30058;" colour="#ffaa3355"
+                customColour="1" fadeIn="0.05" fadeOut="0.1" fadeInCurve="0"
+                fadeOutCurve="0">
+            <GainPoints>
+              <Point time="0.0" dB="0.0"/>
+              <Point time="0.4" dB="-6.0"/>
+              <Point time="0.9" dB="2.0"/>
+            </GainPoints>
+          </Clip>
+        </Lane>
+        <Lane muted="0" soloed="0">
+          <Clip file="Audio/vocal 2.wav" startPosition="1.4" duration="1.6" fileOffset="0.7"
+                gain="0.6000000238418579" name="vocal 2" colour="#ff3a6ea5" customColour="0"
+                fadeIn="0.1" fadeOut="0.4" fadeInCurve="0" fadeOutCurve="3"/>
+          <Clip file="Audio/vocal 1.wav" startPosition="0.25" duration="1.25"
+                fileOffset="0.0" gain="1.0" name="vocal 1" colour="#ff3a6ea5"
+                customColour="0" fadeIn="0.01" fadeOut="0.01" fadeInCurve="0"
+                fadeOutCurve="0"/>
+        </Lane>
+        <Lane muted="0" soloed="0">
+          <Clip file="Audio/vocal 2.wav" startPosition="1.4" duration="1.6" fileOffset="0.7"
+                gain="1.0" name="vocal 2" colour="#ff3a6ea5" customColour="0"
+                fadeIn="0.01" fadeOut="0.01" fadeInCurve="0" fadeOutCurve="0"/>
+        </Lane>
+      </Lanes>
+    </Track>
+    <Track name="Harmony" colour="#ffa55a5a" volume="-9.0" pan="1.0" reverbSend="0.0"
+           muted="0" soloed="0" recArmed="0" inputMonitor="0" inputChannel="0"
+           isStereo="0" isClickTrack="0" clickSound="0" clickAccent="1"
+           clickRate="0" customHeight="100" customLaneHeight="48" lanesCollapsed="1"
+           insertSlotsVisible="0" isMidiTrack="0">
+      <Plugins>
+        <Plugin slotIndex="1" id="Utawave-utawave.eq-741e17df-55744551" name="utawave.eq"
+                manufacturer="Utawave" format="Utawave" bypassed="1" state="306.VMjLgjR....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKkEmHfXWYx0iHwHBHnAmYHoWOhfCLt.iHfv1a2gjd8HhLv.iKvHBHr81cDIVOhjiKvHBHr81cQ0iHv3hM4jSN4jSN3fCL2jCL2DiHfv1aMkFYHoWOhLSMv3BLh.Bau0TZjQjX8HBLt.iHfv1aMkFYQ0iHw3BLh.RaoQFR50iHxfCLv3BLh.RaoQFQh0iHv3BLh.RaoQVT8HRLt.iHffVZMkFYHoWOhTCLv.iKvHBHnkVSoQFQh0iHv3BLh.BZo0TZjEUOhDiKvHBHgklbHoWOhDCLv.CLt.iHfDVZxQjX8HBLt.iHu3C."/>
+        <Plugin slotIndex="3" id="Utawave-utawave.delay-b9e9fd70-5574444c" name="utawave.delay"
+                manufacturer="Utawave" format="Utawave" bypassed="0" state="186.VMjLgDK....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKjUFagkmHfXWYx0iHwHBHykmai0iHw3BLh.BYoYWZyk1at0iHy3BLh.Bco0VYMMWOhLSMv3BLh.hYkUFYhE1Xq0iHyTiKvHBHz8lak0iHv3RMh.RaogWOhHCNt.iHf.WZtcFbu41Y8HRLt.iHu3C."/>
+        <Plugin slotIndex="4" id="Utawave-utawave.gate-e4f8573e-55744754" name="utawave.gate"
+                manufacturer="Utawave" format="Utawave" bypassed="0" state="174.VMjLgTJ....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKmEFckIBH1Ulb8HRLh.BcnIWYyg1arQFQh0iHsPSMt.iHfHWXtcVYDIVOhXCLt.iHfDFczE1Xq0zb8HxLt.iHff1arQVSy0iHx.CLt.iHfHWYrUVXyUVSy0iHxTCLt.iHu3C."/>
+      </Plugins>
+      <Lanes>
+        <Lane muted="0" soloed="0">
+          <Clip file="Audio/harmony.wav" startPosition="0.5" duration="2.0" fileOffset="0.25"
+                gain="1.0" name="harmony" colour="#ff3a6ea5" customColour="0"
+                fadeIn="0.01" fadeOut="0.01" fadeInCurve="0" fadeOutCurve="0"/>
+        </Lane>
+      </Lanes>
+    </Track>
+    <Track name="Muted" colour="#ffa5925a" volume="0.0" pan="0.0" reverbSend="0.0"
+           muted="1" soloed="0" recArmed="0" inputMonitor="0" inputChannel="0"
+           isStereo="0" isClickTrack="0" clickSound="0" clickAccent="1"
+           clickRate="0" customHeight="100" customLaneHeight="48" lanesCollapsed="1"
+           insertSlotsVisible="0" isMidiTrack="0">
+      <Lanes>
+        <Lane muted="0" soloed="0">
+          <Clip file="Audio/harmony.wav" startPosition="0.0" duration="3.0" fileOffset="0.0"
+                gain="1.0" name="harmony" colour="#ff3a6ea5" customColour="0"
+                fadeIn="0.01" fadeOut="0.01" fadeInCurve="0" fadeOutCurve="0"/>
+        </Lane>
+      </Lanes>
+    </Track>
+    <Track name="Lead" colour="#ff7a5aa5" volume="-10.0" pan="0.300000011920929"
+           reverbSend="0.0" muted="0" soloed="0" recArmed="0" inputMonitor="0"
+           inputChannel="0" isStereo="1" isClickTrack="0" clickSound="0"
+           clickAccent="1" clickRate="0" customHeight="100" customLaneHeight="48"
+           lanesCollapsed="1" insertSlotsVisible="0" isMidiTrack="1" synthWaveform="1"
+           synthEnabled="1" octaveShift="0" semitoneTranspose="2">
+      <MidiClips>
+        <MidiClip startPosition="0.0" duration="1.8" name="Guide" colour="#ff7a5aa5"
+                  channel="0">
+          <Ev t="0.0" d="3.PxCY"/>
+          <Ev t="0.4" d="3..xC."/>
+          <Ev t="0.5" d="3.PBDO"/>
+          <Ev t="0.5" d="3.PNze"/>
+          <Ev t="0.5" d="3.vtfV"/>
+          <Ev t="0.9" d="3..BD."/>
+          <Ev t="1.2" d="3..ND."/>
+          <Ev t="1.3" d="3.PxS."/>
+          <Ev t="1.3" d="3.fCVW"/>
+          <Ev t="1.7" d="3..xC."/>
+        </MidiClip>
+      </MidiClips>
+      <Lanes>
+        <Lane muted="0" soloed="0"/>
+      </Lanes>
+    </Track>
+    <Track name="Bass" colour="#ff5a9ea5" volume="-10.0" pan="-0.300000011920929"
+           reverbSend="0.0" muted="0" soloed="0" recArmed="0" inputMonitor="0"
+           inputChannel="0" isStereo="1" isClickTrack="0" clickSound="0"
+           clickAccent="1" clickRate="0" customHeight="100" customLaneHeight="48"
+           lanesCollapsed="1" insertSlotsVisible="0" isMidiTrack="1" synthWaveform="2"
+           synthEnabled="1" octaveShift="-1" semitoneTranspose="0">
+      <MidiClips>
+        <MidiClip startPosition="1.7" duration="1.8" name="Low" colour="#ff7a5aa5"
+                  channel="0">
+          <Ev t="0.0" d="3.PxCY"/>
+          <Ev t="0.4" d="3..xC."/>
+          <Ev t="0.5" d="3.PBDO"/>
+          <Ev t="0.5" d="3.PNze"/>
+          <Ev t="0.5" d="3.vtfV"/>
+          <Ev t="0.9" d="3..BD."/>
+          <Ev t="1.2" d="3..ND."/>
+          <Ev t="1.3" d="3.PxS."/>
+          <Ev t="1.7" d="3..xC."/>
+        </MidiClip>
+      </MidiClips>
+      <Lanes>
+        <Lane muted="0" soloed="0"/>
+      </Lanes>
+    </Track>
+    <Track name="Click" colour="#ff3a6ea5" volume="-12.0" pan="0.0" reverbSend="0.0"
+           muted="0" soloed="0" recArmed="0" inputMonitor="0" inputChannel="0"
+           isStereo="0" isClickTrack="1" clickSound="0" clickAccent="1"
+           clickRate="0" customHeight="100" customLaneHeight="48" lanesCollapsed="1"
+           insertSlotsVisible="0" isMidiTrack="0">
+      <Lanes>
+        <Lane muted="0" soloed="0"/>
+      </Lanes>
+    </Track>
+  </Tracks>
+  <Master>
+    <Plugins>
+      <Plugin slotIndex="0" id="Utawave-utawave.eq-741e17df-55744551" name="utawave.eq"
+              manufacturer="Utawave" format="Utawave" bypassed="0" state="306.VMjLgjR....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKkEmHfXWYx0iHwHBHnAmYHoWOhfCLt.iHfv1a2gjd8HhLv.iKvHBHr81cDIVOh.iKvHBHr81cQ0iHv3hM4jSN4jSN3fCL2jCL2DiHfv1aMkFYHoWOhLSMv3BLh.Bau0TZjQjX8HBLt.iHfv1aMkFYQ0iHw3BLh.RaoQFR50iHxfCLv3BLh.RaoQFQh0iHv3BLh.RaoQVT8HRLt.iHffVZMkFYHoWOhTCLv.iKvHBHnkVSoQFQh0iHv3BLh.BZo0TZjEUOhDiKvHBHgklbHoWOhDCLv.CLt.iHfDVZxQjX8HhLt.iHu3C."/>
+      <Plugin slotIndex="2" id="Utawave-utawave.maximizer-afaafc93-55744d58"
+              name="utawave.maximizer" manufacturer="Utawave" format="Utawave"
+              bypassed="0" state="143.VMjLgXH....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOUQWX2ElckITcowFcI4FHoQVOhTGcgcWX1UlKsEFdo0VZ5Ulbh.hckIWOhDiHfPlboYWYDIVOhLiKvHBHiUVZrklamQjX8HRKv3RMh.hbkwVYgMWYMMWOhDiKvHxK9.."/>
+    </Plugins>
+  </Master>
+</UtawaveProject>

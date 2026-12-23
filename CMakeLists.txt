@@ -525,6 +525,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/LufsMeterTests.cpp
         Tests/BpmDetectorTests.cpp
         Tests/ProjectManagerTests.cpp
+        Tests/LegacyProjectTests.cpp
         Tests/InternalSynthTests.cpp
         Tests/MeterDrawTests.cpp
         Tests/TrackManagerTests.cpp
