@@ -220,9 +220,13 @@ private:
         auto log = [&](const juce::String& what)
         {
             if (trace == nullptr) return;
-            const auto all = s.state() + "\n" + s.selection() + "\n" + std::exchange(s.calls, {}) + "\nundo " + juce::String(s.undo.getUndoDescriptions().size());
-            *trace << "seed " << seed << " " << what << " " << juce::String::toHexString((juce::int64) all.hashCode64()) << " "
-                   << juce::String::toHexString((juce::int64) s.picture()) << "\n";
+            // 通知は種類と順番だけを見る (同じ通知が続けて何回来るかは、処理の分け方で変わる)
+            juce::String calls;
+            for (auto c : std::exchange(s.calls, {})) if (! calls.endsWithChar(c)) calls << juce::String::charToString(c);
+            const auto now = s.state();
+            *trace << "seed " << seed << " " << what << " undo " << s.undo.getUndoDescriptions().size() << " " << s.selection() << " calls " << calls << " "
+                   << juce::String::toHexString((juce::int64) now.hashCode64()) << " " << juce::String::toHexString((juce::int64) s.picture()) << "\n";
+            if (what.startsWith("up") || what == "start") *trace << now << "\n";
         };
         log("start");
         for (int step = 0; step < 25; ++step)
