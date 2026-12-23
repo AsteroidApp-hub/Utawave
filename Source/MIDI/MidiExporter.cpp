@@ -15,7 +15,7 @@ namespace
     int microsPerQuarter(double bpm)
     {
         bpm = juce::jmax(1.0, bpm);
-        return juce::roundToInt(60000000.0 / bpm);
+        return juce::jmin(0xffffff, juce::roundToInt(60000000.0 / bpm));   // SMF のテンポは 3 バイトまで
     }
 
     // 絶対タイムライン秒 → ティック。AppSettings のテンポマップ (bpmChanges) を考慮した

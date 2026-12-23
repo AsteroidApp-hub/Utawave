@@ -116,6 +116,7 @@ public:
         testImporterMissingFile();
         testHasMidiTrackPredicate();
         testApplyTempoMeterAt();
+        testRandomRoundTrip();
     }
 
     // ── 1. 基本ノートの往復 (ピッチ / 位置 / 尺 / ベロシティ) ──
@@ -905,6 +906,110 @@ public:
         MidiImporter::applyTempoMeterToSettingsAt(r, z, 0.0);
         expectWithinAbsoluteError(z.initialBpm, 90.0, 1e-9, "placement at 0 behaves like before");
         expectEquals(z.meterNumerator, 3);
+    }
+
+    // テンポも拍子も途中で何度も変わる曲を書き出して読み直し、音・テンポ・拍子・小節の位置が同じか
+    void testRandomRoundTrip()
+    {
+        beginTest("round-trip: random songs with tempo and meter maps come back the same");
+        juce::AudioFormatManager fmt;
+        fmt.registerBasicFormats();
+        juce::Random rng(20261223);
+        for (int song = 0; song < 60; ++song)
+        {
+            const juce::String at = "song " + juce::String(song) + " ";
+            AppSettings s;
+            s.initialBpm       = 40.0 + rng.nextInt(20000) / 100.0;
+            s.meterNumerator   = 1 + rng.nextInt(9);
+            s.meterDenominator = 1 << rng.nextInt(5);
+            double t = 0.0;
+            for (int i = rng.nextInt(6); --i >= 0;)
+            {
+                t += 0.3 + rng.nextDouble() * 8.0;
+                s.bpmChanges.push_back({ t, 40.0 + rng.nextInt(20000) / 100.0 });
+            }
+            int bar = 0;
+            for (int i = rng.nextInt(5); --i >= 0;)
+            {
+                bar += 1 + rng.nextInt(5);
+                s.meterChanges.push_back({ bar, 1 + rng.nextInt(9), 1 << rng.nextInt(5) });
+            }
+
+            TrackManager tm(fmt);
+            std::vector<std::vector<NoteInfo>> want;
+            for (int ti = 1 + rng.nextInt(3); --ti >= 0;)
+            {
+                auto* track = tm.addTrack("Part " + juce::String(ti));
+                track->setMidiTrack(true);
+                const int ch = rng.nextInt(16);
+                std::vector<NoteInfo> notes;
+                double clipAt = rng.nextDouble() * 3.0;
+                for (int ci = 1 + rng.nextInt(3); --ci >= 0;)
+                {
+                    auto* clip = track->addMidiClip(clipAt, 6.0);
+                    clip->setChannel(ch);
+                    double on = rng.nextDouble();
+                    while (on < 5.0)
+                    {
+                        const double len = 0.05 + rng.nextDouble() * 0.6;
+                        const int pitch = 30 + rng.nextInt(60), vel = 1 + rng.nextInt(127);
+                        addNote(*clip, pitch, on, on + len, vel);
+                        notes.push_back({ pitch, clipAt + on, len, vel, ch });
+                        on += len + 0.02 + rng.nextDouble() * 0.5;
+                    }
+                    clipAt += 6.0 + rng.nextDouble() * 2.0;
+                }
+                want.push_back(std::move(notes));
+            }
+
+            const auto f = outFile("random.mid");
+            expect(MidiExporter::save(f, tm, s).ok, at + "export");
+            const auto imp = MidiImporter::load(f);
+            expect(imp.ok, at + "import");
+            expectEquals((int) imp.tracks.size(), (int) want.size(), at + "tracks");
+            if (imp.tracks.size() != want.size()) return;
+
+            int wrong = 0;
+            for (size_t ti = 0; ti < want.size(); ++ti)
+            {
+                const auto got = extractNotes(imp.tracks[ti]);
+                if (got.size() != want[ti].size()) { ++wrong; continue; }
+                for (size_t i = 0; i < got.size(); ++i)
+                    if (got[i].pitch != want[ti][i].pitch || got[i].vel != want[ti][i].vel
+                        || got[i].channel != want[ti][i].channel
+                        || std::abs(got[i].start - want[ti][i].start) > 0.003
+                        || std::abs(got[i].dur - want[ti][i].dur) > 0.003)
+                        ++wrong;
+            }
+            expectEquals(wrong, 0, at + "notes");
+
+            // 置く位置が曲頭でも、小節の頭でも、テンポと拍子が元のまま続く
+            for (const int placeBar : { 1, 1 + rng.nextInt(12) })
+            {
+                AppSettings p;
+                p.initialBpm = 40.0 + rng.nextInt(20000) / 100.0;
+                const double place = (placeBar - 1) * 4 * 60.0 / p.initialBpm;
+                MidiImporter::applyTempoMeterToSettingsAt(imp, p, place);
+                int bad = 0;
+                for (double x = 0.05; x < 30.0; x += 0.37)
+                {
+                    // 書き出しは 1/960 拍・1 拍 1 マイクロ秒の単位なので、変わり目のすぐ近くは比べない
+                    bool edge = false;
+                    for (const auto& bc : s.bpmChanges) edge = edge || std::abs(bc.timeSec - x) < 0.01;
+                    if (! edge && std::abs(p.bpmAtTime(place + x) - s.bpmAtTime(x)) > 0.01) ++bad;
+                }
+                expectEquals(bad, 0, at + "tempo after placing at bar " + juce::String(placeBar));
+                bad = 0;
+                for (int b = 1; b < 30; ++b)
+                {
+                    int n0, d0, n1, d1;
+                    s.getMeterAtBar(b, n0, d0);
+                    p.getMeterAtBar(placeBar - 1 + b, n1, d1);
+                    if (n0 != n1 || d0 != d1) ++bad;
+                }
+                expectEquals(bad, 0, at + "meter after placing at bar " + juce::String(placeBar));
+            }
+        }
     }
 
     // ── 15. MIDI 書き出しメニューの活性判定: TrackManager::hasMidiTrack() ──

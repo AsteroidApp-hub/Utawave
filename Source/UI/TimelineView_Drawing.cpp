@@ -1272,8 +1272,7 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
             beatBounds.push_back(t);
             for (int beat = 0; beat < n; ++beat)
             {
-                double bp = ruler.bpmAt(t);
-                t += 60.0 / juce::jmax(1.0, bp);
+                t = TempoMap::advance(t, 1.0, bpm, appSettings.bpmChanges);
                 beatBounds.push_back(t);
             }
             double x1 = area.getX() + barStart * pxPerSec - scrollX;
@@ -1292,8 +1291,8 @@ void TimelineView::drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area)
                 {
                     const int j = (int)p;                 // 拍インデックス
                     if (j >= (int)beatBounds.size() - 1) break;
-                    const double frac = p - (double)j;    // 拍内の位置 (拍内は等速補間)
-                    const double tt = beatBounds[j] + frac * (beatBounds[j + 1] - beatBounds[j]);
+                    const double tt = TempoMap::advance(beatBounds[(size_t) j], p - (double) j,
+                                                        bpm, appSettings.bpmChanges);
                     const float bx = (float)(area.getX() + tt * pxPerSec - scrollX);
                     if (bx < clipL || bx > clipR) continue;
                     gridLineXs.push_back(bx);

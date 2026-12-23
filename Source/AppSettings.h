@@ -60,6 +60,34 @@ struct BpmChange
     double bpm     { 120.0 };
 };
 
+// 拍の位置の計算。小節線・グリッド・吸着はすべてここを通し、クリックや MIDI 書き出しが使う
+// AppSettings::beatsAtTime と同じ数え方にする (テンポは拍の途中でも変わった時刻から効く)
+namespace TempoMap
+{
+    // 足し算の端数で、拍の頭ちょうどが 1 つ前の拍 (3.9999999) にならないための余裕 (拍)
+    constexpr double kBeatTouch = 1.0e-7;
+
+    inline double secsPerBeat(double bpm) { return 60.0 / (bpm > 1.0 ? bpm : 1.0); }
+
+    // 時刻 t から beats 拍進んだ時刻 (changes は時刻昇順)
+    inline double advance(double t, double beats, double baseBpm, const std::vector<BpmChange>& changes)
+    {
+        double spb = secsPerBeat(baseBpm);
+        for (const auto& bc : changes)
+        {
+            if (bc.timeSec > t)
+            {
+                const double upTo = (bc.timeSec - t) / spb;   // この変わり目までの拍数
+                if (upTo >= beats) break;
+                beats -= upTo;
+                t = bc.timeSec;
+            }
+            spb = secsPerBeat(bc.bpm);
+        }
+        return t + beats * spb;
+    }
+}
+
 struct AppSettings
 {
     bool     autoCrossfade     { false };
@@ -163,11 +191,11 @@ struct AppSettings
         for (auto& bc : bpmChanges)
         {
             if (bc.timeSec >= t) break;
-            beats += (bc.timeSec - accT) * (cur / 60.0);
+            beats += (bc.timeSec - accT) / TempoMap::secsPerBeat(cur);
             accT = bc.timeSec;
             cur  = bc.bpm;
         }
-        if (t > accT) beats += (t - accT) * (cur / 60.0);
+        if (t > accT) beats += (t - accT) / TempoMap::secsPerBeat(cur);
         return beats;
     }
 
@@ -175,7 +203,7 @@ struct AppSettings
     // bpmChanges と meterChanges を両方考慮する。
     void barAndBeatAtTime(double t, int& outBar1, int& outBeat1) const
     {
-        int totalBeats = (int) beatsAtTime(t);
+        int totalBeats = (int) (beatsAtTime(t) + TempoMap::kBeatTouch);
         if (totalBeats < 0) totalBeats = 0;
         int bar = 1, acc = 0;
         while (true)

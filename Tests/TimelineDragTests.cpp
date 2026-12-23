@@ -13,6 +13,7 @@
 #include <JuceHeader.h>
 #include "../Source/UI/TimelineView.h"
 #include "../Source/UI/TrackSelection.h"
+#include "../Source/UI/GridSnapMath.h"
 #include "../Source/Tracks/TrackManager.h"
 #include "../Source/Tracks/MidiClip.h"
 #include "../Source/Audio/builtin/BuiltInEQ.h"
@@ -96,6 +97,8 @@ public:
         testGrabAnyOfTheGroup();
         testGroupKeepsCrossfade();
         testCrossfadeDragKeepsEnvelope();
+        testBarLinesFollowTheBeat();
+        testTempoFlagSnapsToTheOldBeat();
         testRulerClicks();
         testPitchFileNames();
         testDoubleClickMakesBarClip();
@@ -295,6 +298,90 @@ public:
         expectEquals(resolve("lost_pitch+2.wav", st), juce::String("lost_pitch+2.wav"), "original is gone");
         expectEquals(st, 0.0);
         dir.deleteRecursively();
+    }
+
+    // 小節線・グリッドの位置は、クリックやプラグインへ渡す拍の数え方 (AppSettings::beatsAtTime) と
+    // 同じ。テンポが拍の途中で変わる曲 (GRID Off で足した・後から曲頭のテンポを変えた・MIDI を
+    // 取り込んだ) で、変わった後の小節線がずれ続けていた
+    void testBarLinesFollowTheBeat()
+    {
+        beginTest("bar lines and grid agree with the beats that are heard, for random tempo/meter maps");
+        juce::Random rng(20261223);
+        int wrongLine = 0, wrongBar = 0, wrongName = 0, wrongSnap = 0;
+        for (int song = 0; song < 200; ++song)
+        {
+            AppSettings s;
+            s.initialBpm     = 40.0 + rng.nextInt(20000) / 100.0;
+            s.meterNumerator = 1 + rng.nextInt(9);
+            double at = 0.0;
+            for (int i = rng.nextInt(6); --i >= 0;)
+            {
+                at += 0.2 + rng.nextDouble() * 9.0;   // 拍には合わせない
+                s.bpmChanges.push_back({ at, 40.0 + rng.nextInt(20000) / 100.0 });
+            }
+            int barIdx = 0;
+            for (int i = rng.nextInt(4); --i >= 0;)
+            {
+                barIdx += 1 + rng.nextInt(6);
+                s.meterChanges.push_back({ barIdx, 1 + rng.nextInt(9), 4 });
+            }
+            TimelineRuler r;
+            r.setBpm(s.initialBpm);
+            r.setMeter(s.meterNumerator, s.meterDenominator);
+            r.setBpmChanges(s.bpmChanges);
+            r.setMeterChanges(s.meterChanges);
+
+            double beats = 0.0;
+            for (int bar = 1; bar <= 40; ++bar)
+            {
+                const double t = r.barStartSecs(bar);
+                if (std::abs(s.beatsAtTime(t) - beats) > 1.0e-6) ++wrongLine;
+                if (r.barAtTime(t) != bar) ++wrongBar;
+                int gotBar = 0, gotBeat = 0;
+                s.barAndBeatAtTime(t, gotBar, gotBeat);
+                if (gotBar != bar || gotBeat != 1) ++wrongName;
+                // 1/8 の吸着先も拍の数え方と同じ (0.5 拍の倍数)
+                const double g = GridSnapMath::snapToGrid(t + rng.nextDouble() * 0.7, SnapMode::Eighth, s.initialBpm,
+                                                          s.bpmChanges, s.meterNumerator, s.meterChanges);
+                const double half = s.beatsAtTime(g) * 2.0;
+                if (std::abs(half - std::round(half)) > 1.0e-6) ++wrongSnap;
+                int num = 4, den = 4;
+                s.getMeterAtBar(bar, num, den);
+                beats += num;
+            }
+        }
+        expectEquals(wrongLine, 0, "bar lines off the beat");
+        expectEquals(wrongBar,  0, "bar number at a bar line");
+        expectEquals(wrongName, 0, "position display at a bar line");
+        expectEquals(wrongSnap, 0, "grid lines off the beat");
+    }
+
+    // テンポの旗を動かす時は、動かしている旗を除いた拍に吸着する (自分自身のテンポで吸着先が変わらない)
+    void testTempoFlagSnapsToTheOldBeat()
+    {
+        beginTest("dragging a tempo flag snaps to the beats before it");
+        TimelineRuler r;
+        juce::Component& rc = r;
+        r.setSize(1200, 80);
+        r.setBpm(120.0);
+        r.setPixelsPerBeat(50.0);   // 1 秒 = 100px
+        r.setBpmChanges({ { 2.0, 90.0 } });
+        std::vector<BpmChange> last;
+        r.onBpmChangesUpdated = [&](const std::vector<BpmChange>& l) { last = l; };
+        r.onSnapTimeForBpm = [&](double t, const std::vector<BpmChange>& others)
+        { return GridSnapMath::snapToGrid(t, SnapMode::Quarter, 120.0, others, 4, {}); };
+        auto ev = [&rc](float x, float y)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), { x, y },
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &rc, &rc, juce::Time::getCurrentTime(), { x, y },
+                                    juce::Time::getCurrentTime(), 1, false);
+        };
+        rc.mouseDown(ev(203.0f, 22.0f));
+        rc.mouseDrag(ev(395.0f, 22.0f));   // 3.95 秒 → 120 の拍で 4.0 秒 (90 の拍なら 4.0 にならない)
+        rc.mouseUp(ev(395.0f, 22.0f));
+        expect(last.size() == 1, "still one flag");
+        if (last.size() == 1) expectWithinAbsoluteError(last[0].timeSec, 4.0, 1.0e-9);
     }
 
     // ルーラーのテンポ/拍子の旗・ルーラー範囲の端は、クリックの手ぶれでは動かない

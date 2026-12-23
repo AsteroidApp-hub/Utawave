@@ -29,6 +29,7 @@ public:
         testMeterAtBar();
         testDownbeat();
         testBarAndBeat();
+        testBarHeadsAreExact();
         testSnapModeUnitSecs();
     }
 
@@ -105,6 +106,26 @@ public:
         s.barAndBeatAtTime(0.0, bar, beat); expect(bar == 1 && beat == 1, "t=0 -> bar1 beat1");
         s.barAndBeatAtTime(1.0, bar, beat); expect(bar == 1 && beat == 3, "t=1s (2 beats) -> bar1 beat3");
         s.barAndBeatAtTime(2.0, bar, beat); expect(bar == 2 && beat == 1, "t=2s (4 beats) -> bar2 beat1");
+    }
+
+    // 小節の頭ちょうどが「前の小節の最後の拍」にならない。60 / BPM は割り切れないことが多く、
+    // 計算の端数で拍数が 3.9999999 になっていた
+    void testBarHeadsAreExact()
+    {
+        beginTest("barAndBeatAtTime: a bar head is beat 1 of that bar at any tempo");
+        int wrong = 0;
+        for (int bpm = 40; bpm <= 240; ++bpm)
+        {
+            AppSettings s;
+            s.initialBpm = bpm;
+            for (int bar = 2; bar <= 100; ++bar)
+            {
+                int gotBar = 0, gotBeat = 0;
+                s.barAndBeatAtTime((bar - 1) * 4 * 60.0 / bpm, gotBar, gotBeat);
+                if (gotBar != bar || gotBeat != 1) ++wrong;
+            }
+        }
+        expectEquals(wrong, 0, "bar heads shown as the last beat of the bar before");
     }
 
     // ── グリッド 1 単位の秒 ──

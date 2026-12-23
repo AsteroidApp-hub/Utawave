@@ -66,11 +66,7 @@ double TimelineRuler::barStartSecs(int bar1) const
     {
         int n, d; getMeterAtBar1(b, n, d);
         n = juce::jmax(1, n);
-        for (int beat = 0; beat < n; ++beat)
-        {
-            double bpm = bpmAt(t);
-            t += 60.0 / juce::jmax(1.0, bpm);
-        }
+        t = TempoMap::advance(t, n, currentBpm, bpmChanges);
     }
     return t;
 }
@@ -110,9 +106,9 @@ int TimelineRuler::barAtTime(double secs) const
         n = juce::jmax(1, n);
         for (int beat = 0; beat < n; ++beat)
         {
-            double bpm = bpmAt(t);
-            double next = t + 60.0 / juce::jmax(1.0, bpm);
-            if (next > secs) return bar;
+            const double next = TempoMap::advance(t, 1.0, currentBpm, bpmChanges);
+            // 小節の頭ちょうどは、計算の端数があってもその小節 (位置表示の barAndBeatAtTime と同じ)
+            if (next > secs + TempoMap::kBeatTouch * (next - t)) return bar;
             t = next;
         }
         ++bar;
@@ -222,7 +218,7 @@ void TimelineRuler::mouseDown(const juce::MouseEvent& e)
         if (e.mods.isCommandDown())
         {
             double t = xToSeconds(e.x);
-            if (onSnapTimeForBpm) t = onSnapTimeForBpm(t);
+            if (onSnapTimeForBpm) t = onSnapTimeForBpm(t, bpmChanges);
             if (onEditBpm) onEditBpm(t);
             return;
         }
@@ -412,7 +408,12 @@ void TimelineRuler::mouseDrag(const juce::MouseEvent& e)
     if (draggingBpmIdx >= 0 && draggingBpmIdx < (int)bpmChanges.size())
     {
         double t = xToSeconds(e.x);
-        if (onSnapTimeForBpm) t = onSnapTimeForBpm(t);
+        if (onSnapTimeForBpm)
+        {
+            auto others = bpmChanges;
+            others.erase(others.begin() + draggingBpmIdx);
+            t = onSnapTimeForBpm(t, others);
+        }
         if (t < 0.001) t = 0.001;  // 曲頭は予約
         auto moved = bpmChanges[(size_t)draggingBpmIdx];
         moved.timeSec = t;
@@ -683,8 +684,7 @@ void TimelineRuler::paint(juce::Graphics& g)
         beatTimes.push_back(t);
         for (int beat = 0; beat < n; ++beat)
         {
-            double bpm = bpmAt(t);
-            t += 60.0 / juce::jmax(1.0, bpm);
+            t = TempoMap::advance(t, 1.0, currentBpm, bpmChanges);
             if (beat + 1 < n) beatTimes.push_back(t);
         }
         double barEnd = t;
@@ -1235,8 +1235,12 @@ double TimelineView::snapTime(double secs) const
     // 変拍子/途中テンポ変更対応: 描画グリッド (drawTrackRows) と同じ歩進で
     // 「小節頭 + 小節内サブグリッド」へスナップする (GridSnapMath に一本化)。
     // 旧実装の固定間隔 round は 5/4 等の小節頭に吸着できなかった
-    return GridSnapMath::snapToGrid(secs, appSettings.snapMode, bpm,
-                                    appSettings.bpmChanges,
+    return snapTimeWithTempoMap(secs, appSettings.bpmChanges);
+}
+
+double TimelineView::snapTimeWithTempoMap(double secs, const std::vector<BpmChange>& changes) const
+{
+    return GridSnapMath::snapToGrid(secs, appSettings.snapMode, bpm, changes,
                                     appSettings.meterNumerator,
                                     appSettings.meterChanges);
 }

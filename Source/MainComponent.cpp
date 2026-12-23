@@ -892,7 +892,8 @@ MainComponent::MainComponent()
         pushMusicUndo(before);
     };
 
-    ruler.onSnapTimeForBpm = [this](double t) { return timelineView.snapTimePublic(t); };
+    ruler.onSnapTimeForBpm = [this](double t, const std::vector<BpmChange>& changes)
+    { return timelineView.snapTimeWithTempoMap(t, changes); };
     ruler.isTempoLocked = [this] { return isRecording; };
 
     ruler.onBpmChangesUpdated = [this](const std::vector<BpmChange>& list) {

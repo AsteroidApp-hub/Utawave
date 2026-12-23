@@ -139,7 +139,9 @@ public:
     double bpmAt(double t) const;
     std::function<void(int)>    onEditMeter;  // Meter 行 Cmd+クリックで発火（クリックした小節番号を渡す）
     std::function<void(double)> onEditBpm;    // Tempo 行 Cmd+クリックで発火（スナップ後の時刻を渡す）
-    std::function<double(double)> onSnapTimeForBpm;  // Tempo 行 Cmd+クリック時のスナップ
+    // Tempo 行の Cmd+クリック / 旗のドラッグのスナップ。拍の位置は渡したテンポ変更の一覧で決める
+    // (旗のドラッグでは、動かしている旗自身を除いて渡す)
+    std::function<double(double, const std::vector<BpmChange>&)> onSnapTimeForBpm;
     // ドラッグでマーカー位置を更新（リストを更新して通知）
     std::function<void(const std::vector<BpmChange>&)>   onBpmChangesUpdated;
     std::function<void(const std::vector<MeterChange>&)> onMeterChangesUpdated;
@@ -512,6 +514,7 @@ public:
     bool toggleFocusLaneSolo();
     TimelineRuler& getRuler() { return ruler; }
     double snapTimePublic(double secs) const { return snapTime(secs); }
+    double snapTimeWithTempoMap(double secs, const std::vector<BpmChange>& changes) const;
 
     // 全体表示: 末尾コンテンツ + 2 小節がビューに収まるよう pixelsPerBeat を設定
     void zoomToFitAll();

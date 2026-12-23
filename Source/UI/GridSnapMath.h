@@ -8,7 +8,7 @@
 #include "../AppSettings.h"
 
 // 変拍子 / 途中テンポ変更対応のグリッドスナップ (JUCE 非依存・ヘッダオンリーの純関数)。
-// TimelineView::drawTrackRows の背景グリッド線生成と**同じ歩進・同じ補間式**で
+// TimelineView::drawTrackRows の背景グリッド線生成と**同じ歩進 (TempoMap::advance)** で
 // 「小節頭 + 小節内サブグリッド」の時刻を求め、最も近い線へスナップする。
 // 旧実装 (round(secs/unit)*unit の固定間隔・Bar=4 拍固定) は拍子変更があると
 // 小節頭に吸着できなかった (5/4 や 6/4 の小節頭が 4 拍の倍数に乗らないため)。
@@ -17,18 +17,6 @@
 // GridSnapMathTests が検証する。
 namespace GridSnapMath
 {
-
-// TimelineRuler::bpmAt と同じ: 時刻 t で有効な BPM (changes は時刻昇順)
-inline double bpmAtTime(double t, double baseBpm, const std::vector<BpmChange>& changes)
-{
-    double cur = baseBpm;
-    for (auto& bc : changes)
-    {
-        if (bc.timeSec <= t) cur = bc.bpm;
-        else break;
-    }
-    return cur;
-}
 
 // TimelineRuler::getMeterAtBar1 と同じ: 1-based 小節番号で有効な拍子の分子 (changes は barIndex 昇順)
 inline int meterNumAtBar1(int bar1, int baseNum, const std::vector<MeterChange>& changes)
@@ -71,8 +59,7 @@ inline double snapToGrid(double secs, SnapMode mode, double baseBpm,
         beatBounds.push_back(t);
         for (int beat = 0; beat < n; ++beat)
         {
-            const double bp = bpmAtTime(t, baseBpm, bpmChanges);
-            t += 60.0 / (bp > 1.0 ? bp : 1.0);
+            t = TempoMap::advance(t, 1.0, baseBpm, bpmChanges);
             beatBounds.push_back(t);
         }
 
@@ -90,9 +77,7 @@ inline double snapToGrid(double secs, SnapMode mode, double baseBpm,
             {
                 const int j = (int)p;                    // 拍インデックス
                 if (j >= (int)beatBounds.size() - 1) break;
-                const double frac = p - (double)j;       // 拍内の位置 (拍内は等速補間)
-                consider(beatBounds[(size_t)j]
-                         + frac * (beatBounds[(size_t)j + 1] - beatBounds[(size_t)j]));
+                consider(TempoMap::advance(beatBounds[(size_t) j], p - (double) j, baseBpm, bpmChanges));
             }
         }
         consider(t);   // 次の小節頭

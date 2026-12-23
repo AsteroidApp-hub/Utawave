@@ -1690,7 +1690,7 @@ void AudioEngine::fillPlayHead(EnginePlayHead& ph, double posSecs, double sr,
     int bar1 = 1, beat1 = 1;
     cfg.barAndBeatAtTime(posSecs, bar1, beat1);
     // 小節頭の ppq = floor(ppq) (= 完了拍数) − 現在小節内の拍数 (beat1-1)
-    const double ppqBarStart = std::floor(ppq) - (double)(beat1 - 1);
+    const double ppqBarStart = std::floor(ppq + TempoMap::kBeatTouch) - (double)(beat1 - 1);
     int tsNum = 4, tsDen = 4;
     cfg.getMeterAtBar(bar1, tsNum, tsDen);
 
