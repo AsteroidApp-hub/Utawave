@@ -18,6 +18,7 @@
 #include <JuceHeader.h>
 #include <cmath>
 
+#include "../Source/Audio/ZeroCrossing.h"
 #include "../Source/Audio/AudioEngine.h"
 #include "../Source/Tracks/TrackManager.h"
 #include "../Source/Tracks/Track.h"
@@ -434,6 +435,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testMulticoreDeterminism();
         testMulticoreExportDeterminism();
         testEmptyRangeOfflineRender();
+        testZeroCrossingFades();
         testFolderBus();
         testBufferSizeChangeWhilePlaying();
         testOverlappingClips();
@@ -741,6 +743,54 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         expectWithinAbsoluteError(mid, 0.75f, 0.03f,
                                   "offline render routes children through folder bus");
         folder->setVolume(0.0f);
+    }
+
+    // 「ゼロクロス点でつなぐ」はフェードの角を近くの 0 へ少し動かすだけ。以前は遠い所を探していて、
+    // 長いクロスフェードでは片方のフェードだけが 2 倍近い長さになり、つなぎ目の音が小さくなっていた
+    void testZeroCrossingFades()
+    {
+        beginTest("zero crossing: the nearest one is found, in both directions");
+        const double rates[] = { 44100.0, 48000.0, 96000.0, 192000.0 };
+        const auto tone = [&](double rate, double freq, double secs, float level)
+        {
+            const auto f = tempDir.getChildFile("zc_" + juce::String((int) rate) + "_" + juce::String(freq) + "_" + juce::String(level) + ".wav"); f.deleteFile();
+            juce::AudioBuffer<float> b(1, (int) (secs * rate));
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample(0, i, freq > 0.0 ? level * (float) std::sin(juce::MathConstants<double>::twoPi * freq * i / rate) : level);
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(f);
+            auto w = juce::WavAudioFormat().createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(rate).withNumChannels(1).withBitsPerSample(24));
+            w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+            return f;
+        };
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        for (double rate : rates)
+        {
+            std::unique_ptr<juce::AudioFormatReader> r(fmt.createReaderFor(tone(rate, 100.0, 1.0, 0.5f)));
+            for (double at : { 0.0531, 0.4988, 0.5012, 0.7777 })   // 100 Hz は 5ms ごとに 0 をまたぐ
+            {
+                const double back = std::fmod(at, 0.005), ahead = 0.005 - back;
+                expectWithinAbsoluteError(ZeroCrossing::distance(r.get(), at, true),  back,  2.5 / rate);
+                expectWithinAbsoluteError(ZeroCrossing::distance(r.get(), at, false), ahead, 2.5 / rate);
+            }
+            std::unique_ptr<juce::AudioFormatReader> flat(fmt.createReaderFor(tone(rate, 0.0, 0.2, 0.3f)));
+            expect(ZeroCrossing::distance(flat.get(), 0.1, true) == 0.0 && ZeroCrossing::distance(flat.get(), 0.1, false) == 0.0, "none nearby: stays");
+            expect(ZeroCrossing::distance(flat.get(), 0.0, true) == 0.0 && ZeroCrossing::distance(flat.get(), -1.0, true) == 0.0, "before the start");
+        }
+        expect(ZeroCrossing::distance(nullptr, 0.1, true) == 0.0);
+
+        beginTest("zero crossing: a long automatic crossfade keeps its level");
+        const auto a = tone(48000.0, 100.0, 3.0, 0.5f), flat = tone(48000.0, 0.0, 3.0, 0.25f);
+        juce::AudioBuffer<float> plain, snapped;
+        for (bool on : { false, true })
+        {
+            Scene s;
+            auto* t = s.tm->addTrack({}, false); t->setVolume(0.0f); t->setPan(0.0f);
+            for (auto* c : { t->addClipToLane0(a, 0.0, 2.0), t->addClipToLane0(flat, 1.0, 2.0) }) { c->setFadeInSecs(0.0); c->setFadeOutSecs(0.0); }
+            AppSettings cfg; cfg.autoCrossfade = true; cfg.zeroCrossingFade = on; s.engine.setAppSettings(cfg);
+            s.start(); s.engine.renderOfflineRange(0.0, 3.0, on ? snapped : plain);
+        }
+        float most = 0.0f;
+        for (int i = 0; i < juce::jmin(plain.getNumSamples(), snapped.getNumSamples()); ++i) most = juce::jmax(most, std::abs(plain.getSample(0, i) - snapped.getSample(0, i)));
+        expect(most < 0.01f, "only the corner moves: " + juce::String(most, 4));
     }
 
     void testEmptyRangeOfflineRender()

@@ -8,6 +8,7 @@
 #include "AudioEngine.h"
 #include "ClipCover.h"
 #include "FileStreamVoice.h"
+#include "ZeroCrossing.h"
 #include "../MIDI/InternalSynth.h"
 #include "../Tracks/AudioClip.h"
 #include "../Tracks/MidiClip.h"
@@ -28,25 +29,6 @@ namespace
     Lane* playLane(Track& track)
     {
         return track.getLaneCount() > 0 ? track.getLane(track.getPlayLaneIndex()) : nullptr;
-    }
-
-    // near から range サンプルの間で、波形が 0 をまたぐ位置 (無ければ near)
-    juce::int64 findZeroCrossing(juce::AudioFormatReader* reader, juce::int64 nearSample, juce::int64 range, bool backward)
-    {
-        if (reader == nullptr || range <= 0) return nearSample;
-        const int n = (int) juce::jmin((juce::int64) 512, range);
-        juce::AudioBuffer<float> buf(1, n);
-        buf.clear();
-        const auto start = backward ? juce::jmax((juce::int64) 0, nearSample - range) : nearSample;
-        reader->read(&buf, 0, n, start, true, false);
-
-        const int step = backward ? -1 : 1, first = backward ? n - 1 : 0;
-        for (int i = first + step; i >= 0 && i < n; i += step)
-        {
-            const float prev = buf.getSample(0, i - step), curr = buf.getSample(0, i);
-            if ((prev <= 0.0f && curr > 0.0f) || (prev > 0.0f && curr <= 0.0f)) return start + (backward ? i + 1 : i);
-        }
-        return nearSample;
     }
 }
 
@@ -193,12 +175,10 @@ private:
             const double durA = a.clipEnd - a.clipStart, durB = b.clipEnd - b.clipStart;
             const double length = juce::jmax(0.001, juce::jmin(overlap, durA * 0.5, durB * 0.5));
             double fadeOut = length, fadeIn = length;
-            if (eng.appSettings.zeroCrossingFade && a.reader && b.reader)
+            if (eng.appSettings.zeroCrossingFade)
             {
-                const auto endA = (juce::int64) ((a.fileOffset + durA) * a.fileSampleRate);
-                fadeOut += juce::jmax(0.0, (double) (endA - findZeroCrossing(a.reader.get(), endA, (juce::int64) (length * a.fileSampleRate), true)) / a.fileSampleRate);
-                const auto startB = (juce::int64) (b.fileOffset * b.fileSampleRate);
-                fadeIn  += juce::jmax(0.0, (double) (findZeroCrossing(b.reader.get(), startB, (juce::int64) (length * b.fileSampleRate), false) - startB) / b.fileSampleRate);
+                fadeOut += ZeroCrossing::distance(a.reader.get(), a.fileOffset + durA - length, true);
+                fadeIn  += ZeroCrossing::distance(b.reader.get(), b.fileOffset + length, false);
             }
             a.fadeOutSecs = juce::jmin((float) durA, juce::jmax(a.fadeOutSecs, (float) fadeOut));
             b.fadeInSecs  = juce::jmin((float) durB, juce::jmax(b.fadeInSecs,  (float) fadeIn));

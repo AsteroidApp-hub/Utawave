@@ -3,6 +3,7 @@
 
 // TimelineView の重い編集操作 (結合/無音カット/クロスフェード/分割) (TimelineView_Edit.cpp から分割)。
 
+#include "../Audio/ZeroCrossing.h"
 #include "TimelineView.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
@@ -313,45 +314,6 @@ void TimelineView::showStripSilenceDialog(const ClipRef& ref)
     opts.launchAsync();
 }
 
-// ゼロクロスを検索 (AudioEngine.cpp 内の同名 static 関数と等価)
-static juce::int64 findZeroCrossingLocal(juce::AudioFormatReader* reader,
-                                          juce::int64 nearSample,
-                                          juce::int64 searchRange,
-                                          bool backward)
-{
-    if (reader == nullptr || searchRange <= 0) return nearSample;
-    const int bufSize = (int) juce::jmin((juce::int64) 512, searchRange);
-    juce::AudioBuffer<float> buf(1, bufSize);
-    buf.clear();
-    juce::int64 startSample = backward
-                               ? juce::jmax((juce::int64) 0, nearSample - searchRange)
-                               : nearSample;
-    reader->read(&buf, 0, bufSize, startSample, true, false);
-    if (backward)
-    {
-        float prev = buf.getSample(0, bufSize - 1);
-        for (int i = bufSize - 2; i >= 0; --i)
-        {
-            float curr = buf.getSample(0, i);
-            if ((prev <= 0.0f && curr > 0.0f) || (prev > 0.0f && curr <= 0.0f))
-                return startSample + i + 1;
-            prev = curr;
-        }
-    }
-    else
-    {
-        float prev = buf.getSample(0, 0);
-        for (int i = 1; i < bufSize; ++i)
-        {
-            float curr = buf.getSample(0, i);
-            if ((prev <= 0.0f && curr > 0.0f) || (prev > 0.0f && curr <= 0.0f))
-                return startSample + i;
-            prev = curr;
-        }
-    }
-    return nearSample;
-}
-
 void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
 {
     const bool useSelRange = hasSelectionRange();
@@ -573,27 +535,10 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
                 // 合わせてプチッ音を抑える。フェードを少し延長して角をゼロ交差へ動かす。
                 if (appSettings.zeroCrossingFade)
                 {
-                    auto* rA = op.clipA->getOrCreateReader();
-                    auto* rB = op.clipB->getOrCreateReader();
-                    const double srA = op.clipA->getCachedSampleRate();
-                    const double srB = op.clipB->getCachedSampleRate();
-                    if (rA != nullptr && srA > 0.0)
-                    {
-                        // clipA のフェードアウト開始点 (end - fadeOut) 付近を後方検索
-                        const juce::int64 boundA = (juce::int64)((op.clipA->getFileOffset()
-                                                    + op.clipA->getDuration() - fadeOutA) * srA);
-                        const juce::int64 rangeA = (juce::int64)(srA * 0.011);  // ~11ms (内部で512に制限)
-                        const juce::int64 zcA = findZeroCrossingLocal(rA, boundA, rangeA, true);
-                        fadeOutA += juce::jmax(0.0, (double)(boundA - zcA) / srA);
-                    }
-                    if (rB != nullptr && srB > 0.0)
-                    {
-                        // clipB のフェードイン終了点 (start + fadeIn) 付近を前方検索
-                        const juce::int64 boundB = (juce::int64)((op.clipB->getFileOffset() + fadeInB) * srB);
-                        const juce::int64 rangeB = (juce::int64)(srB * 0.011);
-                        const juce::int64 zcB = findZeroCrossingLocal(rB, boundB, rangeB, false);
-                        fadeInB += juce::jmax(0.0, (double)(zcB - boundB) / srB);
-                    }
+                    // clipA はフェードアウトの始まり、clipB はフェードインの終わりを動かす
+                    fadeOutA += ZeroCrossing::distance(op.clipA->getOrCreateReader(),
+                                                       op.clipA->getFileOffset() + op.clipA->getDuration() - overlap, true);
+                    fadeInB  += ZeroCrossing::distance(op.clipB->getOrCreateReader(), op.clipB->getFileOffset() + overlap, false);
                     fadeOutA = juce::jmin(fadeOutA, op.clipA->getDuration() * 0.5);
                     fadeInB  = juce::jmin(fadeInB,  op.clipB->getDuration() * 0.5);
                 }
