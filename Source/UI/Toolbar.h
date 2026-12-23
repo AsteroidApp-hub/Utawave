@@ -3,12 +3,12 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include "ToolbarIcons.h"
 
 class TransportBar : public juce::Component
 {
 public:
     TransportBar();
-    ~TransportBar() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -22,7 +22,6 @@ public:
     std::function<void()>     onPreferences;   // 歯車ボタン
     std::function<void()>     onImport;        // 読み込み (オーディオ / MIDI を拡張子で判別)
     std::function<void()>     onExport;        // 書き出し
-    std::function<void(bool)> onClipGainChanged;
     std::function<void(int)>    onSnapModeSelected;
     std::function<void(bool)>   onLoopToggle;
     std::function<void(int)>    onCountInChanged;   // 0/1/2/4 小節
@@ -51,6 +50,27 @@ private:
     static juce::String bpmText(double bpm);   // 単位なしのテンポ表示
     void updatePlayButton();
 
+    void add(juce::TextButton& b, const juce::String& text, const juce::String& tooltip, std::function<void()> click);
+    void addTransport();
+    void addTempoAndAudio();
+    void addFileButtons();
+    void addTools();
+    void addGrid();
+    void addRecordingLeadIn();
+    void addDisplays();
+    void openTapTempo();
+
+    // ボタンより先に作り、後で片付ける
+    using Transport = ToolbarIcons::TransportLook;
+    using Switch    = ToolbarIcons::SwitchLook;
+    Transport rewindLook { Transport::Icon::rewind }, stopLook { Transport::Icon::stop },
+              playLook   { Transport::Icon::play },   recordLook { Transport::Icon::record };
+    Switch    loopLook      { Switch::Icon::loop,  juce::Colour(0xff5a8aaa) },
+              clickToolLook { Switch::Icon::arrow, juce::Colour(0xff44aa88) },
+              linkToolLook  { Switch::Icon::chain, juce::Colour(0xff7a5aa5) },
+              rangeToolLook { Switch::Icon::beam,  juce::Colour(0xff5a8aaa) };
+    ToolbarIcons::SmallTextLook smallTextLook;
+
     juce::TextButton rewindBtn;
     juce::TextButton stopBtn;
     juce::TextButton playBtn;
@@ -61,12 +81,11 @@ private:
     juce::TextButton prefsBtn;
     juce::TextButton importBtn;
     juce::TextButton exportBtn;
-    juce::TextButton gainBtn;
     juce::TextButton snapBtn;
     juce::TextButton loopBtn;
     juce::TextButton clickToolBtn;
     juce::TextButton linkToolBtn;
-    juce::TextButton rangeToolBtn;    // グリッドスナップ
+    juce::TextButton rangeToolBtn;
     juce::TextButton countInBtn;
     juce::TextButton preRollBtn;
 

@@ -121,13 +121,6 @@ void MainComponent::connectToolbar()
     toolbar.onImport        = [this] { showImportAnyDialog(); };
     toolbar.onExport        = [this] { showExportDialog(); };
 
-    toolbar.onClipGainChanged = [this](bool v)
-    {
-        if (appSettings.showClipGain != v) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.showClipGain = v;
-        timelineView.setAppSettings(appSettings);
-        timelineView.repaint();
-    };
     toolbar.onSnapModeSelected = [this](int mode)
     {
         if (appSettings.snapMode != (SnapMode) mode) markProjectDirty();   // プロジェクトに保存する設定
