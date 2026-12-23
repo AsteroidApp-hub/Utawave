@@ -14,7 +14,7 @@
 namespace peek
 {
     FLOW_EXPOSE(masterPanel,        MasterPanel MainComponent::*)
-    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(std::vector<int>, int))
+    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(const std::vector<int>&, int))
     FLOW_EXPOSE(getMenuForIndex,    juce::PopupMenu (MainComponent::*)(int, const juce::String&))
     FLOW_EXPOSE(menuItemSelected,   void (MainComponent::*)(int, int))
 

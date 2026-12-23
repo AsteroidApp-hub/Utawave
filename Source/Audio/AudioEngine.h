@@ -358,7 +358,7 @@ public:
         // トラックの INS チェーン (非所有・Track が所有)。取り込み音に vol/pan の前で掛かる。
         // Track 破棄の単一経路 clearPlayback() が空 voice 集合を drain 付きで公開するため、
         // audio thread が破棄済みチェーンを叩くことはない (monitor chain と同じ UAF バリア契約)。
-        // prepare は syncAppCaptureTracks が毎 tick ensureLiveChainPrepared で保証する
+        // prepare は AppTrackCaptures::sync が毎 tick ensureLiveChainPrepared で保証する
         class PluginChain* chain { nullptr };
     };
     using AppCaptureVoices = std::vector<std::shared_ptr<AppCaptureVoice>>;

@@ -18,7 +18,7 @@
 namespace peek
 {
     FLOW_EXPOSE(importAudioFilesAtDrop, void (MainComponent::*)(const juce::Array<juce::File>&, double, int))
-    FLOW_EXPOSE(moveTracksToFolder,     void (MainComponent::*)(std::vector<int>, int))
+    FLOW_EXPOSE(moveTracksToFolder,     void (MainComponent::*)(const std::vector<int>&, int))
     FLOW_EXPOSE(makeChainResolver,      std::function<PluginChain*()> (MainComponent::*)(Track*))
     FLOW_EXPOSE(openPianoRollFor,       void (MainComponent::*)(MidiClip*, Track*))
     FLOW_EXPOSE(masterPanel,            MasterPanel MainComponent::*)

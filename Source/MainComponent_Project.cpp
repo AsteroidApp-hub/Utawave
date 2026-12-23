@@ -420,16 +420,10 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     timelineView.setMarkers(markers);
     timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);  // 保存されるのはルーラー(ループ)範囲
     timelineView.setAppSettings(appSettings);
-    timelineView.setPlayheadPosition(playPosition);
     timelineView.setHorizontalZoom(loadedPpb);  // 保存されていたタイムライン横ズームを復元
     audioEngine.setPosition(playPosition);
     playStartPos = playPosition;   // 停止で戻る位置 (RTZ の基準) も保存位置に合わせる
-    {
-        int bar1 = 1, beat1 = 1;
-        appSettings.barAndBeatAtTime(playPosition, bar1, beat1);
-        toolbar.setTimePosition(playPosition, bar1, beat1);   // 時刻表示も保存位置に
-    }
-    propagatePlayheadToPianoRolls(playPosition);
+    showPlayhead(playPosition);
     audioEngine.setMetronomeBpm(bpm);
     audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
     audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);

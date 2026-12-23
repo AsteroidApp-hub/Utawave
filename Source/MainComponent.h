@@ -8,7 +8,7 @@
 #include "Audio/AudioEngine.h"
 #include "Audio/DeviceWatchdog.h"
 #include "Audio/StreamMirrorOutput.h"
-#include "Audio/AppAudioCapture.h"
+#include "Audio/AppTrackCaptures.h"
 #include "Audio/AudioFileImporter.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "VST/PluginManager.h"
@@ -17,6 +17,7 @@
 #include "Tracks/TrackManager.h"
 #include "Recording/RecordingManager.h"
 #include "Edit/EditActions.h"
+#include "Edit/MusicState.h"
 #include "Project/ProjectManager.h"
 #include "Project/AppPreferences.h"
 #include "Export/ExportDialog.h"
@@ -24,6 +25,7 @@
 #include "UI/TrackHeaderPanel.h"
 #include "UI/TimelineView.h"
 #include "UI/MasterPanel.h"
+#include "UI/PlayheadSmoother.h"
 #include "UI/StatusBar.h"
 #include "UI/PianoRollEditor.h"  // MainComponent::PianoRollWindow が unique_ptr<PianoRollEditor> を保持
 #include "UI/LyricsView.h"       // MainComponent::LyricsWindow が unique_ptr<LyricsView> を保持
@@ -107,11 +109,6 @@ private:
 
     void timerCallback() override;
 
-    void addMidiTrack();   // 空の MIDI トラックを作成 (ハモリ/ガイド打ち込み用)
-    void addFolderTrack(); // フォルダトラック (グループバス) を作成 (環境設定で有効化)
-    // 右クリック「フォルダへ移動 (folderIdx) / フォルダから出す (-1)」(FolderAssignAction で Undo 可)。
-    // 複数選択に対応 (相対順のままフォルダのラン末尾へ / それぞれの元フォルダ直後へ出す)。
-    void moveTracksToFolder(std::vector<int> trackIdxs, int folderIdx);
     // 入力モニター/Rec アーム/モニターリバーブ量をまとめてオーディオエンジンへ反映する。
     void syncInputMonitorStateToEngine();
     // CLICK トラックの Vol/Pan/Mute/Sound/Accent/Rate をメトロノームへ反映し、CLICK ボタンの点灯も
@@ -122,32 +119,42 @@ private:
     // CLICK トラックのフェーダー変更がダイアログにも追従するための経路。引数は
     // (線形ボリューム, パン, 音色 index, アクセント)。SafePointer 越しなので閉じていれば no-op。
     std::function<void(float, float, int, bool)> metronomeDlgPull;
+    // ── 再生と位置 (MainComponent_Transport.cpp) ──
     void togglePlay();
     void stopTransport();
-    // 再生位置を seconds へ移動し、エンジン / ツールバー / タイムライン / ピアノロールを同期する。
-    // (N/B の小節移動、マーカー移動、ルーラークリック等の共通処理)
-    void seekTo(double seconds);
-    // 再生中の遡及キャプチャ (バックグラウンド録音) を破棄して位置 t から取り直す。
-    // 遡及ファイルは「サンプル 0 = キャプチャ開始位置からの連続再生」前提でタイムラインへ
-    // 対応付けるため、シークすると対応が壊れ、その後のパンチイン (Punch From Retro) や
-    // Cmd+Shift+R の確定クリップが移動前の位置基準で置かれてずれる。シーク時に必ず呼ぶ。
+    void haltPlayback();          // 録音や位置はそのままで、再生だけを止める
+    void rewindToStart();
+    void seekTo(double seconds);  // 位置を動かす時は必ずこれ (エンジン・表示・遡及録音をそろえる)
+    void showPlayhead(double seconds);
+    void showTime(double seconds);
     void restartRetrospectiveAt(double t);
-    void startRecording();
-    // takesOnly=true は録音をテイクレーンだけに確定する (Lane 0 に置かない)。
-    // Q リテイクの「テイクを残す」設定 (AppPreferences::retakeKeepsTake) 専用
-    void stopRecording(bool takesOnly = false);
+    void followEdits();
+    void followAra();
+    void showLevels();
+    void followPlayback();
+    int  scrubKeyDirection() const;
+
+    // ── 録音 (MainComponent_Recording.cpp) ──
     void toggleRecord();
-    // リテイク (Q): 録音中のみ、今のテイクを破棄 (設定 ON ならテイクレーンへ確定) して
-    // 録音開始位置 (R 押下位置) へ戻り、すぐ録音をやり直す。
-    // 録音中でなければ何もしない (Q で通常の録音開始はさせない)。
+    void startRecording();
+    void stopRecording(bool takesOnly = false);   // takesOnly = テイクだけに残す (Q で録り直す前のテイク)
     void retakeRecording();
-    // 録音可能 (Rec アーム済み) トラックが無いまま R を押したときの案内。
-    // 空の録音用トラックがあればアームして録音、無ければ追加して録音するか確認する
-    // (オケ等クリップを持つトラックには誤って重ねない)。詳細は MainComponent.cpp。
+    void commitRetrospective();
     void promptRecordingSetup();
-    int  countRecArmedTracks() const;
-    // 録音に使える「空のオーディオトラック」を返す (選択中の空トラック優先 / 無ければ nullptr)。
     Track* findEmptyRecordTrack();
+    std::vector<Track*> armedTracks() const;
+    bool   warnAboutMissingInputs(const std::vector<Track*>& armed);
+    double leadInStart(double recordFrom) const;
+    void   warnAboutRecordingFiles(bool recordingAudio);
+    void   checkAudioHealth();
+    void   reportRecordingProblems(bool recordedAudio);
+    struct LaneBefore { Track* track; int laneIdx; std::vector<ClipState> clips; };
+    std::vector<LaneBefore> lanesBeforeRecording() const;
+    void pushRecordingUndo(const std::vector<LaneBefore>& before, bool joinMidi);
+    void pushLaneUndo(Lane* lane, std::vector<ClipState> before);
+    std::vector<Track*> recordingInto;         // 録音中のトラック (MIDI は含まない)
+    bool lastRecordingWasLoop { false };
+
     void showAudioSettings();
     void showImportDialog();
     void showImportMidiDialog();
@@ -186,6 +193,9 @@ private:
     void showPluginEditorWindow(juce::AudioPluginInstance& plugin);
     void showPluginEditorFailedDialog(const juce::AudioPluginInstance& plugin);
     void closePluginEditorFor(juce::AudioPluginInstance* plugin);
+    // 今の機器の設定でプラグインを作る。作れなければ nullptr (理由は error)
+    std::unique_ptr<juce::AudioPluginInstance> createPlugin(const juce::PluginDescription&, juce::String& error,
+                                                            const juce::MemoryBlock* state = nullptr);
     void removePluginFromTrack(int trackIdx, int slotIdx);
     // D&D: 他トラックからのドロップ。move (copy=false) または copy (copy=true)
     // srcTrack == -1 はマスターを指す
@@ -304,10 +314,9 @@ private:
     bool shuttingDown = false;
 
     DeviceWatchdog deviceWatchdog;
-    void checkAudioHealth();
-    void showRecordingProblemIfAny();
 
     void openPianoRollFor(class MidiClip* clip, class Track* track);
+    void closePianoRollFor(const MidiClip* clip);
     void propagatePlayheadToPianoRolls(double playheadSecs);
     // 開いている全ピアノロールへ自動ページング設定 (appPrefs.midiPagingEnabled) を反映
     void applyMidiPagingToOpenEditors();
@@ -334,8 +343,6 @@ private:
     void installKeyHandling();
     void installMenuBar();
 
-    void refreshTracks();   // トラックの追加/削除/並べ替えの後
-
     // テンポまわりの小さな設定画面 (MainComponent_TempoDialogs.cpp)
     void showMetronomeSettings();
     void showTempoDialog(double clickedTime);
@@ -343,23 +350,8 @@ private:
     // appPrefs.streamMirror* に応じて配信ミラー出力を開始 / 停止する (起動時と環境設定変更時)。
     // showErrors = 開始失敗時にダイアログで知らせるか (環境設定からの操作では true)
     void applyStreamMirrorFromPrefs(bool showErrors);
-    // ── アプリケーショントラック (アプリ音声取り込み) ──
-    // トラック集合とキャプチャ実体 (AppAudioCapture) を突き合わせて開始/停止し、
-    // AppCaptureVoice のパラメータ (Vol×Pan/Mute/Solo/trackIdx) を更新してエンジンへ publish
-    // する。トラック追加/削除/exe 変更/Undo/プロジェクト遷移の全経路を個別フックせず
-    // timerCallback (20Hz) の毎 tick 呼び出しで吸収する (updateLiveMidiTarget と同じ作法。
-    // 構造が不変なら atomic 更新のみで publish しない)。voice は Track* を持たないため、
-    // トラック削除と audio thread の競合 (UAF) は構造的に無い
-    void syncAppCaptureTracks();
-    struct AppTrackCapture
-    {
-        Track* track { nullptr };                       // identity (参照は生存確認後のみ)
-        juce::String exe;
-        std::unique_ptr<class AppAudioCapture> capture;
-        std::shared_ptr<AudioEngine::AppCaptureVoice> voice;
-    };
-    std::vector<AppTrackCapture> appTrackCaptures;      // message thread のみ
-    void addAppCaptureTrack();                          // 「+ トラック追加」メニューから
+    AppTrackCaptures appTrackCaptures;   // アプリケーショントラックの取り込み
+
 
     // ── MIDI キーボード入力 (appPrefs.midiInput*) ──
     // appPrefs.midiInput* に応じて MIDI 入力デバイスを開く / 閉じる (起動時・環境設定変更時・
@@ -405,7 +397,6 @@ private:
     bool beginMidiCapture(double recStart);        // アーム済み MIDI トラックが無ければ false
     // discard=true はテイクを捨てる (Q リテイク)。配置は Rec アーム済みの全 MIDI トラックへ
     bool finalizeMidiRecording(double stopPos, bool discard);
-    void commitRetrospective();
     // ── オーディオインポート ──
     // 変換本体 (ファイル I/O のみ・UI/trackManager に触れない)。バックグラウンドスレッドから
     // 呼ばれる。onProgress は 0..1 の進捗を報告し false で中断する。
@@ -482,89 +473,47 @@ private:
     int srStatusTick { 0 };
 
 
-    // トラックを複製 (右クリックメニュー「トラックを複製」から呼ばれる)。
-    // TrackManager::duplicateTrack でクリップ/設定をコピーし、
-    // この関数でプラグインチェーンをクローンする。
     // ツールバーの GRID 表示を appSettings.snapMode に同期する (ラベル + 点灯)。
     // プロジェクト読込後にも呼ぶ (スナップは効くのに表示が Off のままになるのを防ぐ)
     void syncSnapLabelToSettings();
-    // includeTakeLanes=false (Option 押下複製) なら Lane 0 のみ複製しテイクリストは複製しない。
+
+    // ── トラック (MainComponent_Tracks.cpp) ──
+    void refreshViews();          // トラック欄とタイムラインを出し直す
+    void refreshTracks();         // TrackManager からの知らせ
+    void tracksEdited();          // 画面・再生・未保存の印をまとめて更新する
+    void tracksAddedOrRemoved();
+    bool playLanesChanged();
+    bool trackStillExists(const Track*) const;
+    void selectTracks(const std::vector<Track*>&);
+    int  newTrackInsertAfter() const;
+    void finishAddingTrack(Track*);
+    void addAudioTrack(bool stereo, bool atBottom);
+    void addMidiTrack();
+    void addFolderTrack();
+    void addAppCaptureTrack();
+    void addClickTrack();
     void duplicateTrack(int sourceTrackIdx, bool includeTakeLanes = true);
-    // 「+」ボタンで新規トラックを追加する位置: 選択中トラックがあればその直後 (最大選択 index)、
-    // 無ければ -1 (= 末尾) を返す。
-    int newTrackInsertAfter() const;
-    // トラック追加/複製を Undo 可能にする (t は追加済みであること。最初の perform は no-op)。
-    // newTransaction=false で現在のトランザクションに積む (MIDI インポートのように複数
-    // トラック + テンポ/拍子を 1 回の Undo で戻したい場合)。
-    // 実装は MainComponent_Plugins.cpp — undo 時にプラグインエディタ / ピアノロールを
-    // 閉じるため完全型が必要
-    void pushTrackAddUndo(Track* t, bool newTransaction = true);
-    // トラック並べ替えの Undo を履歴へ積む (並べ替え自体は TrackHeaderPanel が実施済み)。
-    // selected = 移動したトラック群。undo/redo 後に identity で選択を貼り直し選択状態を維持する。
-    void pushTrackReorderUndo(std::vector<Track*> before, std::vector<Track*> after,
-                              std::vector<Track*> selected);
-    // D&D でフォルダ所属が変わった並べ替えの Undo を積む (FolderAssignAction = 並び + 所属を
-    // 1 アクションで往復。適用自体は TrackHeaderPanel::performReorder が実施済み = 初回 perform は冪等)
-    void pushTrackFolderDropUndo(std::vector<Track*> before, std::vector<Track*> after,
-                                 std::vector<Track*> moved,
-                                 std::vector<std::pair<Track*, Track*>> parentBefore,
-                                 Track* afterParent);
-    // トラック削除を Undo 履歴へ積んで実行する (TrackDeleteAction)。延命所有なので Cmd+Z で
-    // 同一インスタンス (プラグイン / クリップ / テイク含む) が元の位置へ復帰する。
-    // newTransaction=false は「フォルダ削除時の子の所属解除」など同一トランザクションに続けて積む用
-    void pushTrackDeleteUndo(std::vector<Track*> tracks, bool newTransaction = true);
+    void copyPlugins(PluginChain& from, PluginChain& to);
+    void releaseTrack(Track*);
+    void pushTrackAddUndo(Track*, bool newTransaction = true);
+    void deleteTracks(const std::vector<int>& indices);
+    std::function<void()> afterMovingTracks(std::vector<Track*> moved);
+    void pushTrackReorderUndo(std::vector<Track*> before, std::vector<Track*> after, std::vector<Track*> moved);
+    void pushTrackFolderDropUndo(std::vector<Track*> before, std::vector<Track*> after, std::vector<Track*> moved,
+                                 const std::vector<std::pair<Track*, Track*>>& parentsBefore, Track* newParent);
+    void moveTracksToFolder(const std::vector<int>& indices, int folderIdx);
+    void applyTrackEditUndoable(Track*, const std::function<void()>& change, bool newTransaction = true);
+    void applyToggleToSelectedTracks(int clickedIdx, bool value, bool solo);
 
-    // 指定 index 群のトラックをまとめて削除する (Undo 可能・プラグイン後処理 + 再生スナップショット更新)。
-    void deleteTracks(std::vector<int> indices);
-
-    // ── 音楽情報 (マーカー / テンポ変更 / 拍子変更 / 曲全体 BPM) の Undo ──
-    // これらは appSettings とルーラーに分散して保持されるが、Undo では値スナップショットを
-    // まとめて差し替える (生ポインタを持たないのでトラック削除等でダングリングしない)。
-    struct MusicState
-    {
-        double initialBpm       { 120.0 };
-        int    meterNumerator   { 4 };
-        int    meterDenominator { 4 };
-        std::vector<BpmChange>   bpmChanges;
-        std::vector<MeterChange> meterChanges;
-        std::vector<Marker>      markers;
-        bool operator==(const MusicState& o) const;
-        bool operator!=(const MusicState& o) const { return !(*this == o); }
-    };
+    // ── テンポ・拍子・マーカーの Undo (MainComponent_TempoDialogs.cpp) ──
     MusicState captureMusicState() const;
-    void       applyMusicState(const MusicState&);
-    void       pushMusicUndo(const MusicState& before);  // after=capture; 差があれば Undo 登録
-    // ルーラー内編集 (マーカー/テンポ/拍子の削除・ドラッグ・色変更) の before/after 3 リストから
-    // Undo を登録する (曲頭 BPM/拍子は変わらないので現在値を使う)。
-    void       pushMusicUndoFromLists(const TimelineRuler::EditLists& before,
-                                      const TimelineRuler::EditLists& after);
+    void applyMusicState(const MusicState&);
+    void pushMusicUndo(const MusicState& before);   // 今の状態と違う時だけ積む
+    void pushMusicUndo(const MusicState& before, const MusicState& after, bool newTransaction = true);
+    void editMusic(const std::function<void(MusicState&)>& change);   // 変えて、反映して、Undo に積む
+    void setSongBpm(double newBpm);
+    void pushMusicUndoFromLists(const TimelineRuler::EditLists& before, const TimelineRuler::EditLists& after);
 
-    // ── トラックのプロパティ (名前 / 色 / 内蔵シンセ設定) の Undo ──
-    // mutate を実行し、その前後の TrackState をスナップショットして Undo 登録する。
-    // Track* は apply 時に trackManager 内の生存を確認してから書き戻す (削除済みなら no-op)。
-    struct TrackState
-    {
-        juce::String name;
-        juce::Colour colour { juce::Colour(0xff3a6ea5) };
-        bool synthEnabled      { false };
-        int  synthWaveform     { 0 };
-        int  octaveShift       { 0 };
-        int  semitoneTranspose { 0 };
-        float volume     { 0.0f };
-        float pan        { 0.0f };
-        float reverbSend { 0.0f };
-        bool  muted  { false };
-        bool  soloed { false };
-        bool operator==(const TrackState& o) const;
-        bool operator!=(const TrackState& o) const { return !(*this == o); }
-    };
-    TrackState captureTrackState(Track*) const;
-    // newTransaction=false は呼び出し側が先に beginNewTransaction() を 1 回呼んだ前提で、
-    // 複数トラックの編集を 1 つの Undo にまとめる一括用 (Shift+Option+S/M 等)。
-    void       applyTrackEditUndoable(Track*, std::function<void()> mutate, bool newTransaction = true);
-    // Shift+Option+クリックの一括ソロ/ミュート: 選択集合 (∪ clickedIdx) を value にそろえて 1 Undo。
-    void       applyToggleToSelectedTracks(int clickedIdx, bool value, bool solo);
-    bool       trackStillExists(Track*) const;
     // ── プラグインチェーン操作の Undo (追加 / 削除 / バイパス / 並べ替え / トラック間移動) ──
     // チェーンは Track* (nullptr=マスター) を apply 時に解決する。削除済みトラックなら no-op。
     // (チェーン変更は onChainChanged で UI が自動更新されるため、onChange は markProjectDirty のみ)
@@ -642,7 +591,6 @@ private:
     int  projectGeneration { 0 };   // 曲を切り替えるたびに進む (時間のかかる処理の途中で切り替わったことを知る)
     // トラックの並び・再生レーン (テイクのソロ) が変わったかを見るための控え (Track*, レーン)
     std::vector<std::pair<const Track*, int>> lastPlayLanes;
-    bool playLanesChanged();
     // 主選択 index の付け直し用に、前回のトラックの並びを控える (比較にだけ使う)
     std::vector<const Track*> lastTrackOrder;
     void applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d);
@@ -745,40 +693,15 @@ private:
     // アイドル時にメーター計算をスキップするためのカウンタ (猶予 tick を数える)
     int    idleMeterTicks { 0 };
 
-    // 再生バー平滑化: 視覚プレイヘッドは VBlankAttachment (onVBlank) でディスプレイの
-    // リフレッシュに同期して更新し、提示時刻タイムスタンプで等速補間する。これにより
-    // タイマー/オーディオブロック境界のジッタ由来のカクツキ (特に横ズーム時) を除去し、
-    // 60/120Hz どちらのパネルでもフレームを無駄にせず最も滑らかに動かす。
-    bool   playheadSmoothActive { false };
-    double smoothedPlayhead     { 0.0 };
-    double lastPlayheadWallSec  { 0.0 };
-    // ループラップの実検出 (onVBlank): レイテンシ補正の「ループ末尾へ巻き戻し表示」は
-    // 実際にラップした直後のレイテンシ窓でだけ行う。位置だけで判定すると、ループ範囲へ
-    // 線形に入った直後 (視覚位置がまだ loopStart 手前) も誤ってループ末尾に表示される
-    double lastRawPlayheadPos   { 0.0 };
-    double lastLoopWrapWallSec  { -1.0e9 };
+    PlayheadSmoother playheadSmoother;
     juce::VBlankAttachment vblankAttachment;
     void   onVBlank (double timestampSec);  // ディスプレイ垂直同期に合わせた再生バー更新
 
     // 再生バーの連続スクラブ ( ; = 進む / − = 戻る、停止中・押している間 等速でヌルヌル)。
     // onVBlank がキー状態を毎フレーム poll し、一定速度で動かす。
     void   updatePlayheadScrub (double timestampSec);
-    bool   scrubActive      { false };
     int    scrubDir         { 0 };       // -1 / 0 / +1
     double lastScrubWallSec { 0.0 };
-
-    // 録音前の Lane 0 + テイクレーン スナップショット (Undo で録音クリップを除去するため)
-    struct PreRecSnapshot
-    {
-        Track* track { nullptr };
-        std::vector<ClipState> lane0Snap;
-        // テイクレーン (lane 1..) の録音前状態。[i] = lane i+1。録音で増えた/変わった
-        // レーンを特定し、ループ録音のテイクを Undo で 1 つずつ戻すために使う
-        std::vector<std::vector<ClipState>> takeLaneSnaps;
-    };
-    std::vector<PreRecSnapshot> preRecSnaps;
-    // 直近の録音がループ録音だったか (停止時の Undo トランザクション分割方式の選択に使う)
-    bool lastRecordingWasLoop { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };

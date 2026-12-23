@@ -37,16 +37,9 @@ TrackHeaderPanel::~TrackHeaderPanel() = default;
 
 // ── トラックの画面を作る / 反映する ─────────────────────────────────
 
-std::vector<Track*> TrackHeaderPanel::currentTracks() const
-{
-    std::vector<Track*> tracks;
-    for (int i = 0; i < trackManager.getTrackCount(); ++i) tracks.push_back(trackManager.getTrack(i));
-    return tracks;
-}
-
 void TrackHeaderPanel::refresh()
 {
-    const auto tracks = currentTracks();
+    const auto tracks = trackManager.getTracks();
     if (tracks == shownTracks && headerViews.size() == tracks.size())
     {
         for (auto& v : headerViews) v->refresh();
@@ -148,7 +141,7 @@ std::unique_ptr<TrackHeaderView> TrackHeaderPanel::makeView(Track& track, int in
 
 void TrackHeaderPanel::refreshRecArmedTracks()
 {
-    if (currentTracks() != shownTracks) { refresh(); return; }
+    if (trackManager.getTracks() != shownTracks) { refresh(); return; }
     for (size_t i = 0; i < shownTracks.size(); ++i)
         if (shownTracks[i]->isRecArmed()) headerViews[i]->refresh();
     resized();   // テイクが増えて高さが変わる
@@ -233,7 +226,7 @@ void TrackHeaderPanel::showInsertMenu(juce::Point<int> screen)
 
 int TrackHeaderPanel::countOpenInserts() const
 {
-    const auto tracks = currentTracks();
+    const auto tracks = trackManager.getTracks();
     return (int) std::count_if(tracks.begin(), tracks.end(), [](auto* t) { return t->isInsertSlotsVisible(); });
 }
 
@@ -241,7 +234,7 @@ void TrackHeaderPanel::setAllInsertSlots(bool show)
 {
     insertsOpen     = show;
     openInsertsNext = trackManager.getTrackCount() == 0;
-    for (auto* t : currentTracks()) t->setInsertSlotsVisible(show);
+    for (auto* t : trackManager.getTracks()) t->setInsertSlotsVisible(show);
     if (!openInsertsNext && onTrackChanged) onTrackChanged();   // 欄の幅が変わる
     resized();
     repaint();
@@ -365,7 +358,7 @@ void TrackHeaderPanel::resized()
     updateInsToggleState();
 
     // 曲を切り替えている間は、画面が古い (もう無い) トラックを指していることがある。直後の refresh() で並べ直す
-    if (currentTracks() != shownTracks || headerViews.size() != shownTracks.size()) return;
+    if (trackManager.getTracks() != shownTracks || headerViews.size() != shownTracks.size()) return;
     int y = rulerH - scrollY;
     for (size_t i = 0; i < headerViews.size(); ++i)
     {

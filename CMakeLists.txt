@@ -141,6 +141,9 @@ target_sources(Utawave PRIVATE
     Source/MainComponent_Project.cpp
     Source/MainComponent_Dialogs.cpp
     Source/MainComponent_Setup.cpp
+    Source/MainComponent_Transport.cpp
+    Source/MainComponent_Recording.cpp
+    Source/MainComponent_Tracks.cpp
     Source/MainComponent_TempoDialogs.cpp
     Source/MainComponent_Preferences.cpp
     Source/MainComponent_DialogsMisc.cpp
@@ -154,6 +157,7 @@ target_sources(Utawave PRIVATE
     Source/Audio/FileStreamVoice.cpp
     Source/Audio/AudioWorkerPool.cpp
     Source/Audio/StreamMirrorOutput.cpp
+    Source/Audio/AppTrackCaptures.cpp
     $<$<PLATFORM_ID:Windows>:Source/Audio/AppAudioCapture_win.cpp>
     $<$<NOT:$<PLATFORM_ID:Windows>>:Source/Audio/AppAudioCapture_stub.cpp>
     Source/Audio/PitchEngine.cpp
@@ -573,6 +577,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/ClipInsertGeometryTests.cpp
         Tests/RulerRangeMathTests.cpp
         Tests/GridSnapMathTests.cpp
+        Tests/PlayheadSmootherTests.cpp
         Tests/SampleRateCheckTests.cpp
         Tests/AudioHealthTests.cpp
         Tests/ClipStretchMathTests.cpp

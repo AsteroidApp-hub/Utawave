@@ -14,7 +14,7 @@ namespace peek
     FLOW_EXPOSE(shortcutsWindow,    std::unique_ptr<juce::DialogWindow> MainComponent::*)
     FLOW_EXPOSE(fileChooser,        std::unique_ptr<juce::FileChooser> MainComponent::*)
     FLOW_EXPOSE(selectedTrackIndex, int MainComponent::*)
-    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(std::vector<int>, int))
+    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(const std::vector<int>&, int))
 }
 
 namespace

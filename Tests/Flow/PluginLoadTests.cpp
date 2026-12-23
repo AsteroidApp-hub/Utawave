@@ -15,7 +15,7 @@ namespace peek
     FLOW_EXPOSE(pendingPluginRestores,        std::vector<ProjectManager::DeferredPlugin> MainComponent::*)
     FLOW_EXPOSE(chainRestoreQuiet,            int MainComponent::*)
     FLOW_EXPOSE(handlePluginDropAcrossTracks, void (MainComponent::*)(int, int, int, int, bool))
-    FLOW_EXPOSE(deleteTracks,                 void (MainComponent::*)(std::vector<int>))
+    FLOW_EXPOSE(deleteTracks,                 void (MainComponent::*)(const std::vector<int>&))
     struct dialogTextTag { using type = juce::String juce::AlertWindow::*; friend type access(dialogTextTag); };
     template struct Expose<dialogTextTag, &juce::AlertWindow::text>;
     FLOW_EXPOSE(duplicateTrack,               void (MainComponent::*)(int, bool))

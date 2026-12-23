@@ -116,13 +116,7 @@ bool MainComponent::keyTransport(const PressedKey& k)
     if (k.exactly(juce::KeyPress::returnKey) || k.exactly('0')
         || k.exactly(juce::KeyPress::numberPad0) || k.exactly(juce::KeyPress::homeKey))
     {
-        stopTransport();
-        audioEngine.rewind();
-        playPosition = 0.0;
-        playStartPos = 0.0;   // RTZ 基準も先頭へ (次の停止で旧位置へ戻さない)
-        toolbar.setTimePosition(0.0, 1, 1);
-        timelineView.setPlayheadPosition(0.0);
-        propagatePlayheadToPianoRolls(0.0);
+        rewindToStart();
         return true;
     }
     return false;

@@ -233,6 +233,13 @@ Track* TrackManager::addAppCaptureTrack(int insertAfter)
     return ptr;
 }
 
+std::vector<Track*> TrackManager::getTracks() const
+{
+    std::vector<Track*> all;
+    for (auto& t : tracks) all.push_back(t.get());
+    return all;
+}
+
 int TrackManager::folderRunEnd(int folderIdx) const
 {
     if (folderIdx < 0 || folderIdx >= (int) tracks.size()) return folderIdx;

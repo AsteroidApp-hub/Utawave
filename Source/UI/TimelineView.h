@@ -307,6 +307,7 @@ public:
     // フォーカスレーンの Solo をトグル（lane 1 以降のみ有効）
     bool toggleFocusLaneSolo();
     TimelineRuler& getRuler() { return ruler; }
+    const TimelineRuler& getRuler() const { return ruler; }
     double snapTimePublic(double secs) const { return snapTime(secs); }
     double snapTimeWithTempoMap(double secs, const std::vector<BpmChange>& changes) const;
 

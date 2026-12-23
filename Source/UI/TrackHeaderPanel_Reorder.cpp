@@ -110,7 +110,7 @@ std::vector<Track*> TrackHeaderPanel::tracksToMove() const
 Track* TrackHeaderPanel::folderAtGap(int dropIndex, const std::vector<Track*>& moving) const
 {
     Track *before = nullptr, *after = nullptr;   // 動かさないトラックのうち、この位置の前と後ろ
-    const auto tracks = currentTracks();
+    const auto tracks = trackManager.getTracks();
     for (int i = 0; i < (int) tracks.size(); ++i)
     {
         auto* t = tracks[(size_t) i];
@@ -145,7 +145,7 @@ void TrackHeaderPanel::performReorder(int dropIndex, Track* intoFolder)
     auto* folder = intoFolder != nullptr ? intoFolder : folderAtGap(dropIndex, moving);
     if (isIn(moving, folder)) folder = nullptr;
 
-    auto before = currentTracks();
+    auto before = trackManager.getTracks();
     moveBefore(dropIndex, moving);
 
     std::vector<std::pair<Track*, Track*>> oldFolders;   // 入っているフォルダが変わったトラック
@@ -158,7 +158,7 @@ void TrackHeaderPanel::performReorder(int dropIndex, Track* intoFolder)
         t->setFolderParent(folder);
     }
     trackManager.normalizeFolderContiguity();   // フォルダの中のトラックは、必ずフォルダのすぐ下に並べる
-    auto after = currentTracks();
+    auto after = trackManager.getTracks();
 
     std::vector<int> moved;
     for (int i = 0; i < (int) after.size(); ++i)

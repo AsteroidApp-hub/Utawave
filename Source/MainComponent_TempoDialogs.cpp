@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// テンポまわりの小さな設定画面 (メトロノーム / BPM / 拍子)
+// テンポ・拍子・マーカーの変更 (Undo できる) と、小さな設定画面 (メトロノーム / BPM / 拍子)
 
 #include "MainComponent.h"
 #include "Localisation.h"
@@ -302,39 +302,21 @@ void MainComponent::showTempoDialog(double clickedTime)
     for (auto& bc : appSettings.bpmChanges)
         if (std::abs(bc.timeSec - clickedTime) < 0.001) { curBpm = bc.bpm; break; }
 
-    bool atSongStart = clickedTime < 0.001;
+    const bool atSongStart = clickedTime < 0.001;
     auto* dlg = new BpmDlg(clickedTime, curBpm, atSongStart);
 
-    auto applyAndRefresh = [this] {
-        std::sort(appSettings.bpmChanges.begin(), appSettings.bpmChanges.end(),
-                  [](const BpmChange& a, const BpmChange& b) { return a.timeSec < b.timeSec; });
-        timelineView.setAppSettings(appSettings);
-        audioEngine.setAppSettings(appSettings);
-    };
-
-    dlg->onInsert = [this, clickedTime, applyAndRefresh](double newBpm) {
+    dlg->onInsert = [this, clickedTime, atSongStart](double newBpm)
+    {
         if (isRecording) { showTempoLockedMessage(); return; }
         if (! (newBpm > 0.0)) return;
-        auto before = captureMusicState();
-        if (clickedTime < 0.001)
+        if (atSongStart) { setSongBpm(newBpm); return; }
+        editMusic([=](MusicState& music)
         {
-            // 曲頭: 全体BPMとして扱う
-            bpm = newBpm;
-            appSettings.initialBpm = newBpm;
-            timelineView.setBpm(bpm);
-            toolbar.setBpm(newBpm);
-            audioEngine.setMetronomeBpm(newBpm);
-        }
-        else
-        {
-            bool replaced = false;
-            for (auto& bc : appSettings.bpmChanges)
-                if (std::abs(bc.timeSec - clickedTime) < 0.001) { bc.bpm = newBpm; replaced = true; break; }
-            if (!replaced) appSettings.bpmChanges.push_back({ clickedTime, newBpm });
-        }
-        applyAndRefresh();
-        markProjectDirty();
-        pushMusicUndo(before);   // テンポ挿入/編集を Undo 対応
+            auto& list = music.bpmChanges;
+            const auto same = std::find_if(list.begin(), list.end(), [=](const BpmChange& c) { return std::abs(c.timeSec - clickedTime) < 0.001; });
+            if (same != list.end()) same->bpm = newBpm;
+            else                    list.push_back({ clickedTime, newBpm });
+        });
     };
     SmallDialog::open(dlg, tr(u8"BPM の設定"));
 }
@@ -350,36 +332,90 @@ void MainComponent::showMeterDialog(int clickedBar)
         if (mc.barIndex == clickedBar - 1) { curN = mc.numerator; curD = mc.denominator; break; }
 
     auto* dlg = new MeterDlg(clickedBar, curN, curD);
-    auto applyAndRefresh = [this] {
-        // 0番目（曲頭）は appSettings.meterNumerator/Denominator が反映する
-        // それ以外は meterChanges を昇順に並べる
-        std::sort(appSettings.meterChanges.begin(), appSettings.meterChanges.end(),
-                  [](const MeterChange& a, const MeterChange& b) { return a.barIndex < b.barIndex; });
-        timelineView.setAppSettings(appSettings);
-        audioEngine.setAppSettings(appSettings);  // 拍子変更をオーディオスレッドへ伝搬
-        audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
-    };
-    dlg->onInsert = [this, applyAndRefresh](int bar, int n, int d) {
+    dlg->onInsert = [this](int bar, int n, int d)
+    {
         if (isRecording) { showTempoLockedMessage(); return; }
         if (n < 1 || d < 1) return;
-        auto before = captureMusicState();
-        int barIdx = juce::jmax(0, bar - 1);
-        if (barIdx == 0)
+        editMusic([=](MusicState& music)
         {
-            appSettings.meterNumerator   = n;
-            appSettings.meterDenominator = d;
-        }
-        else
-        {
-            bool replaced = false;
-            for (auto& mc : appSettings.meterChanges)
-                if (mc.barIndex == barIdx) { mc.numerator = n; mc.denominator = d; replaced = true; break; }
-            if (!replaced)
-                appSettings.meterChanges.push_back({ barIdx, n, d });
-        }
-        applyAndRefresh();
-        markProjectDirty();
-        pushMusicUndo(before);   // 拍子挿入/編集を Undo 対応
+            const int index = bar - 1;
+            if (index <= 0) { music.meterNumerator = n; music.meterDenominator = d; return; }   // 曲の頭
+            auto& list = music.meterChanges;
+            const auto same = std::find_if(list.begin(), list.end(), [=](const MeterChange& c) { return c.barIndex == index; });
+            if (same != list.end()) *same = { index, n, d };
+            else                    list.push_back({ index, n, d });
+        });
     };
     SmallDialog::open(dlg, tr(u8"拍子の設定"));
+}
+
+// ── 変更と Undo ─────────────────────────────────────────────────────
+
+MusicState MainComponent::captureMusicState() const
+{
+    return MusicState::of(appSettings, timelineView.getMarkers());
+}
+
+void MainComponent::applyMusicState(const MusicState& music)
+{
+    music.writeTo(appSettings);
+    bpm = music.initialBpm;
+    toolbar.setBpm(bpm);
+    timelineView.setBpm(bpm);
+    timelineView.setMarkers(music.markers);
+    timelineView.setAppSettings(appSettings);
+    audioEngine.setMetronomeBpm(bpm);
+    audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
+    audioEngine.setAppSettings(appSettings);
+    if (! isPlaying) showTime(playPosition);   // 止まっていても、同じ秒の小節番号が変わる
+    markProjectDirty();
+    timelineView.repaint();   // refresh() だと、追加したばかりのマーカーの名前の入力欄が閉じることがある
+}
+
+void MainComponent::pushMusicUndo(const MusicState& before, const MusicState& after, bool newTransaction)
+{
+    if (before == after) return;
+    if (newTransaction) undoManager.beginNewTransaction();
+    undoManager.perform(new EditActions::SnapshotAction<MusicState>(before, after, [this](const MusicState& music) { applyMusicState(music); }));
+}
+
+void MainComponent::pushMusicUndo(const MusicState& before)
+{
+    pushMusicUndo(before, captureMusicState());
+}
+
+// ルーラーでのドラッグ・削除など。ルーラーの側で反映は済んでいる (曲の頭のテンポと拍子は変わらない)
+void MainComponent::pushMusicUndoFromLists(const TimelineRuler::EditLists& before, const TimelineRuler::EditLists& after)
+{
+    const auto with = [music = captureMusicState()](const TimelineRuler::EditLists& lists)
+    {
+        auto changed = music;
+        changed.bpmChanges   = lists.bpmChanges;
+        changed.meterChanges = lists.meterChanges;
+        changed.markers      = lists.markers;
+        return changed;
+    };
+    pushMusicUndo(with(before), with(after));
+}
+
+void MainComponent::editMusic(const std::function<void(MusicState&)>& change)
+{
+    const auto before = captureMusicState();
+    auto after = before;
+    change(after);
+    std::sort(after.bpmChanges.begin(), after.bpmChanges.end(), [](const BpmChange& a, const BpmChange& b) { return a.timeSec < b.timeSec; });
+    std::sort(after.meterChanges.begin(), after.meterChanges.end(), [](const MeterChange& a, const MeterChange& b) { return a.barIndex < b.barIndex; });
+    pushMusicUndo(before, after);
+}
+
+// 曲の頭のテンポ (ツールバーの数字 / タップ / テンポの検出)
+void MainComponent::setSongBpm(double newBpm)
+{
+    if (isRecording)
+    {
+        toolbar.setBpm(bpm);   // 入力した数字を元へ戻す
+        showTempoLockedMessage();
+        return;
+    }
+    editMusic([newBpm](MusicState& music) { music.initialBpm = newBpm; });
 }

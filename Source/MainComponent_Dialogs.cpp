@@ -322,7 +322,7 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
                           : audioEngine.getCurrentPositionSeconds();
 
         // インポート全体 (トラック追加 + テンポ/拍子/マーカー) を 1 つの Undo に束ねる
-        const MusicState beforeMusic = captureMusicState();
+        const auto musicBefore = captureMusicState();
         undoManager.beginNewTransaction();
 
         for (int trackIdx : r.selectedTrackIndices)
@@ -350,18 +350,16 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
             pushTrackAddUndo(track, /*newTransaction=*/false);
         }
 
+        auto musicAfter = musicBefore;
         if (r.importTempoMeter && isRecording)
             showTempoLockedMessage();   // 録音中はテンポ/拍子を変えない (ノートだけ取り込む)
         else if (r.importTempoMeter)
         {
             // 途中変化も含めて取り込む (純関数・MidiIoTests が検証)。再生位置に置く時は
             // ノートと同じだけテンポ/拍子の変化もずらす (曲頭基準のままだとノートと合わない)
-            MidiImporter::applyTempoMeterToSettingsAt(*sharedResult, appSettings, placeAt);
-            bpm = appSettings.initialBpm;
-            toolbar.setBpm(bpm);
-            timelineView.setBpm(bpm);
-            audioEngine.setMetronomeBpm(bpm);
-            audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
+            auto withTempo = appSettings;
+            MidiImporter::applyTempoMeterToSettingsAt(*sharedResult, withTempo, placeAt);
+            musicAfter = MusicState::of(withTempo, musicBefore.markers);
         }
         // 取り込んだマーカーは位置をそのまま保つ (GRID へスナップしない)。名前の入力欄も開かない
         // (手動追加用の addMarkerAtTime はスナップして 1 つごとに入力欄を開くため使わない)
@@ -370,20 +368,10 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
             auto shifted = sharedResult->markers;   // マーカーもノートと同じだけずらす
             for (auto& mk : shifted) mk.first += placeAt;
             timelineView.addMarkersNoEdit(shifted);
+            musicAfter.markers = timelineView.getMarkers();
         }
 
-        // テンポ/拍子/マーカーの変化を同じトランザクションへ積む。SnapshotAction の
-        // perform() が applyMusicState(after) を呼び、bpmChanges / meterChanges を
-        // timelineView (ルーラー/グリッド) と audioEngine (メトロノーム経路) へ伝搬する。
-        // 旧実装は appSettings へ代入するだけで伝搬を忘れており、途中の拍子/テンポ変更が
-        // 「保存して開き直すまで表示に反映されない」バグがあった
-        {
-            const MusicState afterMusic = captureMusicState();
-            if (!(beforeMusic == afterMusic))
-                undoManager.perform(new EditActions::SnapshotAction<MusicState>(
-                    beforeMusic, afterMusic,
-                    [this](const MusicState& s) { applyMusicState(s); }));
-        }
+        pushMusicUndo(musicBefore, musicAfter, /*newTransaction*/ false);
 
         trackHeaderPanel.refresh();
         timelineView.refresh();

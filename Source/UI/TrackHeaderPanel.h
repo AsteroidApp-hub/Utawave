@@ -91,7 +91,6 @@ private:
         bool active { false };
     };
 
-    std::vector<Track*> currentTracks() const;
     std::unique_ptr<TrackHeaderView> makeView(Track&, int index);
     void keepSelection(const std::vector<Track*>& tracks);   // 番号がずれた時に、同じトラックを選んだままにする
     void sendLevels(TrackHeaderView&, int index, const std::function<float(int)>& peakOf, const std::function<float(int)>& vuOf);

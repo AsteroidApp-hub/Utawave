@@ -48,8 +48,7 @@ MainComponent::~MainComponent()
     removeKeyListener(this);
     if (isRecording) stopRecording();
     // アプリケーショントラックのキャプチャを先に止める (voice 解除 → キャプチャスレッド join)
-    audioEngine.setAppCaptureVoices(nullptr);
-    appTrackCaptures.clear();
+    appTrackCaptures.stop(audioEngine);
     // 配信ミラーを先に止める (ミラーデバイス停止 + エンジンからリング登録解除の drain)
     streamMirror.stop(audioEngine);
     audioEngine.shutdown();
@@ -123,126 +122,17 @@ void MainComponent::closePluginEditorFor(juce::AudioPluginInstance* plugin)
             pluginEditorWindows.remove(i);   // OwnedArray が delete してくれる
 }
 
-// ── トラック追加 / 複製の Undo (TrackAddAction) ──────────────────────
-// t は追加済みであること (最初の perform は no-op)。undo は Track を破棄せずアクションが
-// 所有して延命するため、redo で同一インスタンス (プラグイン/クリップ含む) が復帰する。
-// この実装が本ファイルにあるのは、undo 時に閉じる PluginEditorWindow / PianoRollWindow の
-// 完全型が必要なため (ヘッダの宣言コメント参照)。
-void MainComponent::pushTrackAddUndo(Track* t, bool newTransaction)
+std::unique_ptr<juce::AudioPluginInstance> MainComponent::createPlugin(const juce::PluginDescription& description, juce::String& error,
+                                                                      const juce::MemoryBlock* state)
 {
-    if (!t) return;
-    if (newTransaction)
-        undoManager.beginNewTransaction();
-    undoManager.perform(new EditActions::TrackAddAction(
-        trackManager, t,
-        /*willRemove*/ [this](Track* tr)
-        {
-            if (!tr) return;
-            recordingMgr.trackWillBeRemoved(tr);   // 遡及録音の対象なら取りやめる
-            // 開いているプラグインエディタを閉じる (deleteTracks と同じ手順)
-            auto& chain = tr->getPluginChain();
-            for (int i = 0; i < chain.getNumPlugins(); ++i)
-                closePluginEditorFor(chain.getPlugin(i));
-            // このトラックの MIDI クリップを開いているピアノロールも閉じる (dangling 防止)
-            for (int wi = pianoRollWindows.size(); --wi >= 0;)
-            {
-                auto* w = pianoRollWindows[wi];
-                if (!w) continue;
-                for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
-                    if (w->getClip() == tr->getMidiClip(ci))
-                    {
-                        pianoRollWindows.remove(wi);
-                        break;
-                    }
-            }
-            // Track* / AudioClip* の参照を再生スナップショットから切る (UAF バリア)
-            audioEngine.clearPlayback();
-        },
-        /*onChange*/ [this]
-        {
-            // 消えた / 戻った index を参照しないよう選択をリセット (deleteTracks と同じ)
-            selectedTrackIndex = -1;
-            trackHeaderPanel.clearTrackSelection();
-            trackHeaderPanel.refresh();
-            timelineView.refresh();
-            scheduleWaveformRefresh();
-            audioEngine.invalidatePlayback();
-            if (trackHeaderPanel.onTrackChanged) trackHeaderPanel.onTrackChanged();
-            markProjectDirty();
-        }));
+    const double sampleRate = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
+    return pluginManager.createInstance(description, sampleRate, 512, error, state);
 }
 
-void MainComponent::pushTrackDeleteUndo(std::vector<Track*> tracks, bool newTransaction)
+void MainComponent::closePianoRollFor(const MidiClip* clip)
 {
-    if (tracks.empty()) return;
-    if (newTransaction)
-        undoManager.beginNewTransaction();
-    undoManager.perform(new EditActions::TrackDeleteAction(
-        trackManager, std::move(tracks),
-        /*willRemove*/ [this](Track* tr)
-        {
-            if (!tr) return;
-            recordingMgr.trackWillBeRemoved(tr);   // 遡及録音の対象なら取りやめる
-            // 開いているプラグインエディタを閉じる (pushTrackAddUndo / deleteTracks と同じ手順)
-            auto& chain = tr->getPluginChain();
-            for (int i = 0; i < chain.getNumPlugins(); ++i)
-                closePluginEditorFor(chain.getPlugin(i));
-            // このトラックの MIDI クリップを開いているピアノロールも閉じる (dangling 防止)
-            for (int wi = pianoRollWindows.size(); --wi >= 0;)
-            {
-                auto* w = pianoRollWindows[wi];
-                if (!w) continue;
-                for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
-                    if (w->getClip() == tr->getMidiClip(ci))
-                    {
-                        pianoRollWindows.remove(wi);
-                        break;
-                    }
-            }
-            // Track* / AudioClip* の参照を再生スナップショットから切る (UAF バリア)
-            audioEngine.clearPlayback();
-        },
-        /*onChange*/ [this]
-        {
-            // 削除 / 復元のたびに選択をリセットし UI と再生スナップショットを更新する
-            selectedTrackIndex = -1;
-            trackHeaderPanel.clearTrackSelection();
-            trackHeaderPanel.refresh();
-            timelineView.refresh();
-            scheduleWaveformRefresh();
-            audioEngine.invalidatePlayback();
-            if (trackHeaderPanel.onTrackChanged) trackHeaderPanel.onTrackChanged();
-            markProjectDirty();
-        }));
-}
-
-void MainComponent::pushTrackReorderUndo(std::vector<Track*> before, std::vector<Track*> after,
-                                         std::vector<Track*> selected)
-{
-    undoManager.beginNewTransaction();
-    undoManager.perform(new EditActions::TrackReorderAction(
-        trackManager, std::move(before), std::move(after),
-        /*onChange*/ [this, selected = std::move(selected)]
-        {
-            // undo / redo で順序が変わったときの UI 同期。reorderTo が onChanged
-            // (= refreshTracks) を発火しパネル/タイムラインは追従する。
-            trackHeaderPanel.refresh();
-            timelineView.refresh();
-            audioEngine.invalidatePlayback();
-            if (trackHeaderPanel.onTrackChanged) trackHeaderPanel.onTrackChanged();
-            // 移動したトラックを identity で選び直して選択状態を維持する。
-            // (順序が変わると index がずれるので Track* → 現在 index へ解決し直す。
-            //  Undo 非対応の削除で消えたトラックは indexOf<0 でスキップ = 安全)。
-            std::vector<int> idx;
-            for (auto* t : selected)
-            {
-                const int i = trackManager.indexOf(t);
-                if (i >= 0) idx.push_back(i);
-            }
-            selectedTrackIndex = idx.empty() ? -1 : idx.front();
-            trackHeaderPanel.setSelectedTracks(idx);
-            markProjectDirty();
-        }));
+    for (int i = pianoRollWindows.size(); --i >= 0;)
+        if (pianoRollWindows[i]->getClip() == clip) pianoRollWindows.remove(i);
 }
 
 // ── PianoRollWindow 実装 ─────────────────────────────────────────────

@@ -448,7 +448,7 @@ void AudioEngine::clearPlayback()
     publishMonConfig(std::make_shared<MonitorConfig>(), /*drain=*/ true);
 
     // アプリケーショントラックの voice 集合も空にして drain する (voice の chain = Track 所有の
-    // UAF バリア)。voice/リング自体は MainComponent が所有し続け、次の syncAppCaptureTracks
+    // UAF バリア)。voice/リング自体は MainComponent が所有し続け、次の AppTrackCaptures::sync
     // tick が現存トラックから再公開する (その間の取り込み音は ~50ms 途切れるだけ)
     publishAppCaptureVoices(nullptr);
     waitUntilUnused(retiredAppCapVoices);

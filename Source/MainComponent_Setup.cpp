@@ -110,12 +110,7 @@ void MainComponent::connectToolbar()
     toolbar.onPlay          = [this] { togglePlay(); };
     toolbar.onStop          = [this] { stopTransport(); };
     toolbar.onRecord        = [this] { toggleRecord(); };
-    toolbar.onRewind        = [this] { stopTransport(); audioEngine.rewind();
-                                       playPosition = 0.0;
-                                       playStartPos = 0.0;   // RTZ 基準も先頭へ (次の停止で旧位置へ戻さない)
-                                       toolbar.setTimePosition(0.0, 1, 1);
-                                       timelineView.setPlayheadPosition(0.0);
-                                       propagatePlayheadToPianoRolls(0.0); };
+    toolbar.onRewind        = [this] { rewindToStart(); };
     toolbar.onAudioSettings = [this] { showAudioSettings(); };
     toolbar.onPreferences   = [this] { showPreferences(); };
     toolbar.onImport        = [this] { showImportAnyDialog(); };
@@ -148,20 +143,7 @@ void MainComponent::connectToolbar()
         toolbar.setToolMode(mode);
     };
 
-    toolbar.onBpmChanged = [this](double newBpm)
-    {
-        // 録音中はテンポを変えない (ユーザー決定 2026-12)。編集欄/タップの表示を元へ戻す
-        if (isRecording) { toolbar.setBpm(bpm); showTempoLockedMessage(); return; }
-        auto before = captureMusicState();
-        bpm = newBpm;
-        appSettings.initialBpm = newBpm;
-        timelineView.setBpm(bpm);
-        timelineView.setAppSettings(appSettings);
-        audioEngine.setMetronomeBpm(bpm);
-        audioEngine.setAppSettings(appSettings);
-        markProjectDirty();
-        pushMusicUndo(before);   // BPM ラベル編集 / タップテンポを Undo 対応
-    };
+    toolbar.onBpmChanged = [this](double newBpm) { setSongBpm(newBpm); };
 
     toolbar.onMetronomeToggle = [this](bool on)
     {
@@ -202,40 +184,12 @@ void MainComponent::connectToolbar()
     toolbar.onMetronomeSettings = [this] { showMetronomeSettings(); };
 }
 
-// トラックの追加/削除/並べ替えの後
-void MainComponent::refreshTracks()
-{
-    // 主選択 (インポート先・Shift+M 等のキー操作の対象) は index で持つので、トラックの
-    // 途中追加や並べ替えでずれた分を同じトラックへ付け直す (消えたトラックなら -1)
-    {
-        const Track* sel = (selectedTrackIndex >= 0 && selectedTrackIndex < (int) lastTrackOrder.size())
-                               ? lastTrackOrder[(size_t) selectedTrackIndex] : nullptr;
-        lastTrackOrder.clear();
-        for (int i = 0; i < trackManager.getTrackCount(); ++i)
-            lastTrackOrder.push_back(trackManager.getTrack(i));
-        if (sel != nullptr)
-            selectedTrackIndex = trackManager.indexOf(sel);
-    }
-    trackHeaderPanel.refresh();
-    timelineView.refresh();
-    statusBar.setTrackCount(trackManager.getTrackCount());
-    // トラックの追加 (途中への挿入)・並べ替えで index がずれたら再生の準備をやり直す。
-    // 再生の準備はトラックを index で持つため、ずれたままだとメーターや MIDI キーボードの
-    // 出力先が別トラックになる
-    if (playLanesChanged())
-        audioEngine.invalidatePlayback();
-}
-
 // 左のトラック欄
 void MainComponent::connectTrackHeader()
 {
     trackManager.onChanged = [this] { refreshTracks(); };
 
-    trackHeaderPanel.onAddTrackWithMode    = [this](bool stereo, bool appendAtBottom) {
-        const int insertAfter = appendAtBottom ? -1 : newTrackInsertAfter();
-        pushTrackAddUndo(trackManager.addTrack({}, stereo, insertAfter));
-        markProjectDirty();
-    };
+    trackHeaderPanel.onAddTrackWithMode    = [this](bool stereo, bool atBottom) { addAudioTrack(stereo, atBottom); };
     trackHeaderPanel.onAddMidiTrack        = [this] { addMidiTrack(); };
     // フォルダトラック: 環境設定「フォルダトラックを追加できるようにする」ON の時だけメニューに出る
     trackHeaderPanel.folderTracksEnabled   = [this] { return appPrefs.enableFolderTracks; };
@@ -251,27 +205,7 @@ void MainComponent::connectTrackHeader()
     {
         moveTracksToFolder(trackIdxs, folderIdx);
     };
-    trackHeaderPanel.onAddClickTrack       = [this] {
-        if (auto* t = trackManager.addClickTrack())
-        {
-            // 既存のメトロノーム音色/アクセントは引き継ぎ、音量は -7 dB を既定にする
-            // (生成直後から大きすぎないように。フェーダー (dB) で以後調整できる)。
-            t->setClickSound(audioEngine.getMetronomeSound());
-            t->setClickAccent(audioEngine.getMetronomeAccent());
-            t->setVolume(-7.0f);
-            t->setPan(audioEngine.getMetronomePan());
-            pushTrackAddUndo(t);
-            // ヘッダビューは addClickTrack の onChanged で既定値のまま作られるため、
-            // 後から設定した Vol(-7)/Pan/音色を反映するには refresh が要る (MIDI トラックと
-            // 同じ「追加直後だけ Vol 表示が 0 dB」不具合の予防)
-            trackHeaderPanel.refresh();
-        }
-        // CLICK トラックを追加したら -7dB をエンジンへ反映し、追加直後から鳴る状態にする
-        // (CLICK ボタンの点灯も syncClickTrackToEngine 内で同期される)。
-        syncClickTrackToEngine();
-        audioEngine.preparePlayback(trackManager);
-        markProjectDirty();
-    };
+    trackHeaderPanel.onAddClickTrack       = [this] { addClickTrack(); };
     trackHeaderPanel.onTrackSelected = [this](int idx)
     {
         // 主選択 index のみ更新する (インポート先トラック等で使う)。
@@ -434,15 +368,7 @@ void MainComponent::connectTimeline()
     };
 
     // MIDI クリップ破棄前 (分割等) に、そのクリップを参照しているピアノロールを閉じる
-    timelineView.onMidiClipWillBeRemoved = [this](MidiClip* mc)
-    {
-        for (int i = pianoRollWindows.size(); --i >= 0;)
-            if (auto* w = pianoRollWindows[i]; w && w->getClip() == mc)
-            {
-                pianoRollWindows.remove(i);  // OwnedArray が delete → ウィンドウを閉じる
-                break;
-            }
-    };
+    timelineView.onMidiClipWillBeRemoved = [this](MidiClip* clip) { closePianoRollFor(clip); };
     // タイムライン側の編集 (クォンタイズ等) でシーケンス内容が書き換わったら、開いている
     // ピアノロールのノート配列を再構築する (undo/redo の外部 reload と同じ経路)
     timelineView.onMidiClipContentChanged = [this](MidiClip* mc)
@@ -469,20 +395,7 @@ void MainComponent::connectTimeline()
         importMidiFromFile(src, dropTime);
     };
 
-    timelineView.onApplyDetectedBpm = [this](double newBpm)
-    {
-        if (isRecording) { showTempoLockedMessage(); return; }
-        auto before = captureMusicState();
-        bpm = newBpm;
-        appSettings.initialBpm = newBpm;
-        toolbar.setBpm(bpm);
-        timelineView.setBpm(bpm);
-        timelineView.setAppSettings(appSettings);
-        audioEngine.setMetronomeBpm(bpm);
-        audioEngine.setAppSettings(appSettings);
-        markProjectDirty();
-        pushMusicUndo(before);   // テンポ検出の適用を Undo 対応
-    };
+    timelineView.onApplyDetectedBpm = [this](double newBpm) { setSongBpm(newBpm); };
 
     timelineView.onSetSelectionRange = [this](double s, double e)
     {
@@ -639,12 +552,7 @@ void MainComponent::connectRuler()
         applyLoopRange();
         toolbar.setLoopActive(false);   // LOOP ボタンが点いたまま残らないように
     };
-    ruler.onClearMarkers = [this]
-    {
-        auto before = captureMusicState();
-        timelineView.setMarkers({});
-        pushMusicUndo(before);
-    };
+    ruler.onClearMarkers = [this] { editMusic([](MusicState& music) { music.markers.clear(); }); };
 
     ruler.onSnapTimeForBpm = [this](double t, const std::vector<BpmChange>& changes)
     { return timelineView.snapTimeWithTempoMap(t, changes); };
