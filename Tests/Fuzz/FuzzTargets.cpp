@@ -15,6 +15,7 @@
 
 #include "../../Source/Audio/AudioEngine.h"
 #include "../../Source/Audio/AudioFileImporter.h"
+#include "../../Source/Audio/RawWav.h"
 #include "../../Source/Audio/builtin/BuiltInEffect.h"
 #include "../../Source/Audio/builtin/BuiltInFactory.h"
 #include "../../Source/Export/Mp3EncoderWriter.h"
@@ -294,14 +295,12 @@ void runWav(const uint8_t* data, size_t size)
     auto src = workDir().getChildFile("fuzz.wav");
     writeBytes(src, data, size);
 
-    auto info = AudioFileImporter::peekWavFormat(src);
-    (void) info;
-    juce::String err;
-    if (AudioFileImporter::needsHighBitTranscode(src))
-        AudioFileImporter::transcodeHighBitWavToFloat(src, workDir().getChildFile("t64.wav"), err);
+    FileJob job;
+    if (RawWav::readHeader(src).needsRewrite())
+        RawWav::rewrite(src, workDir().getChildFile("t64.wav"), job);
 
     AudioFileImporter imp(formats());
-    imp.copyStrippingMetadata(src, workDir().getChildFile("stripped.wav"), err);
+    imp.copyStrippingMetadata(src, workDir().getChildFile("stripped.wav"), job);
     decodeLikePlayback(src);
     importLikeApp(src);
 }

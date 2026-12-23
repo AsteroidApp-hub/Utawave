@@ -88,9 +88,9 @@ AudioImport::Outcome AudioImport::placeInFolder(const juce::File& converted, boo
     bool copied = false;
     if (! temporary && settings.stripMetadata && converted.hasFileExtension("wav"))
     {
-        juce::String why;
-        copied = importer.copyStrippingMetadata(converted, dest, why, part(progress, 0.7, 0.9));
-        if (why == "cancelled") return Outcome::cancelled;
+        FileJob job { part(progress, 0.7, 0.9) };
+        copied = importer.copyStrippingMetadata(converted, dest, job);
+        if (job.cancelled) return Outcome::cancelled;
     }
     if (copied || converted.copyFileTo(dest)) { placed = dest; return Outcome::done; }
 

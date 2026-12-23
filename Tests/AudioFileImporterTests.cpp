@@ -12,7 +12,7 @@
 //   importFile:
 //     ・SR 一致は元ファイルへ短絡 (コピーなし) / 44.1k→48k は wasResampled=true・尺/SR/ch を保つ
 //     ・欠損ファイルは success=false
-//   圧縮フォーマットのデコード変換 (needsDecodeTranscode / transcodeToWavFloat):
+//   圧縮フォーマットのデコード変換 (needsDecodeTranscode / decodeToWav):
 //     ・MP3/FLAC 等は SR 一致でも 32bit float WAV へ変換して返す (wasResampled=true)。
 //       OS デコーダのシークが sample-accurate でなく再生ズレになるため (「オケが滑る」報告)
 //     ・FLAC はロスレスなのでサンプル一致 / MP3 は周波数・振幅・尺で検証 (lossy)
@@ -27,6 +27,8 @@
 #include <cmath>
 #include <cstring>
 #include "../Source/Audio/AudioFileImporter.h"
+#include "../Source/Audio/RawWav.h"
+#include "../Source/Audio/WavFileWriter.h"
 #include "../Source/Audio/AudioImport.h"
 #include "../Source/Audio/LufsMeter.h"
 #include "../Source/Export/Mp3EncoderWriter.h"
@@ -35,7 +37,7 @@ namespace
 {
 // 常に read 失敗を返す AudioFormatReader (破損 / 途中でエラーを返す OS デコーダの模擬)。
 // createReaderFor は成功し lengthInSamples>0 を報告するが read が false = 1 サンプルも
-// デコードできない状況を決定論的に作る (transcodeToWavFloat の pos<=0 ガードの回帰テスト。
+// デコードできない状況を決定論的に作る (decodeToWav の pos<=0 ガードの回帰テスト。
 // 実ファイルの破損はコーデック依存で挙動が不安定なため、専用フォーマットで再現する)。
 struct FailingAudioReader : public juce::AudioFormatReader
 {
@@ -258,6 +260,8 @@ public:
         testDecodeTranscodeErrorPaths(fmt);
         testImplausibleHeaderLength(fmt);
         testWavDeclaredLengthRepair(fmt);
+        testRawWavFormats(fmt);
+        testWavFileWriter(fmt);
         testStripCopyProgressAndCancel(fmt);
         testRepairThenResample(fmt);
 
@@ -291,10 +295,10 @@ public:
         expect(before.meta.containsKey("IART"), "source carries LIST-INFO artist");
 
         AudioFileImporter importer(fmt);
-        juce::String err;
+        FileJob job;
         auto dst = dir.getChildFile("meta_dst.wav");
-        const bool okStrip = importer.copyStrippingMetadata(src, dst, err);
-        expect(okStrip, ("copyStrippingMetadata succeeds: " + err).toRawUTF8());
+        const bool okStrip = importer.copyStrippingMetadata(src, dst, job);
+        expect(okStrip, ("copyStrippingMetadata succeeds: " + job.error).toRawUTF8());
 
         auto after = readBack(fmt, dst);
         expect(after.ok, "stripped file readable");
@@ -327,9 +331,9 @@ public:
         // 24bit モノ
         auto src = writeWavInt("fmt24_src.wav", 44100.0, 1, 24, 0.5, meta);
         AudioFileImporter importer(fmt);
-        juce::String err;
+        FileJob job;
         auto dst = dir.getChildFile("fmt24_dst.wav");
-        expect(importer.copyStrippingMetadata(src, dst, err), "strip ok (24bit mono)");
+        expect(importer.copyStrippingMetadata(src, dst, job), "strip ok (24bit mono)");
 
         auto a = readBack(fmt, src);
         auto b = readBack(fmt, dst);
@@ -353,7 +357,7 @@ public:
         meta2.set("tempo", "90");
         auto srcS = writeWavInt("fmt16_src.wav", 48000.0, 2, 16, 0.3, meta2);
         auto dstS = dir.getChildFile("fmt16_dst.wav");
-        expect(importer.copyStrippingMetadata(srcS, dstS, err), "strip ok (16bit stereo)");
+        expect(importer.copyStrippingMetadata(srcS, dstS, job), "strip ok (16bit stereo)");
         auto bs = readBack(fmt, dstS);
         expect(bs.ok && bs.bits == 16 && bs.channels == 2,
                "16bit stereo format preserved");
@@ -364,16 +368,16 @@ public:
     {
         beginTest("copyStrippingMetadata: non-WAV and missing source return false");
         AudioFileImporter importer(fmt);
-        juce::String err;
+        FileJob job;
 
         auto notWav = dir.getChildFile("x.aiff");
         notWav.replaceWithText("not really aiff");   // existsAsFile, but extension != wav
-        expect(!importer.copyStrippingMetadata(notWav, dir.getChildFile("o1.wav"), err),
+        expect(!importer.copyStrippingMetadata(notWav, dir.getChildFile("o1.wav"), job),
                "non-WAV source returns false");
-        expect(err.isNotEmpty(), "error message set for non-WAV");
+        expect(job.error.isNotEmpty(), "error message set for non-WAV");
 
         expect(!importer.copyStrippingMetadata(dir.getChildFile("nope.wav"),
-                                               dir.getChildFile("o2.wav"), err),
+                                               dir.getChildFile("o2.wav"), job),
                "missing source returns false");
     }
 
@@ -466,7 +470,7 @@ public:
         expect(src64.existsAsFile(), "64-bit float source written");
 
         // peekWavFormat: ヘッダを正しく読む
-        auto info = AudioFileImporter::peekWavFormat(src64);
+        auto info = RawWav::readHeader(src64);
         expect(info.ok, "peek parses 64-bit WAV header");
         expect(info.bits == 64, "peek reports 64 bits");
         expect(info.isFloat, "peek reports float");
@@ -474,15 +478,15 @@ public:
         expect(std::abs(info.sampleRate - 48000.0) < 0.01, "peek reports 48000 Hz");
 
         // needsHighBitTranscode: 64bit は true / 通常の 24bit は false
-        expect(AudioFileImporter::needsHighBitTranscode(src64), "64-bit needs transcode");
+        expect(info.needsRewrite(), "64-bit needs transcode");
         auto src24 = writeWavInt("not64.wav", 48000.0, 1, 24, 0.2, {});
-        expect(!AudioFileImporter::needsHighBitTranscode(src24), "24-bit does not need transcode");
+        expect(!RawWav::readHeader(src24).needsRewrite(), "24-bit does not need transcode");
 
         // transcodeHighBitWavToFloat: 32f になり、サンプルが一致する
         auto conv = dir.getChildFile("f64_to_f32.wav");
-        juce::String terr;
-        expect(AudioFileImporter::transcodeHighBitWavToFloat(src64, conv, terr),
-               ("transcode succeeds: " + terr).toRawUTF8());
+        FileJob job;
+        expect(RawWav::rewrite(src64, conv, job),
+               ("transcode succeeds: " + job.error).toRawUTF8());
         auto out = readBack(fmt, conv);
         expect(out.ok, "transcoded file readable");
         expect(out.bits == 32 && out.isFloat, "transcoded file is 32-bit float");
@@ -503,8 +507,8 @@ public:
         // 64bit 符号付き PCM も変換できる
         auto srcI64 = writeWav64("i64.wav", 48000.0, 1, 0.2, /*asInt64*/ true);
         auto convI  = dir.getChildFile("i64_to_f32.wav");
-        expect(AudioFileImporter::transcodeHighBitWavToFloat(srcI64, convI, terr),
-               ("64-bit PCM transcode succeeds: " + terr).toRawUTF8());
+        expect(RawWav::rewrite(srcI64, convI, job),
+               ("64-bit PCM transcode succeeds: " + job.error).toRawUTF8());
         auto outI = readBack(fmt, convI);
         expect(outI.ok && outI.bits == 32 && outI.isFloat, "64-bit PCM -> 32f readable");
         expect(outI.length > 0 && outI.samples.getMagnitude(0, 0, (int) outI.length) > 0.05,
@@ -540,12 +544,12 @@ public:
         beginTest("compressed import: MP3 at matching SR is decoded to a 32f WAV cache file");
 
         // needsDecodeTranscode の判定 (拡張子ベースの除外方式)
-        expect(AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.mp3")),  "mp3 needs decode");
-        expect(AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.m4a")),  "m4a needs decode");
-        expect(AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.flac")), "flac needs decode");
-        expect(!AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.wav")),  "wav does not");
-        expect(!AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.aiff")), "aiff does not");
-        expect(!AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.aif")),  "aif does not");
+        expect(AudioFileImporter::needsDecoding(juce::File("/tmp/a.mp3")),  "mp3 needs decode");
+        expect(AudioFileImporter::needsDecoding(juce::File("/tmp/a.m4a")),  "m4a needs decode");
+        expect(AudioFileImporter::needsDecoding(juce::File("/tmp/a.flac")), "flac needs decode");
+        expect(!AudioFileImporter::needsDecoding(juce::File("/tmp/a.wav")),  "wav does not");
+        expect(!AudioFileImporter::needsDecoding(juce::File("/tmp/a.aiff")), "aiff does not");
+        expect(!AudioFileImporter::needsDecoding(juce::File("/tmp/a.aif")),  "aif does not");
 
         auto mp3 = writeMp3("sine44.mp3", 44100.0, 1.0);
         expect(mp3.existsAsFile(), "mp3 source written (built-in encoder)");
@@ -596,7 +600,7 @@ public:
     {
         beginTest("compressed import: Opus decodes to 32f WAV and chains into resample");
 
-        expect(AudioFileImporter::needsDecodeTranscode(juce::File("/tmp/a.opus")), "opus needs decode");
+        expect(AudioFileImporter::needsDecoding(juce::File("/tmp/a.opus")), "opus needs decode");
 
         auto src = writeOpus("sine48.opus", 48000.0, 1.0);
         expect(src.existsAsFile(), "opus source written (built-in encoder)");
@@ -711,23 +715,23 @@ public:
         expect(cache.getNumberOfChildFiles(juce::File::findFiles) == before,
                "unreadable mp3 leaves no cache file");
 
-        // (2) transcodeToWavFloat 直呼び: 読めないソース → false / cancelled は false へ上書き / dst 未生成
+        // (2) decodeToWav 直呼び: 読めないソース → false / cancelled は false へ上書き / dst 未生成
         auto dst1 = dir.getChildFile("err_unreadable.wav");
-        juce::String terr; bool tcancel = true;   // 事前に true にして false 上書きを確認
-        expect(!importer.transcodeToWavFloat(bogus, dst1, terr, tcancel, {}),
-               "transcodeToWavFloat fails on an unreadable source");
-        expect(!tcancel,             "unreadable source is not a cancel (cancelledOut=false)");
-        expect(terr.isNotEmpty(),    "error set for unreadable source");
+        FileJob job1;
+        expect(!importer.decodeToWav(bogus, dst1, job1),
+               "decodeToWav fails on an unreadable source");
+        expect(!job1.cancelled,             "unreadable source is not a cancel (cancelledOut=false)");
+        expect(job1.error.isNotEmpty(),    "error set for unreadable source");
         expect(!dst1.existsAsFile(), "no dst written for unreadable source");
 
-        // (3) transcodeToWavFloat 直呼び: 0 サンプルのソース → false ("Empty audio file" ガード) / dst 未生成
+        // (3) decodeToWav 直呼び: 0 サンプルのソース → false ("Empty audio file" ガード) / dst 未生成
         auto empty = writeWavInt("empty0.wav", 48000.0, 1, 24, 0.0, {});
         expect(empty.existsAsFile(), "zero-length source written");
         auto dst2 = dir.getChildFile("err_empty.wav");
-        juce::String terr2; bool tcancel2 = false;
-        expect(!importer.transcodeToWavFloat(empty, dst2, terr2, tcancel2, {}),
-               "transcodeToWavFloat fails on a zero-length source");
-        expect(terr2.isNotEmpty(),    "error set for zero-length source");
+        FileJob job2;
+        expect(!importer.decodeToWav(empty, dst2, job2),
+               "decodeToWav fails on a zero-length source");
+        expect(job2.error.isNotEmpty(),    "error set for zero-length source");
         expect(!dst2.existsAsFile(),  "no dst written for zero-length source");
 
         // (4) pos<=0 ガード (今回の修正の回帰テスト): reader は開けて length>0 を報告するが read が
@@ -746,11 +750,11 @@ public:
                    "failing reader opens and reports a positive length (precondition)");
         }
         auto dst3 = dir.getChildFile("err_undecodable.wav");
-        juce::String terr3; bool tcancel3 = false;
-        expect(!failImporter.transcodeToWavFloat(failSrc, dst3, terr3, tcancel3, {}),
-               "transcodeToWavFloat fails when the decoder yields zero samples");
-        expect(!tcancel3,             "zero-sample decode is a failure, not a cancel");
-        expect(terr3.isNotEmpty(),    "error set when zero samples decoded");
+        FileJob job3;
+        expect(!failImporter.decodeToWav(failSrc, dst3, job3),
+               "decodeToWav fails when the decoder yields zero samples");
+        expect(!job3.cancelled,             "zero-sample decode is a failure, not a cancel");
+        expect(job3.error.isNotEmpty(),    "error set when zero samples decoded");
         expect(!dst3.existsAsFile(),  "no empty WAV left when zero samples decoded (pos<=0 guard)");
     }
 
@@ -801,7 +805,7 @@ public:
         expect(! r.success, "implausible length -> import fails");
         expect(! r.cancelled, "not reported as a cancel");
         if (readerTrustsHeader)   // 名乗った尺を信じるリーダーがある環境 (macOS) では新しい検証で断る
-            expectEquals(r.errorMessage, juce::String("Unsupported or corrupt audio file"));
+            expectEquals(r.errorMessage, tr(u8"対応していない形式か、壊れているファイルです。"));
         else
             expect(r.errorMessage.isNotEmpty(), "rejected as unreadable");
         expect(ms < 2000.0, "fails fast instead of resampling the claimed length");
@@ -859,8 +863,8 @@ public:
         for (const auto& c : cases)
         {
             auto src = writeWav16Declared(c.name, 48000.0, 2, real, c.declared);
-            expectEquals((int) AudioFileImporter::wavFramesOnDisk(src), real, "frames on disk");
-            expect(AudioFileImporter::needsWavLengthRepair(src), "needs repair");
+            expectEquals((int) RawWav::readHeader(src).frames(), real, "frames on disk");
+            expect(RawWav::readHeader(src).needsRewrite(), "needs repair");
 
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             auto r = importer.importFile(src, 48000.0);
@@ -887,16 +891,108 @@ public:
         // 正常な WAV は修復しない (元ファイルをそのまま返す)
         juce::StringPairArray meta;
         auto normal = writeWavInt("normal_len.wav", 48000.0, 2, 16, 0.5, meta);
-        expect(! AudioFileImporter::needsWavLengthRepair(normal), "normal WAV needs no repair");
+        expect(! RawWav::readHeader(normal).needsRewrite(), "normal WAV needs no repair");
 
         // 中身が本当に空 (data 0 バイト) の WAV は取り込まずにエラーで知らせる
         auto empty = writeWav16Declared("truly_empty.wav", 48000.0, 2, 0, 0u);
-        expect(! AudioFileImporter::needsWavLengthRepair(empty), "nothing to repair");
+        expect(! RawWav::readHeader(empty).needsRewrite(), "nothing to repair");
         auto re = importer.importFile(empty, 48000.0);
         expect(! re.success && ! re.cancelled && re.errorMessage.isNotEmpty(), "empty WAV is rejected with an error");
         auto rn = importer.importFile(normal, 48000.0);
         expect(rn.success && !rn.wasResampled && rn.file == normal, "normal WAV is not rewritten");
         expectEquals(cache.getNumberOfChildFiles(juce::File::findFiles), 0, "no leftover cache files");
+    }
+
+    // ── 自前で読む WAV: すべての深さ・後ろに別のチャンクがある・長さが足りない ──
+    void testRawWavFormats(juce::AudioFormatManager& fmt)
+    {
+        beginTest("raw WAV: every sample format is read with the right scale");
+        const double values[] = { 0.0, 0.5, -0.5, 0.25, -1.0, 0.75 };
+        const auto make = [&](int bits, bool isFloat, int tail, juce::uint32 declared)
+        {
+            juce::MemoryOutputStream data;
+            for (double v : values)
+            {
+                if (isFloat && bits == 32)      data.writeFloat((float) v);
+                else if (isFloat)               data.writeDouble(v);
+                else if (bits == 8)             data.writeByte((char) (juce::uint8) (128 + (int) (v * 128)));
+                else if (bits == 16)            data.writeShort((short) (v * 32768));
+                else if (bits == 24)            { const int x = (int) (v * 8388608); data.writeByte((char) x); data.writeByte((char) (x >> 8)); data.writeByte((char) (x >> 16)); }
+                else if (bits == 32)            data.writeInt((int) (v * 2147483648.0));
+                else                            data.writeInt64((juce::int64) (v * 9223372036854775808.0));
+            }
+            const auto f = dir.getChildFile("raw.wav");
+            f.deleteFile();
+            juce::FileOutputStream out(f);
+            out.write("RIFF", 4); out.writeInt(0); out.write("WAVE", 4);
+            out.write("junk", 4); out.writeInt(3); out.write("abc", 3); out.writeByte(0);   // 奇数の長さは 1 バイト詰める
+            out.write("fmt ", 4); out.writeInt(16); out.writeShort(isFloat ? 3 : 1); out.writeShort(1);
+            out.writeInt(48000); out.writeInt(48000 * bits / 8); out.writeShort((short) (bits / 8)); out.writeShort((short) bits);
+            out.write("data", 4); out.writeInt((int) (declared == 1 ? (juce::uint32) data.getDataSize() : declared));
+            out.write(data.getData(), data.getDataSize());
+            for (int i = 0; i < tail; ++i) out.writeByte(0x55);
+            out.flush();
+            return f;
+        };
+        struct Kind { int bits; bool isFloat; int outBits; };
+        for (const auto k : { Kind { 8, false, 8 }, Kind { 16, false, 16 }, Kind { 24, false, 24 }, Kind { 32, false, 32 },
+                              Kind { 32, true, 32 }, Kind { 64, false, 32 }, Kind { 64, true, 32 } })
+        {
+            const auto what = juce::String(k.bits) + (k.isFloat ? " float" : " int");
+            const auto dst  = dir.getChildFile("raw_out.wav");
+            FileJob job;
+            const auto src = make(k.bits, k.isFloat, 0, 0xffffffffu);
+            expect(RawWav::readHeader(src).needsRewrite() && RawWav::rewrite(src, dst, job), what + " " + job.error);
+            const auto b = readBack(fmt, dst);
+            expect(b.ok && b.length == 6 && b.bits == k.outBits, what + ": length and depth");
+            for (int i = 0; b.ok && i < 6; ++i) expectWithinAbsoluteError((double) b.samples.getSample(0, i), values[i], 0.008, what);
+        }
+
+        beginTest("raw WAV: a correct length stops before the chunks that follow");
+        FileJob job;
+        const auto dst = dir.getChildFile("raw_out.wav");
+        expect(RawWav::rewrite(make(64, true, 40, 1), dst, job));
+        expectEquals((int) readBack(fmt, dst).length, 6);
+        expect(! RawWav::readHeader(make(16, false, 40, 1)).needsRewrite(), "JUCE reads this one by itself");
+
+        beginTest("raw WAV: a depth we cannot read is refused, not guessed");
+        expect(! RawWav::rewrite(make(48, false, 0, 1), dir.getChildFile("raw_no.wav"), job) && job.error.isNotEmpty());
+        expect(! dir.getChildFile("raw_no.wav").exists());
+    }
+
+    // ── 書き終えていない WAV は、正式な名前では残らない ──
+    void testWavFileWriter(juce::AudioFormatManager& fmt)
+    {
+        beginTest("WAV writer: nothing appears under the real name until it is finished");
+        const auto file = dir.getChildFile("writer.wav");
+        file.replaceWithText("the old one");
+        juce::AudioBuffer<float> audio(1, 100);
+        juce::FloatVectorOperations::fill(audio.getWritePointer(0), 0.25f, 100);
+        const auto files = [&] { return dir.findChildFiles(juce::File::findFiles, false, "writer.wav*").size(); };
+        {
+            WavFileWriter out(file, { 48000.0, 1, 32, true, {} });
+            expect(out.isOpen() && out.write(audio));
+        }
+        expectEquals(file.loadFileAsString(), juce::String("the old one"), "given up: the old file stays");
+        expectEquals(files(), 1, "no half-written file is left");
+        {
+            WavFileWriter out(file, { 48000.0, 1, 24, false, {} });
+            expect(out.write(audio) && out.write(audio, 0, 50) && out.finish());
+            expect(! out.write(audio), "closed");
+        }
+        const auto b = readBack(fmt, file);
+        expect(b.ok && b.length == 150 && b.bits == 24 && ! b.isFloat);
+        expectEquals(files(), 1);
+
+        for (const auto bad : { WavFileWriter::Format { 48000.0, 0 }, WavFileWriter::Format { 48000.0, 65 }, WavFileWriter::Format { 0.0, 2 },
+                                WavFileWriter::Format { std::numeric_limits<double>::quiet_NaN(), 2 } })
+        {
+            WavFileWriter out(file, bad);
+            expect(! out.isOpen() && ! out.write(audio) && ! out.finish());
+        }
+        WavFileWriter nowhere(dir.getChildFile("no such folder/a.wav"), { 48000.0, 1 });
+        expect(! nowhere.isOpen() && ! nowhere.finish());
+        expectEquals(readBack(fmt, file).length, (juce::int64) 150, "the finished file is untouched");
     }
 
     // ── タグ除去コピーの進捗と中断 (取り込みの 70〜90% の区間) ──
@@ -909,16 +1005,16 @@ public:
         auto dst = dir.getChildFile("strip_progress_out.wav");
 
         double last = -1.0; bool monotonic = true; int calls = 0;
-        juce::String err;
-        expect(importer.copyStrippingMetadata(src, dst, err, [&](double p)
-               { monotonic = monotonic && p >= last; last = p; ++calls; return true; }), "copy succeeds");
+        FileJob job { [&](double p) { monotonic = monotonic && p >= last; last = p; ++calls; return true; } };
+        expect(importer.copyStrippingMetadata(src, dst, job), "copy succeeds");
         expect(calls >= 2 && monotonic && std::abs(last - 1.0) < 1.0e-9, "progress increases to 1");
         expect(dst.existsAsFile(), "output written");
 
         dst.deleteFile();
         int n = 0;
-        expect(! importer.copyStrippingMetadata(src, dst, err, [&](double) { return ++n < 2; }), "cancel returns false");
-        expectEquals(err, juce::String("cancelled"), "reported as cancelled");
+        FileJob stopped { [&](double) { return ++n < 2; } };
+        expect(! importer.copyStrippingMetadata(src, dst, stopped), "cancel returns false");
+        expect(stopped.cancelled && stopped.error.isEmpty(), "reported as cancelled");
         expect(! dst.existsAsFile(), "partial file removed");
     }
 

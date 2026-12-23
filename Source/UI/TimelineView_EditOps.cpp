@@ -9,6 +9,7 @@
 #include "StripSilenceDialog.h"
 #include "../Audio/BpmDetector.h"
 #include "../Audio/LufsMeter.h"
+#include "../Audio/WavFileWriter.h"
 #include "../Edit/ClipMixdown.h"
 #include "../Edit/SilenceDetector.h"
 #include <algorithm>
@@ -35,19 +36,6 @@ juce::String openAll(const std::vector<ClipRef>& clips, juce::AudioFormatManager
     return {};
 }
 
-bool writeFloatWav(const juce::File& file, const juce::AudioBuffer<float>& audio, double sampleRate)
-{
-    bool written = false;
-    if (std::unique_ptr<juce::OutputStream> out = file.createOutputStream(); out != nullptr)
-    {
-        auto writer = juce::WavAudioFormat().createWriterFor(out, juce::AudioFormatWriterOptions{}
-            .withSampleRate(sampleRate).withNumChannels(audio.getNumChannels()).withBitsPerSample(32)
-            .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
-        written = writer != nullptr && writer->writeFromAudioSampleBuffer(audio, 0, audio.getNumSamples());
-    }
-    if (! written) file.deleteFile();
-    return written;
-}
 }
 
 void TimelineView::consolidateSelectedClips()
@@ -101,7 +89,8 @@ void TimelineView::consolidateSelectedClips()
     folder.createDirectory();
     const auto file = folder.getChildFile("Consolidated_" + juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S") + ".wav")
                             .getNonexistentSibling(false);
-    if (! writeFloatWav(file, mix, rate))
+    WavFileWriter out(file, { rate, channels, 32, true, {} });
+    if (! out.write(mix) || ! out.finish())
         return fail(tr(u8"音声ファイルを書き出せませんでした。ディスクの空き容量を確認してください。"));
 
     // 元のクリップと入れ替える (1 つの Undo)

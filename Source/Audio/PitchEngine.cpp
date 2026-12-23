@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PitchEngine.h"
+#include "WavFileWriter.h"
 #include "pitchcore/PitchShiftEngine.h"
 #include <vector>
 #include <cstring>
@@ -59,33 +60,8 @@ namespace PitchEngine
                           onProgress))
             return false;
 
-        // 途中まで書いたファイルが完成品として使われ続けないよう、書き終えてから正式な名前にする
-        const auto tmpFile = outputFile.getSiblingFile(outputFile.getFileName() + ".tmp");
-        auto stream = std::make_unique<juce::FileOutputStream>(tmpFile);
-        if (! stream->openedOk()) return false;
-        stream->setPosition(0);
-        stream->truncate();
-        juce::WavAudioFormat wav;
-        const bool useFloat = (outputBits >= 32);
-        auto opts = juce::AudioFormatWriterOptions{}
-                        .withSampleRate(sampleRate)
-                        .withNumChannels((juce::uint32) numCh)
-                        .withBitsPerSample(outputBits)
-                        .withSampleFormat(useFloat
-                            ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
-                            : juce::AudioFormatWriterOptions::SampleFormat::integral);
-        std::unique_ptr<juce::OutputStream> outStream = std::move(stream);
-        auto writer = wav.createWriterFor(outStream, opts);
-        const bool ok = writer != nullptr
-                        && writer->writeFromAudioSampleBuffer(outBuf, 0, outBuf.getNumSamples());
-        writer.reset();
-        outStream.reset();
-        if (! ok || ! tmpFile.moveFileTo(outputFile))
-        {
-            tmpFile.deleteFile();
-            return false;
-        }
-        return true;
+        WavFileWriter out(outputFile, { sampleRate, numCh, outputBits, outputBits >= 32, {} });
+        return out.write(outBuf) && out.finish();
     }
 
     bool shiftBufferAndTime(const juce::AudioBuffer<float>& input,
@@ -139,28 +115,8 @@ namespace PitchEngine
         if (! shiftBufferAndTime(inBuf, sampleRate, semitones, timeRatio, outBuf, onProgress))
             return false;
 
-        // 同じ名前のファイルは次回そのまま再利用されるため、書き終えてから正式な名前にする
-        // (途中で落ちた書きかけのファイルが完成品として使われ続けないように・processFile と同じ)
-        const auto tmpFile = outputFile.getSiblingFile(outputFile.getFileName() + ".tmp");
-        tmpFile.deleteFile();
-        std::unique_ptr<juce::OutputStream> outStream = tmpFile.createOutputStream();
-        if (outStream == nullptr) return false;
-        juce::WavAudioFormat wav;
-        auto writer = wav.createWriterFor(outStream, juce::AudioFormatWriterOptions{}
-                          .withSampleRate(sampleRate)
-                          .withNumChannels((juce::uint32) numCh)
-                          .withBitsPerSample(32)
-                          .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
-        if (writer == nullptr) { outStream.reset(); tmpFile.deleteFile(); return false; }
-        const bool ok = writer->writeFromAudioSampleBuffer(outBuf, 0, outBuf.getNumSamples());
-        writer.reset();
-        outStream.reset();
-        if (! ok || ! tmpFile.moveFileTo(outputFile))
-        {
-            tmpFile.deleteFile();
-            return false;
-        }
-        return true;
+        WavFileWriter out(outputFile, { sampleRate, numCh, 32, true, {} });
+        return out.write(outBuf) && out.finish();
     }
 
     // ファイル全体 (または区間) をメモリに読んで処理するため、長い録音ではメモリの確保に
@@ -178,7 +134,6 @@ namespace PitchEngine
         }
         catch (const std::bad_alloc&)
         {
-            outputFile.getSiblingFile(outputFile.getFileName() + ".tmp").deleteFile();
             return false;
         }
     }
@@ -196,7 +151,6 @@ namespace PitchEngine
         }
         catch (const std::bad_alloc&)
         {
-            outputFile.getSiblingFile(outputFile.getFileName() + ".tmp").deleteFile();
             return false;
         }
     }

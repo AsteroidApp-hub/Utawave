@@ -704,10 +704,10 @@ int main(int argc, char* argv[])
             std::printf("  (%s, %.1f s, %.0f Hz, %.1f MB)\n", src.getFileName().toRawUTF8(), srcLen, srcSr,
                         (double) src.getSize() / (1024.0 * 1024.0));
 
-            juce::String err;
+            FileJob job;
             auto copy = cache.getChildFile("strip_copy.wav");
             t0 = nowMs();
-            if (src.hasFileExtension("wav") && importer.copyStrippingMetadata(src, copy, err))
+            if (src.hasFileExtension("wav") && importer.copyStrippingMetadata(src, copy, job))
                 report("import.copy_strip_ms", "copy into Audio/ (remove tags)", nowMs() - t0, "ms");
 
             t0 = nowMs();
