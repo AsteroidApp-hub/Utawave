@@ -22,142 +22,128 @@ StartupComponent::StartupComponent(bool showAds)
         tooltipWindow->setLookAndFeel(&tooltipLnF);
     }
 
-    titleLabel.setText("Utawave", juce::dontSendNotification);
-    titleLabel.setFont(juce::FontOptions(28.0f, juce::Font::bold));
-    titleLabel.setJustificationType(juce::Justification::centredLeft);
-    titleLabel.setColour(juce::Label::textColourId, juce::Colours::white);
-    addAndMakeVisible(titleLabel);
-
-    subtitleLabel.setText(tr(u8"プロジェクトを作成または開く"),
-                          juce::dontSendNotification);
-    subtitleLabel.setFont(juce::FontOptions(13.0f));
-    subtitleLabel.setColour(juce::Label::textColourId, juce::Colour(0xff9aa0a6));
-    addAndMakeVisible(subtitleLabel);
-
-    auto styleSection = [](juce::Label& l, const juce::String& text)
-    {
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(15.0f, juce::Font::bold));
-        l.setColour(juce::Label::textColourId, juce::Colours::white);
-    };
-    styleSection(newSectionLabel, tr(u8"新規プロジェクト"));
-    styleSection(recentsLabel,    tr(u8"最近使ったプロジェクト"));
-    addAndMakeVisible(newSectionLabel);
-    addAndMakeVisible(recentsLabel);
-
+    setUpHeader();
+    setUpNewProject();
+    setUpDevice();
+    setUpRecents();
     if (adsEnabled)
     {
-        styleSection(adsLabel, tr(u8"広告"));
-        addAndMakeVisible(adsLabel);
+        addHeading(adsLabel, tr(u8"広告"));
         adPanel = std::make_unique<AdPanel>();
         addAndMakeVisible(*adPanel);
         adPanel->load();
     }
+    setSize(adsEnabled ? kWidthWithAds : kWidthNoAds, kHeight);
+    startUpdateCheck();
+}
 
-    auto styleField = [](juce::Label& l, const juce::String& text)
+void StartupComponent::addLabel(juce::Label& label, const juce::String& text, const juce::FontOptions& font, juce::Colour colour)
+{
+    label.setText(text, juce::dontSendNotification);
+    label.setFont(font);
+    label.setColour(juce::Label::textColourId, colour);
+    addAndMakeVisible(label);
+}
+
+void StartupComponent::addHeading(juce::Label& label, const juce::String& text)
+{
+    addLabel(label, text, juce::FontOptions(15.0f, juce::Font::bold), juce::Colours::white);
+}
+
+void StartupComponent::setUpHeader()
+{
+    addLabel(titleLabel, "Utawave", juce::FontOptions(28.0f, juce::Font::bold), juce::Colours::white);
+    addLabel(subtitleLabel, tr(u8"プロジェクトを作成または開く"), juce::FontOptions(13.0f), juce::Colour(0xff9aa0a6));
+
+    // アップデートの知らせ (右上)。新しい版が見つかるまで隠しておく
+    updateBanner.setColour(juce::HyperlinkButton::textColourId, juce::Colour(0xffff5252));
+    updateBanner.setJustificationType(juce::Justification::centredRight);
+    updateBanner.setFont(juce::FontOptions(11.5f, juce::Font::bold), false, juce::Justification::centredRight);
+    addChildComponent(updateBanner);
+}
+
+// 左: 新しい曲の名前・保存先・形式。保存先と形式は、前に作った時のものを引き継ぐ
+void StartupComponent::setUpNewProject()
+{
+    const auto prefs = AppPreferences::load();
+    addHeading(newSectionLabel, tr(u8"新規プロジェクト"));
+    const auto addField = [this](juce::Label& label, const juce::String& text)
     {
-        l.setText(text, juce::dontSendNotification);
-        l.setFont(juce::FontOptions(12.0f));
-        l.setColour(juce::Label::textColourId, juce::Colour(0xffb0b6bd));
+        addLabel(label, text, juce::FontOptions(12.0f), juce::Colour(0xffb0b6bd));
     };
-    styleField(nameLabel,       tr(u8"プロジェクト名"));
-    styleField(locationLabel,   tr(u8"保存先"));
-    styleField(sampleRateLabel, tr(u8"サンプルレート"));
-    styleField(bitDepthLabel,   tr(u8"ビット深度"));
-    styleField(deviceLabel,     tr(u8"オーディオI/F"));
-    addAndMakeVisible(nameLabel);
-    addAndMakeVisible(locationLabel);
-    addAndMakeVisible(sampleRateLabel);
-    addAndMakeVisible(bitDepthLabel);
-    addAndMakeVisible(deviceLabel);
 
+    addField(nameLabel, tr(u8"プロジェクト名"));
     nameEditor.setText("Untitled", juce::dontSendNotification);
     nameEditor.setSelectAllWhenFocused(true);
     addAndMakeVisible(nameEditor);
 
-    // 保存先は前回値 (AppPreferences::lastProjectLocation) を引き継ぐ。空なら既定へ。
-    const auto savedLoc = AppPreferences::load().lastProjectLocation;
-    juce::File initLoc = savedLoc.isNotEmpty() ? juce::File(savedLoc) : defaultProjectLocation();
-    initLoc.createDirectory();
-    locationEditor.setText(initLoc.getFullPathName(), juce::dontSendNotification);
-    addAndMakeVisible(locationEditor);
-
-    addAndMakeVisible(browseLocBtn);
-    browseLocBtn.setButtonText(juce::String::fromUTF8(u8"…"));  // 3 点リーダのみでコンパクトに (保存先欄を広く)
-    browseLocBtn.setTooltip(tr(u8"参照..."));                    // 機能は tooltip で示す
-    browseLocBtn.onClick = [this] { chooseLocation(); };
-
-    // 「デフォルト」(円形リフレッシュアイコン): 保存先を既定 (~/Documents/Utawave) に戻し、前回値もクリア
-    addAndMakeVisible(defaultLocBtn);
-    defaultLocBtn.setTooltip(tr(u8"デフォルト"));   // アイコンだけなので機能を tooltip で示す
-    defaultLocBtn.onClick = [this]
+    addField(locationLabel, tr(u8"保存先"));
+    const auto showLocation = [this](const juce::File& folder)
     {
-        auto def = defaultProjectLocation();
-        def.createDirectory();
-        locationEditor.setText(def.getFullPathName(), juce::dontSendNotification);
-        persistProjectLocation({});   // 空 = 既定へリセット (次回起動も既定)
+        folder.createDirectory();
+        locationEditor.setText(folder.getFullPathName(), juce::dontSendNotification);
     };
+    showLocation(prefs.lastProjectLocation.isNotEmpty() ? juce::File(prefs.lastProjectLocation) : defaultProjectLocation());
+    addAndMakeVisible(locationEditor);
+    browseLocBtn.setButtonText(juce::String::fromUTF8(u8"…"));   // 保存先の欄を広く取るため、記号だけにする
+    browseLocBtn.setTooltip(tr(u8"参照..."));
+    browseLocBtn.onClick = [this] { chooseLocation(); };
+    addAndMakeVisible(browseLocBtn);
+    defaultLocBtn.setTooltip(tr(u8"デフォルト"));
+    defaultLocBtn.onClick = [this, showLocation]
+    {
+        showLocation(defaultProjectLocation());
+        persistProjectLocation({});   // 次に起動した時も既定の場所
+    };
+    addAndMakeVisible(defaultLocBtn);
 
-    // SR コンボの項目は、デバイス初期化後に populateSampleRateBox() で「そのデバイスが実際に
-    // 対応する SR」だけを列挙する (getAvailableSampleRates)。非対応 SR を選べないようにして
-    // 「選んだ SR をデバイスが出せず自動追従」という事故を未然に防ぐ。ここでは onChange のみ設定。
-    sampleRateBox.onChange = [this] { srUserPicked = true; };  // 手動選択を記録 (以後デバイスに追従しない)
+    // レートの項目は、機器を開いてから、その機器で使えるものだけを並べる (populateSampleRateBox)
+    addField(sampleRateLabel, tr(u8"サンプルレート"));
+    lastProjectSrPref = prefs.lastProjectSampleRate;
+    sampleRateBox.onChange = [this] { srUserPicked = true; };   // 自分で選んだら、以後は機器に合わせて変えない
     addAndMakeVisible(sampleRateBox);
 
+    addField(bitDepthLabel, tr(u8"ビット深度"));
     bitDepthBox.addItem(tr(u8"16 bit"),       16);
     bitDepthBox.addItem(tr(u8"24 bit"),       24);
     bitDepthBox.addItem(tr(u8"32 bit float"), 32);
-    // 前回作成したプロジェクトのビット深度を既定に引き継ぐ (AppPreferences)。SR は下の
-    // syncSampleRateBoxToDevice で「前回 SR → 無ければデバイス SR」の順に決める。
-    {
-        const auto prefs = AppPreferences::load();
-        lastProjectSrPref = prefs.lastProjectSampleRate;
-        const int lastBd = prefs.lastProjectBitDepth;
-        bitDepthBox.setSelectedId((lastBd == 16 || lastBd == 24 || lastBd == 32) ? lastBd : 32,
-                                  juce::dontSendNotification);
-    }
+    bitDepthBox.setSelectedId(prefs.lastProjectBitDepth, juce::dontSendNotification);
+    if (bitDepthBox.getSelectedId() == 0) bitDepthBox.setSelectedId(32, juce::dontSendNotification);
     addAndMakeVisible(bitDepthBox);
 
-    deviceSummaryLabel.setFont(juce::FontOptions(12.0f));
-    deviceSummaryLabel.setColour(juce::Label::textColourId, juce::Colours::white);
-    deviceSummaryLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xff1f1f1f));
-    deviceSummaryLabel.setBorderSize({ 4, 8, 4, 8 });
-    deviceSummaryLabel.setMinimumHorizontalScale(0.7f);
-    addAndMakeVisible(deviceSummaryLabel);
-    addAndMakeVisible(deviceChangeBtn);
-    deviceChangeBtn.onClick = [this] { showDeviceDialog(); };
-
-    // 共有 XML から起動用 deviceManager を初期化（MainComponent と状態を共有）
-    AudioDeviceSettings::initialise(startupDeviceManager, 2, 2);
-    startupDeviceManager.addChangeListener(this);
-    refreshDeviceLabel();
-    populateSampleRateBox();   // デバイス対応 SR を列挙し、既定を選ぶ
-
     createBtn.onClick = [this] { createNewProject(); };
-    createBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a78ff));
+    createBtn.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xff2a78ff));
     createBtn.setColour(juce::TextButton::textColourOnId,  juce::Colours::white);
     createBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
     addAndMakeVisible(createBtn);
+}
 
+// 音の機器。設定はメイン画面と同じファイルなので、ここで選んだものがそのまま使われる
+void StartupComponent::setUpDevice()
+{
+    addLabel(deviceLabel, tr(u8"オーディオI/F"), juce::FontOptions(12.0f), juce::Colour(0xffb0b6bd));
+    deviceSummaryLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xff1f1f1f));
+    deviceSummaryLabel.setBorderSize({ 4, 8, 4, 8 });
+    deviceSummaryLabel.setMinimumHorizontalScale(0.7f);
+    addLabel(deviceSummaryLabel, {}, juce::FontOptions(12.0f), juce::Colours::white);
+    deviceChangeBtn.onClick = [this] { showDeviceDialog(); };
+    addAndMakeVisible(deviceChangeBtn);
+
+    AudioDeviceSettings::initialise(startupDeviceManager, 2, 2);
+    startupDeviceManager.addChangeListener(this);
+    refreshDeviceLabel();
+    populateSampleRateBox();
+}
+
+void StartupComponent::setUpRecents()
+{
+    addHeading(recentsLabel, tr(u8"最近使ったプロジェクト"));
     recentsList.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff202225));
     recentsList.setRowHeight(46);
     addAndMakeVisible(recentsList);
-
     openBtn.onClick = [this] { browseExisting(); };
     addAndMakeVisible(openBtn);
-
-    // アップデート通知 (右上)。更新が見つかるまで非表示。右寄せの赤いリンクテキスト。
-    // 幅はテキストに合わせて縮める (showUpdateBanner) ので、文字以外はクリック対象にならない。
-    updateBanner.setColour(juce::HyperlinkButton::textColourId, juce::Colour(0xffff5252));
-    updateBanner.setJustificationType(juce::Justification::centredRight);
-    updateBanner.setFont(juce::FontOptions(11.5f, juce::Font::bold), false,
-                         juce::Justification::centredRight);
-    addChildComponent(updateBanner);   // 追加するが可視化はしない (クリックで URL を開く)
-
     refreshRecents();
-    setSize(adsEnabled ? kWidthWithAds : kWidthNoAds, kHeight);
-
-    startUpdateCheck();
 }
 
 StartupComponent::~StartupComponent()
@@ -264,90 +250,66 @@ void StartupComponent::paint(juce::Graphics& g)
 void StartupComponent::resized()
 {
     auto r = getLocalBounds().reduced(28);
+    const auto cols = computeColumns();
 
+    // アップデートの知らせは、右の列の左端から画面の右端まで。副題と同じ高さに置く
+    updateBannerArea = r.withHeight(54).withLeft(cols.recentsCol.getX()).reduced(0, 9).translated(0, 16);
+    layoutUpdateBanner();
     titleLabel.setBounds(r.removeFromTop(34));
     subtitleLabel.setBounds(r.removeFromTop(20));
 
-    const auto cols = computeColumns();
+    layoutNewProject(cols.newCol.reduced(20));
 
-    // アップデート通知リンク: ヘッダ帯 (タイトル+サブタイトルの高さ) の右側、右カラムの
-    // 左端からコンテンツ右端まで。タイトル文字は左側にあるので水平には重ならない。
-    // 実際のリンクはこの領域の右端へテキスト幅で寄せる (layoutUpdateBanner)。
+    auto recent = cols.recentsCol.reduced(20);
+    recentsLabel.setBounds(recent.removeFromTop(28));
+    openBtn.setBounds(recent.removeFromBottom(34));
+    recentsList.setBounds(recent.withTrimmedTop(8).withTrimmedBottom(10));
+
+    if (adPanel != nullptr)
     {
-        auto band = getLocalBounds().reduced(28).removeFromTop(54);
-        band.setLeft(cols.recentsCol.getX());
-        // サブタイトルの高さに合わせて少し下げる (右寄せ・小さめのリンク)
-        updateBannerArea = band.reduced(0, 9).translated(0, 16);
-        layoutUpdateBanner();
+        auto ad = cols.adCol.reduced(16);
+        adsLabel.setBounds(ad.removeFromTop(28));
+        adPanel->setBounds(ad.withTrimmedTop(6));
     }
-    auto leftCol  = cols.newCol.reduced(20);
-    auto rightCol = cols.recentsCol.reduced(20);
+}
 
-    // 左カラム
-    newSectionLabel.setBounds(leftCol.removeFromTop(28));
-    leftCol.removeFromTop(8);
+void StartupComponent::layoutNewProject(juce::Rectangle<int> area)
+{
+    newSectionLabel.setBounds(area.removeFromTop(28));
+    area.removeFromTop(8);
+    createBtn.setBounds(area.removeFromBottom(40));
 
-    auto field = [&leftCol](juce::Label& lbl, juce::Component& c, int h = 28)
+    // 見出し (18) の下に欄 (28)。欄の場所を返す
+    const auto labelled = [](juce::Label& label, juce::Rectangle<int> place)
     {
-        lbl.setBounds(leftCol.removeFromTop(18));
-        c.setBounds(leftCol.removeFromTop(h));
-        leftCol.removeFromTop(12);
+        label.setBounds(place.removeFromTop(18));
+        return place;
+    };
+    const auto nextRow = [&area]
+    {
+        const auto row = area.removeFromTop(46);
+        area.removeFromTop(12);
+        return row;
     };
 
-    field(nameLabel, nameEditor);
+    nameEditor.setBounds(labelled(nameLabel, nextRow()));
 
-    {
-        locationLabel.setBounds(leftCol.removeFromTop(18));
-        auto row = leftCol.removeFromTop(28);
-        defaultLocBtn.setBounds(row.removeFromRight(30));  // 円形リフレッシュアイコン (正方形)
-        row.removeFromRight(6);
-        browseLocBtn.setBounds(row.removeFromRight(30));   // 「…」のみなので狭く = 保存先欄が広がる
-        row.removeFromRight(6);
-        locationEditor.setBounds(row);
-        leftCol.removeFromTop(12);
-    }
+    auto location = labelled(locationLabel, nextRow());
+    defaultLocBtn.setBounds(location.removeFromRight(30));
+    location.removeFromRight(6);
+    browseLocBtn.setBounds(location.removeFromRight(30));
+    location.removeFromRight(6);
+    locationEditor.setBounds(location);
 
-    auto row2 = leftCol.removeFromTop(46);
-    auto half = row2.getWidth() / 2 - 6;
-    {
-        auto col = row2.removeFromLeft(half);
-        sampleRateLabel.setBounds(col.removeFromTop(18));
-        sampleRateBox.setBounds(col.removeFromTop(28));
-    }
-    row2.removeFromLeft(12);
-    {
-        auto col = row2;
-        bitDepthLabel.setBounds(col.removeFromTop(18));
-        bitDepthBox.setBounds(col.removeFromTop(28));
-    }
-    leftCol.removeFromTop(12);
+    auto format = nextRow();
+    sampleRateBox.setBounds(labelled(sampleRateLabel, format.removeFromLeft(format.getWidth() / 2 - 6)));
+    format.removeFromLeft(12);
+    bitDepthBox.setBounds(labelled(bitDepthLabel, format));
 
-    // オーディオI/F 行
-    {
-        deviceLabel.setBounds(leftCol.removeFromTop(18));
-        auto row = leftCol.removeFromTop(28);
-        deviceChangeBtn.setBounds(row.removeFromRight(80));
-        row.removeFromRight(6);
-        deviceSummaryLabel.setBounds(row);
-    }
-
-    createBtn.setBounds(leftCol.removeFromBottom(40));
-
-    // 中央カラム (最近)
-    recentsLabel.setBounds(rightCol.removeFromTop(28));
-    rightCol.removeFromTop(8);
-    openBtn.setBounds(rightCol.removeFromBottom(34));
-    rightCol.removeFromBottom(10);
-    recentsList.setBounds(rightCol);
-
-    // 右カラム (広告)
-    if (adsEnabled && adPanel != nullptr)
-    {
-        auto adCol = cols.adCol.reduced(16);
-        adsLabel.setBounds(adCol.removeFromTop(28));
-        adCol.removeFromTop(6);
-        adPanel->setBounds(adCol);
-    }
+    auto device = labelled(deviceLabel, nextRow());
+    deviceChangeBtn.setBounds(device.removeFromRight(80));
+    device.removeFromRight(6);
+    deviceSummaryLabel.setBounds(device);
 }
 
 juce::File StartupComponent::defaultProjectLocation()

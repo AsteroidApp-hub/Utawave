@@ -24,72 +24,23 @@ PluginManagerDialog::PluginManagerDialog(PluginManager& mgr)
     progressBar.setColour(juce::ProgressBar::foregroundColourId, juce::Colour(0xff2a78ff));
     addAndMakeVisible(progressBar);
 
-    auto styleBtn = [](juce::TextButton& b)
+    for (auto* b : { &scanVST3Btn, &rescanAllBtn, &cancelBtn, &clearBtn, &removeSelBtn, &pathsBtn })
     {
-        b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xff3a3a3a));
-        b.setColour(juce::TextButton::textColourOffId,  juce::Colours::white);
-        b.setColour(juce::TextButton::textColourOnId,   juce::Colours::white);
-    };
-    styleBtn(scanVST3Btn);
-    styleBtn(rescanAllBtn);
-    styleBtn(cancelBtn);
-    styleBtn(clearBtn);
-    styleBtn(removeSelBtn);
-    styleBtn(pathsBtn);
+        b->setColour(juce::TextButton::buttonColourId,  juce::Colour(b == &cancelBtn ? 0xffc44a4a : 0xff3a3a3a));
+        b->setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+        b->setColour(juce::TextButton::textColourOnId,  juce::Colours::white);
+        addAndMakeVisible(b);
+    }
     rescanAllBtn.setTooltip(tr(
         u8"既知のプラグインも、前に読み込めなかったプラグインも含めて全て再スキャンします (バージョンアップ後の認識更新用)"));
-
-    cancelBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffc44a4a));
     cancelBtn.setVisible(false);
 
-    addAndMakeVisible(scanVST3Btn);
-    addAndMakeVisible(rescanAllBtn);
-    addAndMakeVisible(cancelBtn);
-    addAndMakeVisible(clearBtn);
-    addAndMakeVisible(removeSelBtn);
-    addAndMakeVisible(pathsBtn);
-
-    scanVST3Btn.onClick = [this]
-    {
-        for (int i = 0; i < pm.getFormatManager().getNumFormats(); ++i)
-            if (auto* f = pm.getFormatManager().getFormat(i); f && f->getName() == "VST3")
-                { startScan(*f, /*forceRescan*/ false); return; }
-    };
-    rescanAllBtn.onClick = [this]
-    {
-        // 既知プラグインも含め VST3 を強制再スキャン (バージョンアップ反映用)。
-        for (int i = 0; i < pm.getFormatManager().getNumFormats(); ++i)
-            if (auto* f = pm.getFormatManager().getFormat(i); f && f->getName() == "VST3")
-                { startScan(*f, /*forceRescan*/ true); return; }
-    };
-    cancelBtn.onClick = [this] { cancelScan(); };
-    clearBtn.onClick   = [this]
-    {
-        pm.getKnownPluginListRW().clear();
-        pm.save();
-        refreshTable();
-    };
-    removeSelBtn.onClick = [this]
-    {
-        auto rows = table.getSelectedRows();
-        if (rows.isEmpty()) return;
-        // sortedTypes は表示順なので、選択された行 index に対応する PluginDescription を集める
-        std::vector<juce::PluginDescription> toRemove;
-        for (int i = 0; i < (int)sortedTypes.size(); ++i)
-            if (rows.contains(i))
-                toRemove.push_back(sortedTypes.getReference(i));
-        for (auto& d : toRemove)
-            pm.getKnownPluginListRW().removeType(d);
-        pm.save();
-        refreshTable();
-    };
-    pathsBtn.onClick = [this]
-    {
-        // 簡易: 最初に VST3 を選んでパス編集
-        for (int i = 0; i < pm.getFormatManager().getNumFormats(); ++i)
-            if (auto* f = pm.getFormatManager().getFormat(i); f && f->getName() == "VST3")
-                { promptForPath(*f); return; }
-    };
+    scanVST3Btn .onClick = [this] { if (auto* f = vst3()) startScan(*f, false); };
+    rescanAllBtn.onClick = [this] { if (auto* f = vst3()) startScan(*f, true); };
+    pathsBtn    .onClick = [this] { if (auto* f = vst3()) promptForPath(*f); };
+    cancelBtn   .onClick = [this] { cancelScan(); };
+    clearBtn    .onClick = [this] { pm.getKnownPluginListRW().clear(); saveAndRefresh(); };
+    removeSelBtn.onClick = [this] { removeSelected(); };
 
     table.setColour(juce::TableListBox::backgroundColourId,     juce::Colour(0xff1f2125));
     table.setColour(juce::TableListBox::outlineColourId,        juce::Colour(0xff3a3d42));
@@ -107,6 +58,36 @@ PluginManagerDialog::PluginManagerDialog(PluginManager& mgr)
     setSize(800, 540);
     startTimerHz(20);
     refreshTable();
+}
+
+juce::AudioPluginFormat* PluginManagerDialog::vst3() const
+{
+    for (auto* f : pm.getFormatManager().getFormats())
+        if (f->getName() == "VST3") return f;
+    return nullptr;
+}
+
+void PluginManagerDialog::removeSelected()
+{
+    const auto rows = table.getSelectedRows();
+    if (rows.isEmpty()) return;
+    for (int i = 0; i < sortedTypes.size(); ++i)   // 並べ替えた後の順 = 表の行
+        if (rows.contains(i)) pm.getKnownPluginListRW().removeType(sortedTypes.getReference(i));
+    saveAndRefresh();
+}
+
+void PluginManagerDialog::saveAndRefresh()
+{
+    pm.save();
+    refreshTable();
+}
+
+// スキャンしている間は「停止」だけを押せるようにする
+void PluginManagerDialog::setScanning(bool scanning)
+{
+    for (auto* b : { &scanVST3Btn, &rescanAllBtn, &clearBtn, &removeSelBtn, &pathsBtn }) b->setEnabled(! scanning);
+    cancelBtn.setVisible(scanning);
+    cancelBtn.setEnabled(true);
 }
 
 PluginManagerDialog::~PluginManagerDialog()
@@ -146,13 +127,7 @@ void PluginManagerDialog::startScan(juce::AudioPluginFormat& fmt, bool forceResc
     pm.setExternalScanActive(true);
     scanThread->startThread();
 
-    scanVST3Btn .setEnabled(false);
-    rescanAllBtn.setEnabled(false);
-    clearBtn    .setEnabled(false);
-    removeSelBtn.setEnabled(false);
-    pathsBtn    .setEnabled(false);
-    cancelBtn   .setVisible(true);
-
+    setScanning(true);
     statusLabel.setText(forceRescan
         ? tr(u8"全プラグイン再スキャン開始...")
         : tr(u8"スキャン開始..."),
@@ -177,13 +152,7 @@ void PluginManagerDialog::cancelScan()
         return;
     }
     // スキャン中でなければボタン状態だけ戻す
-    scanVST3Btn .setEnabled(true);
-    rescanAllBtn.setEnabled(true);
-    clearBtn    .setEnabled(true);
-    removeSelBtn.setEnabled(true);
-    pathsBtn    .setEnabled(true);
-    cancelBtn   .setVisible(false);
-    cancelBtn   .setEnabled(true);
+    setScanning(false);
     statusLabel.setText("", juce::dontSendNotification);
     progressValue = 0.0;
     refreshTable();
@@ -249,12 +218,7 @@ void PluginManagerDialog::timerCallback()
             scanThread.reset();
             pm.setExternalScanActive(false);
             pm.save();
-            scanVST3Btn .setEnabled(true);
-            rescanAllBtn.setEnabled(true);
-            clearBtn    .setEnabled(true);
-            removeSelBtn.setEnabled(true);
-            pathsBtn    .setEnabled(true);
-            cancelBtn   .setVisible(false);
+            setScanning(false);
             const auto skipped = pm.getSkippedPluginNames();
             statusLabel.setText(skipped.isEmpty() ? tr(u8"スキャン完了")
                                                   : tr(u8"読み込めなかったプラグイン: ") + skipped.joinIntoString(", "),
@@ -268,27 +232,21 @@ void PluginManagerDialog::timerCallback()
     }
 }
 
-juce::FileSearchPath PluginManagerDialog::promptForPath(juce::AudioPluginFormat& fmt)
+// スキャンするフォルダを 1 つ足す
+void PluginManagerDialog::promptForPath(juce::AudioPluginFormat& fmt)
 {
-    auto current = pm.getSearchPathsForFormat(fmt.getName());
-
-    // 単純に 1 つのフォルダだけ追加する簡易 UI
-    fileChooser = std::make_unique<juce::FileChooser>(
-        tr(u8"スキャンするフォルダを追加"),
-        juce::File::getSpecialLocation(juce::File::userHomeDirectory),
-        "*", true);
-    fileChooser->launchAsync(juce::FileBrowserComponent::openMode
-                            | juce::FileBrowserComponent::canSelectDirectories,
+    fileChooser = std::make_unique<juce::FileChooser>(tr(u8"スキャンするフォルダを追加"),
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*", true);
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
         [this, &fmt](const juce::FileChooser& fc)
         {
-            auto f = fc.getResult();
-            if (!f.isDirectory()) return;
+            const auto folder = fc.getResult();
+            if (! folder.isDirectory()) return;
             auto paths = pm.getSearchPathsForFormat(fmt.getName());
-            paths.add(f);
+            paths.add(folder);
             paths.removeRedundantPaths();
             pm.setSearchPathsForFormat(fmt.getName(), paths);
         });
-    return current;
 }
 
 // ──── レイアウト / 描画 ──────────────────────────────────────────────────

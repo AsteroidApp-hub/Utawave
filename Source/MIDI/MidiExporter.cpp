@@ -37,98 +37,83 @@ namespace
         }
         return beats * (double) kPPQ;
     }
-}
 
-MidiExporter::Result MidiExporter::save(const juce::File& dest,
-                                        const TrackManager& tracks,
-                                        const AppSettings& settings)
-{
-    Result r;
-
-    juce::MidiFile mf;
-    mf.setTicksPerQuarterNote(kPPQ);
-
-    // ── コンダクタートラック (テンポ / 拍子マップ) ──
+    // 1 本目: 曲のテンポと拍子
+    juce::MidiMessageSequence conductorTrack(const AppSettings& s)
     {
-        juce::MidiMessageSequence conductor;
-        conductor.addEvent(juce::MidiMessage::tempoMetaEvent(microsPerQuarter(settings.initialBpm)), 0.0);
-        conductor.addEvent(juce::MidiMessage::timeSignatureMetaEvent(settings.meterNumerator,
-                                                                     settings.meterDenominator), 0.0);
-        for (const auto& bc : settings.bpmChanges)
-            conductor.addEvent(juce::MidiMessage::tempoMetaEvent(microsPerQuarter(bc.bpm)),
-                               secsToTicks(settings, bc.timeSec));
-        for (const auto& mc : settings.meterChanges)
-            conductor.addEvent(juce::MidiMessage::timeSignatureMetaEvent(mc.numerator, mc.denominator),
-                               barStartTicks(settings, mc.barIndex + 1));
-        conductor.sort();
-        mf.addTrack(conductor);
+        using Message = juce::MidiMessage;
+        juce::MidiMessageSequence out;
+        out.addEvent(Message::tempoMetaEvent(microsPerQuarter(s.initialBpm)), 0.0);
+        out.addEvent(Message::timeSignatureMetaEvent(s.meterNumerator, s.meterDenominator), 0.0);
+        for (const auto& c : s.bpmChanges)
+            out.addEvent(Message::tempoMetaEvent(microsPerQuarter(c.bpm)), secsToTicks(s, c.timeSec));
+        for (const auto& c : s.meterChanges)
+            out.addEvent(Message::timeSignatureMetaEvent(c.numerator, c.denominator), barStartTicks(s, c.barIndex + 1));
+        out.sort();
+        return out;
     }
 
-    // ── 各 MIDI トラック (ノートのあるものだけ) ──
-    for (int ti = 0; ti < tracks.getTrackCount(); ++ti)
+    bool isPlayable(const juce::MidiMessage& m)
     {
-        const Track* track = tracks.getTrack(ti);
-        if (track == nullptr || !track->isMidiTrack()) continue;
+        return m.isNoteOnOrOff() || m.isPitchWheel() || m.isController() || m.isProgramChange()
+            || m.isAftertouch() || m.isChannelPressure();
+    }
 
-        std::vector<juce::MidiMessage> events;
-        events.push_back(juce::MidiMessage::textMetaEvent(3, track->getName()));  // type 3 = Track Name
-
-        const int transpose = track->getTotalTransposeSemitones();
-        int trackNotes = 0;
-
-        for (int ci = 0; ci < track->getMidiClipCount(); ++ci)
+    // 1 トラック分。トラックの移調とクリップのチャンネル (10 = ドラム) を反映する。notes = 書いたノートの数
+    juce::MidiMessageSequence noteTrack(const Track& track, const AppSettings& s, int& notes)
+    {
+        std::vector<juce::MidiMessage> events { juce::MidiMessage::textMetaEvent(3, track.getName()) };   // 3 = トラック名
+        const int transpose = track.getTotalTransposeSemitones();
+        notes = 0;
+        for (int i = 0; i < track.getMidiClipCount(); ++i)
         {
-            const MidiClip* clip = track->getMidiClip(ci);
+            const auto* clip = track.getMidiClip(i);
             if (clip == nullptr) continue;
-            const int    channel1  = juce::jlimit(1, 16, clip->getChannel() + 1);  // 0-based → 1-based
-            // 再生と同じく、クリップの範囲内のイベントだけ (はみ出したノートは終わりで止める)
-            std::vector<juce::MidiMessage> src;
-            clip->appendPlayableEvents(src, clip->getStartPosition());
-
-            for (auto m : src)
+            // 再生と同じく、クリップの範囲の中だけ (はみ出したノートは終わりで止める)
+            std::vector<juce::MidiMessage> played;
+            clip->appendPlayableEvents(played, clip->getStartPosition());
+            for (auto& m : played)
             {
-                const bool playable = m.isNoteOnOrOff() || m.isPitchWheel() || m.isController()
-                                   || m.isProgramChange() || m.isAftertouch() || m.isChannelPressure()
-                                   || m.isSustainPedalOn() || m.isSustainPedalOff();
-                if (!playable) continue;
-
+                if (! isPlayable(m)) continue;
                 if (transpose != 0 && m.isNoteOnOrOff())
                     m.setNoteNumber(juce::jlimit(0, 127, m.getNoteNumber() + transpose));
-                m.setChannel(channel1);  // クリップのチャンネルを尊重 (ch10 ドラム保持)
-
-                const double absSec = m.getTimeStamp();
-                m.setTimeStamp(secsToTicks(settings, absSec));
+                m.setChannel(juce::jlimit(1, 16, clip->getChannel() + 1));   // 0 始まり → 1 始まり
+                m.setTimeStamp(secsToTicks(s, m.getTimeStamp()));
+                if (m.isNoteOn()) ++notes;
                 events.push_back(m);
-
-                if (m.isNoteOn()) ++trackNotes;
             }
         }
-
-        if (trackNotes == 0) continue;  // ノートの無い空 MIDI トラックは出力しない
-
-        juce::MidiMessageSequence seq;
-        MidiNotes::writeTo(seq, std::move(events));
-        mf.addTrack(seq);
-        ++r.trackCount;
-        r.noteCount += trackNotes;
+        juce::MidiMessageSequence out;
+        MidiNotes::writeTo(out, std::move(events));
+        return out;
     }
+}
 
-    if (r.noteCount == 0)
+MidiExporter::Result MidiExporter::save(const juce::File& dest, const TrackManager& tracks, const AppSettings& settings)
+{
+    Result r;
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote(kPPQ);
+    file.addTrack(conductorTrack(settings));
+    for (int i = 0; i < tracks.getTrackCount(); ++i)
     {
-        r.error = tr(u8"書き出せる MIDI ノートがありません");
-        return r;
+        const auto* track = tracks.getTrack(i);
+        if (track == nullptr || ! track->isMidiTrack()) continue;
+        int notes = 0;
+        const auto sequence = noteTrack(*track, settings, notes);
+        if (notes == 0) continue;   // ノートの無いトラックは書かない
+        file.addTrack(sequence);
+        ++r.trackCount;
+        r.noteCount += notes;
     }
 
-    // ── ファイルへ書き出し (上書き) ──
     // 一時ファイルに書いてから差し替える (失敗した時に、上書き先の元のファイルを失わない)
     juce::MemoryOutputStream out;
-    if (!mf.writeTo(out, 1)   // Type 1 = マルチトラック
-        || !dest.replaceWithData(out.getData(), out.getDataSize()))
-    {
+    if (r.noteCount == 0)
+        r.error = tr(u8"書き出せる MIDI ノートがありません");
+    else if (! file.writeTo(out, 1) || ! dest.replaceWithData(out.getData(), out.getDataSize()))   // 1 = トラックごとに分ける形式
         r.error = tr(u8"書き出しに失敗しました");
-        return r;
-    }
-    r.ok = true;
+    r.ok = r.error.isEmpty();
     return r;
 }
 

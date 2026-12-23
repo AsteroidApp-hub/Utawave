@@ -34,6 +34,10 @@ private:
     void startScan(juce::AudioPluginFormat& fmt, bool forceRescan = false);
     void cancelScan();
     void refreshTable();
+    void saveAndRefresh();
+    void removeSelected();
+    void setScanning(bool);
+    juce::AudioPluginFormat* vst3() const;
 
     void timerCallback() override;
 
@@ -58,16 +62,6 @@ private:
     class ScanThread : public juce::Thread
     {
     public:
-        ScanThread(PluginManagerDialog& o,
-                   juce::AudioPluginFormat& fmt,
-                   juce::FileSearchPath paths,
-                   juce::File deadMansPedalFile)
-            : juce::Thread("PluginScan"),
-              owner(o),
-              scanner(o.pm.getKnownPluginListRW(), fmt, paths,
-                      /*recursive*/ true, deadMansPedalFile,
-                      /*allowAsync*/ true) {}
-
         // forceRescan=true なら既知プラグインも改めてスキャンする
         ScanThread(PluginManagerDialog& o,
                    juce::AudioPluginFormat& fmt,
@@ -119,7 +113,7 @@ private:
     bool sortForwards { true };
     void resortTypes();
 
-    juce::FileSearchPath promptForPath(juce::AudioPluginFormat& fmt);
+    void promptForPath(juce::AudioPluginFormat& fmt);
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 

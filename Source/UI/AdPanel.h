@@ -56,14 +56,21 @@ private:
     juce::Rectangle<int> upChevron() const;
     juce::Rectangle<int> downChevron() const;
     juce::Rectangle<int> retryHit() const;
+    struct Card { int ad; juce::Rectangle<int> area; };
+    std::vector<Card> visibleCards() const;
     int  adIndexAt(juce::Point<int>) const;      // 可視カード上の広告 index (無ければ -1)
     int  titleAdIndexAt(juce::Point<int>) const; // 見出し帯上にある広告 index (ツールチップ用・無ければ -1)
 
     // ページ位置ドット (下部に横並び・件数と現在位置を示す。ホバー時のみ表示)
     std::vector<juce::Rectangle<int>> dotRects() const;
     juce::Rectangle<int> dotsBacking() const;
+    int  dotAt(juce::Point<int>) const;          // ドットの番号 (無ければ -1)
 
     void drawCard(juce::Graphics&, juce::Rectangle<int> rect, int adIndex);
+    void paintNotice(juce::Graphics&, const juce::String&) const;
+    void paintFailure(juce::Graphics&) const;
+    void paintDots(juce::Graphics&) const;
+    static void paintChevron(juce::Graphics&, juce::Rectangle<int> area, bool up, bool hot);
 
     State state { State::Loading };
     std::vector<Ad> ads;

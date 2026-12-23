@@ -258,55 +258,40 @@ juce::Rectangle<int> AdPanel::retryHit() const
     return juce::Rectangle<int>(0, 0, 140, 30).withCentre({ c.x, c.y + 30 });
 }
 
+// 今見えているカード。3 件以上なら輪のようにつなぎ、上下に覗く分まで含める
+std::vector<AdPanel::Card> AdPanel::visibleCards() const
+{
+    std::vector<Card> out;
+    const auto L = layout();
+    if (! scrollable())
+        for (int i = 0; i < (int) ads.size(); ++i) out.push_back({ i, cardRect(i, 0.0, L) });
+    else
+        for (int i = currentIndex - 2; i <= currentIndex + 3; ++i) out.push_back({ wrapIndex(i), cardRect(i, scrollPos(), L) });
+    return out;
+}
+
 int AdPanel::adIndexAt(juce::Point<int> p) const
 {
-    const auto L = layout();
-    if (! L.view.contains(p)) return -1;
-
-    const int n = (int) ads.size();
-    if (n <= 0) return -1;
-    if (n == 1) return cardRect(0, 0.0, L).contains(p) ? 0 : -1;
-    if (n == 2)
-    {
-        if (cardRect(0, 0.0, L).contains(p)) return 0;
-        if (cardRect(1, 0.0, L).contains(p)) return 1;
-        return -1;
-    }
-
-    const double sp = scrollPos();
-    for (int i = currentIndex - 2; i <= currentIndex + 3; ++i)
-        if (cardRect(i, sp, L).contains(p)) return wrapIndex(i);
+    if (cardView().contains(p))
+        for (const auto& card : visibleCards())
+            if (card.area.contains(p)) return card.ad;
     return -1;
 }
 
-// マウス位置が、ある広告カードの「見出し帯」(下端 kTitleH・drawCard と同じ) 上にあれば、その広告
-// index を返す。枠内では見出しが … で省略されるため、ここで全文ツールチップを出す判定に使う。
+// 見出しの上にいる広告。枠の中では見出しが … で省略されるので、全文のツールチップを出すのに使う
 int AdPanel::titleAdIndexAt(juce::Point<int> p) const
 {
-    if (! cardView().contains(p)) return -1;
-    const auto L = layout();
-    const int n = (int) ads.size();
+    if (cardView().contains(p))
+        for (auto card : visibleCards())
+            if (ads[(size_t) card.ad].title.isNotEmpty() && card.area.removeFromBottom(kTitleH).contains(p)) return card.ad;
+    return -1;
+}
 
-    auto overTitle = [&](int slot, double sp, int adIdx) -> bool
-    {
-        if (adIdx < 0 || adIdx >= n || ads[(size_t) adIdx].title.isEmpty()) return false;
-        auto card = cardRect(slot, sp, L);
-        return card.removeFromBottom(kTitleH).contains(p);   // 見出し帯のみ
-    };
-
-    if (n <= 0) return -1;
-    if (n <= 2)
-    {
-        for (int s = 0; s < n; ++s)
-            if (overTitle(s, 0.0, s)) return s;
-        return -1;
-    }
-    const double sp = scrollPos();
-    for (int i = currentIndex - 2; i <= currentIndex + 3; ++i)
-    {
-        const int idx = wrapIndex(i);
-        if (overTitle(i, sp, idx)) return idx;
-    }
+int AdPanel::dotAt(juce::Point<int> p) const
+{
+    const auto dots = dotRects();
+    for (int i = 0; i < (int) dots.size(); ++i)
+        if (dots[(size_t) i].expanded(4).contains(p)) return i;
     return -1;
 }
 
@@ -366,112 +351,81 @@ void AdPanel::drawCard(juce::Graphics& g, juce::Rectangle<int> rect, int adIndex
 
 void AdPanel::paint(juce::Graphics& g)
 {
-    const auto full = getLocalBounds();
-
-    if (state == State::Loading)
+    switch (state)
     {
-        g.setColour(juce::Colour(0xff8a8f95));
-        g.setFont(juce::FontOptions(13.0f));
-        g.drawText(tr(u8"広告を読み込み中..."), full, juce::Justification::centred, true);
-        return;
-    }
-
-    if (state == State::NoAds)
-    {
-        // サーバーには到達できたが広告 0 件。エラーではないので中立的な案内のみ
-        // (赤系の警告色・再読み込みボタンは出さない)。
-        g.setColour(juce::Colour(0xff8a8f95));
-        g.setFont(juce::FontOptions(13.0f));
-        g.drawFittedText(tr(u8"現在表示できる広告はありません"),
-                         full.reduced(14), juce::Justification::centred, 2);
-        return;
-    }
-
-    if (state == State::NoData)
-    {
-        auto area = full.reduced(14);
-        const int cy = area.getCentreY();
-
-        g.setColour(juce::Colour(0xffc9ced3));
-        g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
-        g.drawFittedText(tr(u8"広告を読み込めませんでした"),
-                         area.getX(), cy - 50, area.getWidth(), 22,
-                         juce::Justification::centred, 1);
-
-        g.setColour(juce::Colour(0xff8a8f95));
-        g.setFont(juce::FontOptions(12.0f));
-        g.drawFittedText(tr(u8"インターネット接続を確認してください"),
-                         area.getX(), cy - 26, area.getWidth(), 34,
-                         juce::Justification::centredTop, 2);
-
-        auto rb = retryHit();
-        g.setColour(juce::Colour(0xff2a78ff).withAlpha(hoverRetry ? 1.0f : 0.85f));
-        g.fillRoundedRectangle(rb.toFloat(), 6.0f);
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-        g.drawText(tr(u8"再読み込み"), rb, juce::Justification::centred, false);
-        return;
-    }
-
-    // ── ShowingAds ──
-    const auto L = layout();
-    const int n = (int) ads.size();
-    {
-        juce::Graphics::ScopedSaveState s(g);
-        g.reduceClipRegion(L.view);
-
-        if (n == 1)
+        case State::Loading: paintNotice(g, tr(u8"広告を読み込み中...")); break;
+        case State::NoAds:   paintNotice(g, tr(u8"現在表示できる広告はありません")); break;   // エラーではないので控えめに
+        case State::NoData:  paintFailure(g); break;
+        case State::ShowingAds:
         {
-            drawCard(g, cardRect(0, 0.0, L), 0);
-        }
-        else if (n == 2)
-        {
-            drawCard(g, cardRect(0, 0.0, L), 0);
-            drawCard(g, cardRect(1, 0.0, L), 1);
-        }
-        else
-        {
-            const double sp = scrollPos();
-            for (int i = currentIndex - 2; i <= currentIndex + 3; ++i)
-                drawCard(g, cardRect(i, sp, L), wrapIndex(i));
+            {
+                juce::Graphics::ScopedSaveState s(g);
+                g.reduceClipRegion(cardView());
+                for (const auto& card : visibleCards()) drawCard(g, card.area, card.ad);
+            }
+            if (! isMouseOver) break;
+            if (ads.size() >= 2) paintDots(g);
+            if (scrollable())
+            {
+                paintChevron(g, upChevron(),   true,  hoverUp);
+                paintChevron(g, downChevron(), false, hoverDown);
+            }
+            break;
         }
     }
+}
 
-    // ページ位置ドット (下部・ホバー時のみ表示。件数と「いま見えている 2 件」を示す)
-    if ((int) ads.size() >= 2 && isMouseOver)
+void AdPanel::paintNotice(juce::Graphics& g, const juce::String& text) const
+{
+    g.setColour(juce::Colour(0xff8a8f95));
+    g.setFont(juce::FontOptions(13.0f));
+    g.drawFittedText(text, getLocalBounds().reduced(14), juce::Justification::centred, 2);
+}
+
+// 取得に失敗した時: 案内と「再読み込み」
+void AdPanel::paintFailure(juce::Graphics& g) const
+{
+    const auto area = getLocalBounds().reduced(14);
+    const int  cy   = area.getCentreY();
+    g.setColour(juce::Colour(0xffc9ced3));
+    g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
+    g.drawFittedText(tr(u8"広告を読み込めませんでした"), area.withY(cy - 50).withHeight(22), juce::Justification::centred, 1);
+    g.setColour(juce::Colour(0xff8a8f95));
+    g.setFont(juce::FontOptions(12.0f));
+    g.drawFittedText(tr(u8"インターネット接続を確認してください"), area.withY(cy - 26).withHeight(34), juce::Justification::centredTop, 2);
+
+    const auto button = retryHit();
+    g.setColour(juce::Colour(0xff2a78ff).withAlpha(hoverRetry ? 1.0f : 0.85f));
+    g.fillRoundedRectangle(button.toFloat(), 6.0f);
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    g.drawText(tr(u8"再読み込み"), button, juce::Justification::centred, false);
+}
+
+// 件数と、いま見えている 2 件
+void AdPanel::paintDots(juce::Graphics& g) const
+{
+    g.setColour(juce::Colours::black.withAlpha(0.28f));
+    g.fillRoundedRectangle(dotsBacking().toFloat(), 5.0f);
+    const auto dots = dotRects();
+    for (int i = 0; i < (int) dots.size(); ++i)
     {
-        const auto dots = dotRects();
-        g.setColour(juce::Colours::black.withAlpha(0.28f));
-        g.fillRoundedRectangle(dotsBacking().toFloat(), 5.0f);
-
-        const int a0 = currentIndex;
-        const int a1 = wrapIndex(currentIndex + 1);
-        for (int i = 0; i < (int) dots.size(); ++i)
-        {
-            const bool active = (i == a0 || i == a1);   // 表示中の 2 件をハイライト
-            g.setColour(active ? juce::Colour(0xff2a78ff)
-                               : juce::Colours::white.withAlpha(hoverDot == i ? 0.85f : 0.40f));
-            g.fillEllipse(dots[(size_t) i].toFloat());
-        }
+        const bool shown = i == currentIndex || i == wrapIndex(currentIndex + 1);
+        g.setColour(shown ? juce::Colour(0xff2a78ff) : juce::Colours::white.withAlpha(hoverDot == i ? 0.85f : 0.40f));
+        g.fillEllipse(dots[(size_t) i].toFloat());
     }
+}
 
-    // 上下シェブロン (3 件以上 & ホバー時のみ)
-    if (scrollable() && isMouseOver)
-    {
-        auto drawChev = [&g](juce::Rectangle<int> z, bool up, bool hot)
-        {
-            g.setColour(juce::Colours::black.withAlpha(hot ? 0.55f : 0.32f));
-            g.fillEllipse(z.toFloat());
-            auto c = z.toFloat().reduced(7.0f);
-            juce::Path p;
-            if (up) p.addTriangle(c.getCentreX(), c.getY(), c.getRight(), c.getBottom(), c.getX(), c.getBottom());
-            else    p.addTriangle(c.getX(), c.getY(), c.getRight(), c.getY(), c.getCentreX(), c.getBottom());
-            g.setColour(juce::Colours::white.withAlpha(hot ? 1.0f : 0.85f));
-            g.fillPath(p);
-        };
-        drawChev(upChevron(),   true,  hoverUp);
-        drawChev(downChevron(), false, hoverDown);
-    }
+void AdPanel::paintChevron(juce::Graphics& g, juce::Rectangle<int> area, bool up, bool hot)
+{
+    g.setColour(juce::Colours::black.withAlpha(hot ? 0.55f : 0.32f));
+    g.fillEllipse(area.toFloat());
+    const auto  c    = area.toFloat().reduced(7.0f);
+    const float tip  = up ? c.getY() : c.getBottom(), base = up ? c.getBottom() : c.getY();
+    juce::Path p;
+    p.addTriangle(c.getCentreX(), tip, c.getRight(), base, c.getX(), base);
+    g.setColour(juce::Colours::white.withAlpha(hot ? 1.0f : 0.85f));
+    g.fillPath(p);
 }
 
 //==============================================================================
@@ -493,18 +447,15 @@ void AdPanel::mouseDown(const juce::MouseEvent& e)
         if (upChevron().expanded(3).contains(p))   { startScroll(-1); return; }
         if (downChevron().expanded(3).contains(p)) { startScroll(+1); return; }
 
-        // ドットクリックでその広告へジャンプ
-        const auto dots = dotRects();
-        for (int i = 0; i < (int) dots.size(); ++i)
-            if (dots[(size_t) i].expanded(4).contains(p))
-            {
-                currentIndex  = wrapIndex(i);
-                transitioning = false;
-                phase         = 0.0;
-                autoCountdown = kAutoIntervalSec;
-                repaint();
-                return;
-            }
+        if (const int dot = dotAt(p); dot >= 0)   // その広告へ移る
+        {
+            currentIndex  = dot;
+            transitioning = false;
+            phase         = 0.0;
+            autoCountdown = kAutoIntervalSec;
+            repaint();
+            return;
+        }
     }
 
     if (transitioning) return;
@@ -529,12 +480,7 @@ void AdPanel::mouseMove(const juce::MouseEvent& e)
         {
             up = upChevron().expanded(3).contains(p);
             dn = downChevron().expanded(3).contains(p);
-            if (! up && ! dn)
-            {
-                const auto dots = dotRects();
-                for (int i = 0; i < (int) dots.size(); ++i)
-                    if (dots[(size_t) i].expanded(4).contains(p)) dot = i;
-            }
+            if (! up && ! dn) dot = dotAt(p);
         }
         if (! up && ! dn && dot < 0 && ! transitioning)
         {

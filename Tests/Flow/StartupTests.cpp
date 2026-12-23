@@ -33,6 +33,21 @@ namespace peek
     STARTUP_EXPOSE(fileChooser,      std::unique_ptr<juce::FileChooser> StartupComponent::*)
     STARTUP_EXPOSE(tooltipWindow,    std::unique_ptr<juce::TooltipWindow> StartupComponent::*)
 }
+namespace peek
+{
+    template <typename Tag, typename Tag::type Member>
+    struct ExposeAds { friend typename Tag::type access(Tag) { return Member; } };
+   #define ADS_EXPOSE(name, ...) \
+    struct ad_##name##Tag { using type = __VA_ARGS__; friend type access(ad_##name##Tag); }; \
+    template struct ExposeAds<ad_##name##Tag, &AdPanel::name>;
+    ADS_EXPOSE(setAds,         void (AdPanel::*)(std::vector<Ad>))
+    ADS_EXPOSE(onFetchDone,    void (AdPanel::*)(std::vector<Ad>, AdService::FetchResult))
+    ADS_EXPOSE(timerCallback,  void (AdPanel::*)())
+    ADS_EXPOSE(adIndexAt,      int (AdPanel::*)(juce::Point<int>) const)
+    ADS_EXPOSE(titleAdIndexAt, int (AdPanel::*)(juce::Point<int>) const)
+    ADS_EXPOSE(currentIndex,   int AdPanel::*)
+}
+#define ADS(panel, name) ((panel).*access(peek::ad_##name##Tag{}))
 #define SU(s, name) ((*(s).screen).*access(peek::su_##name##Tag{}))
 
 namespace
@@ -94,6 +109,7 @@ public:
         testRecents();
         testDevice();
         testLook();
+        testAds();
     }
 
 private:
@@ -300,6 +316,89 @@ private:
         expect(window == nullptr);
     }
 
+    // 絵を残す (UTAWAVE_STARTUP_IMAGE = フォルダ)。作り直す前と後の見た目を比べる時に使う
+    static juce::Image picture(juce::Component& c, const juce::String& name)
+    {
+        const auto img = c.createComponentSnapshot(c.getLocalBounds(), false, 2.0f);
+        if (const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_STARTUP_IMAGE", {}); dir.isNotEmpty())
+        {
+            const auto file = juce::File(dir).getChildFile(name + ".png");
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat().writeImageToStream(img, out);
+        }
+        return img;
+    }
+
+    void testAds()
+    {
+        forget();
+        for (const bool ads : { false, true }) { Start s(ads); SU(s, locationEditor).setText("/Songs"); SU(s, deviceSummaryLabel).setText("Device", juce::dontSendNotification); picture(*s.screen, ads ? "screen with ads" : "screen"); }
+
+        AdPanel panel;
+        panel.setSize(212, 330);
+        const auto make = [](int n)
+        {
+            std::vector<Ad> list((size_t) n);
+            for (int i = 0; i < n; ++i)
+            {
+                auto& ad = list[(size_t) i];
+                ad.title  = i == 1 ? juce::String() : "Ad " + juce::String(i);
+                ad.pinned = true;   // 並べ替えない
+                ad.image  = juce::Image(juce::Image::RGB, 120, 40 + 30 * i, true);
+                ad.image.clear(ad.image.getBounds(), juce::Colour::fromHSV((float) i * 0.17f, 0.7f, 0.9f, 1.0f));
+            }
+            return list;
+        };
+        const auto at = [&](int x, int y, int mods = 0) { return mouseAt(panel, { x, y }, mods, { x, y }); };
+        const auto hand = [&] { return panel.getMouseCursor() == juce::MouseCursor::PointingHandCursor; };
+        const int mid = panel.getWidth() / 2, left = juce::ModifierKeys::leftButtonModifier;
+
+        beginTest("ads: nothing to show, or no connection");
+        ADS(panel, onFetchDone)({}, AdService::FetchResult::Empty);  const auto none = picture(panel, "ads none");
+        ADS(panel, onFetchDone)({}, AdService::FetchResult::Failed); picture(panel, "ads failed");
+        panel.mouseMove(at(mid, 195)); expect(hand(), "the button to try again"); picture(panel, "ads failed hover");
+        panel.mouseMove(at(mid, 60));  expect(! hand());
+
+        beginTest("ads: one and two stand still, from the top");
+        for (const int n : { 1, 2 })
+        {
+            ADS(panel, setAds)(make(n)); picture(panel, "ads " + juce::String(n));
+            expectEquals(ADS(panel, adIndexAt)({ mid, 20 }), 0);
+            expectEquals(ADS(panel, adIndexAt)({ mid, 200 }), n - 1 == 0 ? -1 : 1);
+            expectEquals(ADS(panel, titleAdIndexAt)({ mid, 20 }), -1, "only over the title");
+            panel.mouseEnter(at(mid, 100)); picture(panel, "ads over " + juce::String(n)); panel.mouseExit(at(mid, 100));
+        }
+
+        beginTest("ads: more than two go round, with dots and arrows under the mouse");
+        ADS(panel, setAds)(make(5)); picture(panel, "ads 5");
+        int titles = 0;
+        for (int y = 0; y < panel.getHeight(); ++y)
+        {
+            const int ad = ADS(panel, adIndexAt)({ mid, y }), title = ADS(panel, titleAdIndexAt)({ mid, y });
+            expect(ad >= -1 && ad < 5 && title != 1 && (title < 0 || title == ad), "each place belongs to one ad");
+            titles += title >= 0;
+        }
+        expect(titles > 24, "the full title can be read");
+        panel.mouseEnter(at(mid, 100)); picture(panel, "ads over 5");
+        panel.mouseMove(at(mid, 18));  expect(hand(), "up"); picture(panel, "ads up");
+        panel.mouseDown(at(mid, 18, left));
+        for (int i = 0; i < 8; ++i) ADS(panel, timerCallback)();
+        picture(panel, "ads moving");
+        for (int i = 0; i < 8; ++i) ADS(panel, timerCallback)();
+        expectEquals(ADS(panel, currentIndex), 4, "one before the first is the last");
+        panel.mouseDown(at(mid, 316, left)); expectEquals(ADS(panel, currentIndex), 2, "the middle dot");
+        panel.mouseMove(at(mid, 316)); expect(hand()); picture(panel, "ads dot");
+        for (int i = 0; i < 200; ++i) ADS(panel, timerCallback)();
+        expectEquals(ADS(panel, currentIndex), 2, "does not move by itself under the mouse");
+        panel.mouseExit(at(mid, 316));
+        for (int i = 0; i < 145; ++i) ADS(panel, timerCallback)();
+        expectEquals(ADS(panel, currentIndex), 3, "moves on when the mouse has left");
+        ADS(panel, onFetchDone)({}, AdService::FetchResult::Empty);
+        const auto again = picture(panel, "ads none again");
+        expect(again.getPixelAt(200, 330) == none.getPixelAt(200, 330));
+    }
+
     void testLook()
     {
         beginTest("new version: a link at the top right, only as wide as its text");
@@ -323,13 +422,7 @@ private:
                 for (auto* b : s.screen->getChildren())
                     if (a < b && a->isVisible() && b->isVisible() && a != &link && b != &link)
                         expect(! a->getBounds().intersects(b->getBounds()), "overlap: " + a->getBounds().toString() + " / " + b->getBounds().toString());
-            const auto img = s.screen->createComponentSnapshot(s.screen->getLocalBounds());
-            expect(img.isValid(), "drawn");
-            if (const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_STARTUP_IMAGE", {}); dir.isNotEmpty())
-            {
-                juce::FileOutputStream os(juce::File(dir).getChildFile(ads ? "startup_ads.png" : "startup.png"));
-                if (os.openedOk()) { os.setPosition(0); os.truncate(); juce::PNGImageFormat().writeImageToStream(img, os); }
-            }
+            expect(picture(*s.screen, ads ? "startup_ads" : "startup").isValid(), "drawn");
         }
         beginTest("tooltips switched off");
         auto p = AppPreferences(); p.showTooltips = false; p.save();

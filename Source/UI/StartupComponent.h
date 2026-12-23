@@ -83,6 +83,14 @@ public:
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
 
 private:
+    void setUpHeader();
+    void setUpNewProject();
+    void setUpDevice();
+    void setUpRecents();
+    void addLabel(juce::Label&, const juce::String& text, const juce::FontOptions&, juce::Colour);
+    void addHeading(juce::Label&, const juce::String& text);
+    void layoutNewProject(juce::Rectangle<int>);
+
     void chooseLocation();
     // 新規プロジェクト保存先の既定 (~/Documents/Utawave) と、前回値の永続化。
     static juce::File defaultProjectLocation();
@@ -101,8 +109,8 @@ private:
     bool srUserPicked { false };   // サンプルレートをユーザーが手動選択したか
     double lastProjectSrPref { 0.0 };   // 前回作成した SR (AppPreferences 由来、0=未設定)。既定に引き継ぐ
 
-    // アップデート通知 (右上のリンク)。GitHub の最新リリース / タグを非同期取得し、現在版より
-    // 新しければリンクを表示する。クリックでリリースページを既定ブラウザで開く。
+    // アップデート通知 (右上のリンク)。公式サイトの版の情報を取り、今の版より新しければ出す。
+    // クリックでダウンロードのページを既定のブラウザで開く
     void startUpdateCheck();
     void showUpdateBanner(const UpdateInfo& info);
     // リンクをテキスト幅に合わせて配置可能領域 (updateBannerArea) の右端へ寄せる。
