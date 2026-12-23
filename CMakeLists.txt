@@ -146,6 +146,7 @@ target_sources(Utawave PRIVATE
     Source/Localisation.cpp
     Source/Audio/AudioEngine.cpp
     Source/Audio/AudioEngine_Export.cpp
+    Source/Audio/AudioEngine_Playback.cpp
     Source/Audio/AudioFileImporter.cpp
     Source/Audio/AudioDeviceSettings.cpp
     Source/Audio/FileStreamVoice.cpp
@@ -481,6 +482,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/Export/Mp3EncoderWriter.cpp
         Source/Audio/AudioEngine.cpp
         Source/Audio/AudioEngine_Export.cpp
+        Source/Audio/AudioEngine_Playback.cpp
         Source/Audio/AudioDeviceSettings.cpp
         Source/Recording/RecordingManager.cpp
         Source/Tracks/Track.cpp
@@ -522,6 +524,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/AudioEngineTests.cpp
         Tests/PlaybackExportTests.cpp
         Tests/EngineSessionTests.cpp
+        Tests/EnginePartsTests.cpp
         Tests/MidiIoTests.cpp
         Tests/BackupManagerTests.cpp
         Tests/AudioClipTests.cpp

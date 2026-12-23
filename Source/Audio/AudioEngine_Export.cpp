@@ -103,6 +103,7 @@ private:
     ClickSynth   clickSynth;
     std::unordered_map<int, std::unique_ptr<InternalSynth>> synths;
     bool         firstBlock { true };
+    double       blockEnd { 0.0 };     // = 次のブロックの先頭
 
     AudioWorkerPool pool;
 };
@@ -286,6 +287,7 @@ void AudioEngine::OfflineRender::run(juce::AudioBuffer<float>& out, const std::f
     {
         if (shouldCancel && shouldCancel()) return;   // 呼び出し側が結果を捨てる
         const int n = juce::jmin(blockSize, toRender - pos);
+        blockEnd = startSec + (double) (pos + n) / sr;
         renderBlock(startSec + (double) pos / sr, n);
         copyToOutput(out, pos, n);
         pos += n;
@@ -403,7 +405,7 @@ void AudioEngine::OfflineRender::renderMidiTrack(MidiPlayback& mp, double posSta
 
     midi.clear();
     if (firstBlock) addStateBefore(midi, mp.events, posStart);
-    addBlockEvents(midi, mp.events, posStart, n, sr, mp.track->getTotalTransposeSemitones());
+    addBlockEvents(midi, mp.events, posStart, blockEnd, n, sr, mp.track->getTotalTransposeSemitones());
 
     midiBuf.setSize(2, n, false, false, true);
     midiBuf.clear();

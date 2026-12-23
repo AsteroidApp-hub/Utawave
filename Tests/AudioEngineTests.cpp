@@ -427,6 +427,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testMonitorThroughInserts();
         testStoppedPluginPreview();
         testLiveMidiInput();
+        testShortBlocksWhileStopped();
         testMidiStateResetOnRestart();
         testAppCaptureMix();
         testDiskStreamingDeterminism();
@@ -2792,6 +2793,36 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         expectEquals(p->pedal, 127, "seeking past the pedal restores it");
         s.engine.stop();
         runBlocks(s.engine, 2);
+    }
+
+    // 停止中の試聴の音は、機器が予定より短いブロックで呼んできても音程が変わらない・途切れない
+    void testShortBlocksWhileStopped()
+    {
+        beginTest("stopped synth preview keeps its pitch when the device sends short blocks");
+        Scene s;
+        auto* t = s.tm->addTrack({}, false);
+        t->setMidiTrack(true); t->setSynthEnabled(true); t->setSynthWaveform(0); t->setVolume(0.0f);
+        s.start();
+        s.engine.setLiveMidiTargetTrack(0);
+        s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+        runBlocks(s.engine, 8);
+
+        std::vector<float> sound;
+        juce::AudioBuffer<float> out(2, kBlock);
+        for (int n : { 100, 37, 256, 1, 480 })
+            for (int k = 0; k < 10; ++k)
+            {
+                s.engine.audioDeviceIOCallbackWithContext(nullptr, 0, out.getArrayOfWritePointers(), 2, n, {});
+                sound.insert(sound.end(), out.getReadPointer(0), out.getReadPointer(0) + n);
+            }
+        int cycles = 0; float biggest = 0.0f;
+        for (size_t i = 1; i < sound.size(); ++i)
+        {
+            if (sound[i - 1] < 0.0f && sound[i] >= 0.0f) ++cycles;
+            biggest = juce::jmax(biggest, std::abs(sound[i] - sound[i - 1]));
+        }
+        expectWithinAbsoluteError((double) cycles, 440.0 * (double) sound.size() / kSR, 1.5);
+        expect(biggest < 0.02f, "no jumps between blocks: " + juce::String(biggest));
     }
 
     void testLiveMidiInput()

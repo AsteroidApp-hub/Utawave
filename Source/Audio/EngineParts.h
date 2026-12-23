@@ -5,7 +5,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cmath>
-#include "EnginePlayHead.h"
+#include "MixBus.h"
 #include "PanLaw.h"
 #include "../Tracks/Track.h"
 #include "../VST/PluginChain.h"
@@ -58,25 +58,6 @@ namespace EngineParts
         dest.addFrom(0, 0, src, 0, 0, n, g.l);
         dest.addFrom(1, 0, src, 1, 0, n, g.r);
     }
-
-    // 1 ブロック分の足し込み先 (フォルダ / リバーブ送り)。最初に足す時にだけ空にするので、
-    // 何も来ないブロックは手間が掛からない。使い終わったら fed を戻す
-    struct MixBus
-    {
-        juce::AudioBuffer<float> buf;
-        bool fed { false };
-
-        juce::AudioBuffer<float>& begin(int n)
-        {
-            if (! fed)
-            {
-                buf.setSize(2, n, false, false, true);
-                buf.clear();
-                fed = true;
-            }
-            return buf;
-        }
-    };
 
     // フェーダーとパンを掛けた音を dest へ、リバーブに送る分を send へ足す
     inline void mixPostFader(const Track* track, const juce::AudioBuffer<float>& src, int n, PanGains g,
@@ -191,11 +172,11 @@ namespace EngineParts
                 mb.addEvent(juce::MidiMessage::noteOn(i / 128 + 1, juce::jlimit(0, 127, i % 128 + transpose), vel), 0);
     }
 
-    // このブロック (posStart から n サンプル) に入るイベントを、移調して足す
+    // このブロック [posStart, posEnd) に入るイベントを、移調して足す。posEnd には次のブロックの posStart と
+    // 同じ値を渡す。計算の仕方が違うと最後の桁がずれて、境目ちょうどの音が 2 回鳴ったり抜けたりする
     inline void addBlockEvents(juce::MidiBuffer& mb, const std::vector<juce::MidiMessage>& events,
-                               double posStart, int n, double sampleRate, int transpose)
+                               double posStart, double posEnd, int n, double sampleRate, int transpose)
     {
-        const double posEnd = posStart + (double) n / sampleRate;
         auto it = std::lower_bound(events.begin(), events.end(), posStart,
                                    [](const juce::MidiMessage& m, double v) { return m.getTimeStamp() < v; });
         for (; it != events.end() && it->getTimeStamp() < posEnd; ++it)

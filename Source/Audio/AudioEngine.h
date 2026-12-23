@@ -10,6 +10,9 @@
 #include "../AppSettings.h"
 #include "../Tracks/AudioClip.h"
 #include "ClickSynth.h"
+#include "Declicker.h"
+#include "LevelMeter.h"
+#include "MixBus.h"
 #include "EnginePlayHead.h"
 #include "AudioWorkerPool.h"
 #include "StreamMirrorRing.h"
@@ -201,10 +204,10 @@ public:
     void   resetLoopWrapCount()      { loopWrapCount.store(0); }
 
     // Levels (call from UI thread only)
-    float getPeakL()     const { return peakL.load(); }
-    float getPeakR()     const { return peakR.load(); }
-    float getVUL()       const { return vuL.load(); }
-    float getVUR()       const { return vuR.load(); }
+    float getPeakL()     const { return masterMeter.l.peakDb.load(); }
+    float getPeakR()     const { return masterMeter.r.peakDb.load(); }
+    float getVUL()       const { return masterMeter.l.vuDb.load(); }
+    float getVUR()       const { return masterMeter.r.vuDb.load(); }
     void  resetPeakHold()     { peakHoldL.store(-96.0f); peakHoldR.store(-96.0f); }
     float getPeakHoldL() const { return peakHoldL.load(); }
     float getPeakHoldR() const { return peakHoldR.load(); }
@@ -214,12 +217,12 @@ public:
     float getInputPeak(int ch) const
     {
         if (ch < 0 || ch >= kMaxInputChannels) return -96.0f;
-        return inputPeak[ch].load();
+        return inputMeters[ch].peakDb.load();
     }
     float getInputVU(int ch) const
     {
         if (ch < 0 || ch >= kMaxInputChannels) return -96.0f;
-        return inputVU[ch].load();
+        return inputMeters[ch].vuDb.load();
     }
 
     // トラック出力レベル（プラグインチェーン通過後・vol/pan 適用前のステレオ L/R）
@@ -231,22 +234,22 @@ public:
     float getTrackOutputPeakL(int trackIdx) const
     {
         if (trackIdx < 0 || trackIdx >= kMaxTracksMeters) return -96.0f;
-        return trackOutPeakL[trackIdx].load();
+        return trackMeters[trackIdx].l.peakDb.load();
     }
     float getTrackOutputPeakR(int trackIdx) const
     {
         if (trackIdx < 0 || trackIdx >= kMaxTracksMeters) return -96.0f;
-        return trackOutPeakR[trackIdx].load();
+        return trackMeters[trackIdx].r.peakDb.load();
     }
     float getTrackOutputVUL(int trackIdx) const
     {
         if (trackIdx < 0 || trackIdx >= kMaxTracksMeters) return -96.0f;
-        return trackOutVUL[trackIdx].load();
+        return trackMeters[trackIdx].l.vuDb.load();
     }
     float getTrackOutputVUR(int trackIdx) const
     {
         if (trackIdx < 0 || trackIdx >= kMaxTracksMeters) return -96.0f;
-        return trackOutVUR[trackIdx].load();
+        return trackMeters[trackIdx].r.vuDb.load();
     }
 
     // Master gain (0.0 - 1.0+)
@@ -378,14 +381,14 @@ public:
         float* const* outputChannelData,      int numOutputChannels,
         int numSamples,
         const juce::AudioIODeviceCallbackContext&) override;
-    // コールバックの実体 (ループ末尾をまたがない範囲ごとに呼ばれる)
-    void processAudioSegment(const float* const* inputChannelData, int numInputChannels,
-                             float* const* outputChannelData, int numOutputChannels, int numSamples);
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
 
 private:
+    struct MidiPlayback;
+    struct RecordingConfig;
+    struct MonitorConfig;
     struct PlaybackSnapshot;   // 定義は MidiPlayback / TrackDelay の後 (lock-free 再生スナップショット)
     // 再生クリップのスナップショット（audio thread が使用）
     // クリップの音量カーブを音声処理へ渡す。編集中の配列を直接読ませると、ポイントの追加で配列が
@@ -456,21 +459,70 @@ private:
                     double posStart, int numSamples, bool preFader = false,
                     bool allowStreaming = true);
 
-    // 1 アクティブトラック (ai = activeTrackIdx 内の位置) のドライ描画 + プラグインチェーン + PDC を
-    // snap.trackBuffers[tidx] に書く。トラックごとに独立な状態のみ触る (= ワーカースレッド並列実行可)。
-    // vol/pan・マスター加算・リバーブ送り・メータは呼び出し側が直列フェーズで行う (共有書込のため)。
-    void renderActiveTrack(PlaybackSnapshot& snap, int ai,
-                           const std::vector<int>& activeTrackIdx,
-                           const std::vector<Track*>& activeTracks,
-                           double posStart, int numSamples,
-                           bool monActive, PluginChain* monChain);
-    // AudioWorkerPool 用ジョブ (ctx = ProduceCtx*)。renderActiveTrack を呼ぶだけの薄いブリッジ。
-    static void produceTrackJob(void* ctx, int ai);
+    // ── audio thread の処理 (AudioEngine_Playback.cpp) ──
 
-    void measureLevel(const float* data, int numSamples,
-                      std::atomic<float>& peak, std::atomic<float>& peakHold,
-                      float& vuSmooth, std::atomic<float>& vu,
-                      float vuCoef);
+    // 1 回分の処理で使うもの。設定やトラックの一覧は、先頭で 1 回だけ受け取る
+    struct Segment
+    {
+        const float* const* in  { nullptr };
+        float* const*       out { nullptr };
+        int numIn { 0 }, numOut { 0 }, n { 0 };
+        std::shared_ptr<PlaybackSnapshot>       snap;
+        std::shared_ptr<const RecordingConfig>  rec;
+        std::shared_ptr<const AppSettings>      settings;
+        std::shared_ptr<const MonitorConfig>    monitor;
+        std::shared_ptr<StreamMirrorRing>       mirror;
+        std::shared_ptr<const AppCaptureVoices> apps;
+        bool   monitoring { false };
+        bool   anySolo    { false };
+        int    liveTarget { -1 };      // MIDI キーボードで弾くトラック
+        double pos        { 0.0 };     // 再生位置 (再生中のみ。end は次のブロックの先頭)
+        double end        { 0.0 };
+
+        bool isMonitorChain(const PluginChain& c) const { return monitoring && monitor->chain == &c; }
+    };
+    struct MidiRestart { bool stopNotes { false }, resendState { false }; };
+
+    void processAudioSegment(const float* const* in, int numIn, float* const* out, int numOut, int numSamples);
+    void processStopped(Segment& s);
+    void processPlaying(Segment& s);
+    static bool anyAppSoloed(const Segment& s);
+
+    // 停止中
+    void mixPreview(Segment& s, const Track* track, int trackIdx, const juce::AudioBuffer<float>& buf);
+    void previewSynths(Segment& s);
+    bool canPreviewInserts(const Segment& s, PluginChain& chain) const;
+    void previewTrackInserts(Segment& s);
+    void flushOldLiveTarget(Segment& s);
+    void previewLiveInserts(Segment& s, bool justStopped);
+
+    // 再生中
+    void renderAudioTracks(Segment& s);
+    void renderAudioTrack(Segment& s, int trackIdx, Track* track);
+    void addTrackOut(Segment& s, const Track* track, int trackIdx, const juce::AudioBuffer<float>& buf);
+    MidiRestart checkMidiContinuity(Segment& s);
+    void renderMidiTracks(Segment& s);
+    const juce::AudioBuffer<float>& renderMidiTrack(Segment& s, MidiPlayback& mp, InternalSynth& syn, MidiRestart restart);
+    void mixFolderBuses(Segment& s);
+    void mixReverbBus(Segment& s);
+    void captureOutput(const Segment& s);
+    void mixMetronome(Segment& s);
+    void advancePosition(Segment& s);
+    void onLoopWrapped(Segment& s, double loopStart);
+
+    // MIDI の受け取り / 入力 / メーター
+    void applyPreviewNotes(PlaybackSnapshot& snap);
+    void receiveLiveMidi(Segment& s);
+    void mixInputMonitoring(Segment& s);
+    static void copyOrClear(juce::AudioBuffer<float>& dest, const float* const (&src)[2], int n, float gain);
+    void mixAppCapture(Segment& s, float* const* out, int numOut);
+    static std::array<const float*, 2> recordingInput(const Segment& s, int inputCh, bool stereo);
+    void writeRecordings(Segment& s);
+    void updateInputMeters(const Segment& s);
+    void meterTrack(int trackIdx, const juce::AudioBuffer<float>& buf, int n, PanGains gains);
+    void decayUnfedTrackMeters();
+    void meterStoppedOutput(const Segment& s);
+    void pushMirror(const Segment& s);
 
     juce::AudioDeviceManager deviceManager;
     juce::AudioFormatManager formatManager;
@@ -532,20 +584,13 @@ private:
     // ── 再生コンテンツ切替のデクリック ──
     // 再生中の Undo / 編集で invalidatePlayback() が走ると、UAF 防止のため一旦 clearPlayback()
     // してから rebuild するため、再生コンテンツが不連続になり「プチッ」というクリックになる。
-    // これを防ぐため、playbackGen の変化を検知したブロックで「直前出力値 declickLast から現在の
-    // workBuffer へ」kDeclickLen サンプルかけてクロスフェードし、不連続点を橋渡しする。
-    // 信号が連続な箇所 (リバーブのテール等) では declickHold≈先頭サンプルとなりほぼ無改変。
-    // playbackGen は clearPlayback/preparePlayback で増やす (UI/audio 間は atomic)。
-    // ループの継ぎ目は短く繋ぐ (長いと先頭の音の立ち上がりが鈍る)
-    static constexpr int      kLoopDeclickLen = 64;    // ~1.3ms @48k
-    static constexpr double   kMinLoopSplitSamples = 256.0;
-    int                       declickLen { 256 };      // audio thread 専用 (今のクロスフェードの長さ)
+    // playbackGen (中身が変わるたびに増える) の変化を見つけたブロックで、直前の出力から短くつなぐ。
+    static constexpr int      kLoopDeclickLen = 64;     // ~1.3ms @48k (長いと先頭の音の立ち上がりが鈍る)
     static constexpr int      kDeclickLen = 256;        // ~5.3ms @48k
+    static constexpr double   kMinLoopSplitSamples = 256.0;
     std::atomic<juce::uint32> playbackGen { 0 };
-    juce::uint32              declickSeenGen     { 0 };  // audio thread 専用
-    int                       declickXfadeRemain { 0 };  // audio thread 専用 (クロスフェード残サンプル)
-    float                     declickLast[2] { 0.0f, 0.0f };// audio thread 専用 (直前出力値)
-    float                     declickHold[2] { 0.0f, 0.0f };// audio thread 専用 (クロスフェード元値)
+    juce::uint32              declickSeenGen { 0 };     // audio thread 専用
+    Declicker                 declicker;
     // トラック単位のドライバッファ（プラグインチェーン処理用、index = trackIdx）は
     // PlaybackSnapshot::trackBuffers に集約 (公開後は構造不変、audio thread が中身のみ書く)。
 
@@ -564,12 +609,6 @@ private:
     // 単一の遅延ライン (循環バッファ) を buf に適用する。applyTrackDelay と書き出しの
     // クリック遅延で共用 (delaySamples==0 は no-op)。
     static void applyDelayLine(TrackDelay& d, juce::AudioBuffer<float>& buf, int numSamples);
-    // 入力モニターの返しを出力へミックス (ドライ + モニターリバーブ)。録音には焼かない。
-    // monChain が非 null かつ非空なら、返し音をそのチェーンに通す (INS をライブに掛ける)。
-    void mixInputMonitoring(const float* const* inputChannelData, int numInputChannels,
-                            float* const* outputChannelData, int numOutputChannels,
-                            int numSamples, class PluginChain* monChain,
-                            int monInputCh, bool monStereo, float monPan, float monGain);
     static void finishClick(Track* click, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi,
                             EnginePlayHead* head, TrackDelay& delay, int numSamples);
 
@@ -653,10 +692,9 @@ private:
 
     // 簡易リバーブ送りバス (各トラックの reverbSend を合算し、ウェットだけマスターへ加算)
     juce::Reverb              masterReverbBus;
-    juce::AudioBuffer<float>  reverbSendBuf;
+    MixBus                    reverbSend;
     // メトロノーム合成音を CLICK トラックの INS チェーンへ通すためのスクラッチ (audio thread 専用)。
-    juce::AudioBuffer<float>  clickSynthBuf;
-    double                    reverbPreparedSr { 0.0 };
+    juce::AudioBuffer<float>  clickBuf;
     // リバーブのテールが内部に残っているか (audio thread 専用)。停止に入った最初の
     // ブロックで一度だけ reset するためのフラグ。これが無いと前回のテールが凍結保持され、
     // 次の再生で送りが発生した瞬間に古い残響が混入する。
@@ -677,32 +715,15 @@ private:
     juce::AudioBuffer<float> captureBuffer;
     juce::CriticalSection    captureLock;
 
-    std::atomic<float> peakL    { -96.0f };
-    std::atomic<float> peakR    { -96.0f };
+    // ── レベルメーター ──
+    StereoMeter        masterMeter;
     std::atomic<float> peakHoldL { -96.0f };
     std::atomic<float> peakHoldR { -96.0f };
-    std::atomic<float> vuL      { -96.0f };
-    std::atomic<float> vuR      { -96.0f };
-
-    float vuSmoothL { 0.0f };
-    float vuSmoothR { 0.0f };
-
-    // 入力チャンネル毎のメータ
-    std::atomic<float> inputPeak[kMaxInputChannels] {};
-    std::atomic<float> inputVU  [kMaxInputChannels] {};
-    float inputVUSmooth[kMaxInputChannels] {};
-
-    // トラック出力毎のメータ（プラグイン処理後の純粋トラック信号）
-    std::atomic<float> trackOutPeakL[kMaxTracksMeters] {};
-    std::atomic<float> trackOutPeakR[kMaxTracksMeters] {};
-    std::atomic<float> trackOutVUL  [kMaxTracksMeters] {};
-    std::atomic<float> trackOutVUR  [kMaxTracksMeters] {};
-    float trackOutVUSmoothL[kMaxTracksMeters] {};
-    float trackOutVUSmoothR[kMaxTracksMeters] {};
-    // このブロックで出力メータが測定されたか (再生ブランチ専用の audio thread スクラッチ)。
-    // 測定されなかったトラック (ミュート/ソロ外/未 fed フォルダバス) はブロック末尾で
-    // decayTrackMeter により減衰させ、メータが最後の値のまま凍結するのを防ぐ。
-    juce::uint8 trackMeterFed[kMaxTracksMeters] {};
+    LevelMeter         inputMeters[kMaxInputChannels];
+    StereoMeter        trackMeters[kMaxTracksMeters];         // 音量とパンの後のレベル
+    bool               trackMeterFed[kMaxTracksMeters] {};    // このブロックで測ったか (audio thread 専用)
+    float              vuCoef { 0.0f };                       // audio thread 専用 (ブロック長が変わった時だけ計算し直す)
+    int                vuCoefForSamples { -1 };
     // 実トラック数。停止中の減衰ループをこの数まで（かつ無音は早期スキップ）に
     // 制限し、アイドル時の不要な log10 を避ける。preparePlayback で更新。
     std::atomic<int> meterTrackCount { 0 };
@@ -771,9 +792,6 @@ private:
     void drainRetiredAppCapVoices();   // clearPlayback 用: audio が旧 config を手放すまで待つ (chain UAF バリア)
     std::vector<float> appCapScratchL, appCapScratchR;   // aboutToStart で確保
     juce::MidiBuffer   appCapMidiScratch;                // voice の chain 処理用 (audio thread 専用・常に空で渡す)
-    void mixAppCapture(const AppCaptureVoices& voices, const PlaybackSnapshot& snap,
-                       float* const* outputChannelData, int numOutputChannels,
-                       int numSamples, float vuCoef) noexcept;
 
     // モニター FX 経由用スクラッチ (audioDeviceAboutToStart で確保・audio thread 専用)。
     juce::AudioBuffer<float> monitorChainBuf;
@@ -809,11 +827,6 @@ private:
     juce::MidiBuffer    chainMidiScratch;
     // MIDI トラックの note/state イベントを詰める専用バッファ (chainMidiScratch とは別物)。
     juce::MidiBuffer    synthMidiScratch;
-
-    // ── VU 係数キャッシュ (numSamples / SR 不変なら std::exp を再計算しない) ──
-    int   vuCoefForSamples { -1 };
-    float vuCoefCached     { 0.0f };
-    float vuOneMinusCached { 0.0f };
 
 public:
     // ピアノロール等の UI から MIDI ノート単発プレビュー (内蔵シンセ経由)
@@ -900,25 +913,29 @@ private:
         // フォルダ配下の子トラック出力 (vol/pan 後) はマスターでなくフォルダバスへ加算し、
         // フォルダの INS チェーン → フォルダ Vol を通してからマスターへ加算する。
         // Mute/Solo は子へ継承 (アクティブトラック判定側で解決)。構造は公開後不変。
-        // buf/fed は単一 audio thread が毎ブロック書く scratch (書き出しはローカル実体を使う)。
+        // bus は単一 audio thread が毎ブロック書く scratch (書き出しはローカル実体を使う)。
         // Track* は clipTracks と同じく clearPlayback() の drain バリアで保護される。
         struct FolderBus
         {
             int    trackIdx { -1 };
             Track* track    { nullptr };
-            juce::AudioBuffer<float> buf;
-            bool   fed { false };
+            MixBus bus;
         };
         std::vector<FolderBus> folderBuses;       // trackIdx 昇順 (加算順の決定論)
         std::vector<int>       folderBusOfTrack;  // trackIdx → folderBuses index (-1 = 非所属)
         std::vector<Track*>    folderOfTrack;     // trackIdx → 親フォルダ Track* (nullptr = 非所属)
 
-        Track*                folderOf(int trackIdx) const noexcept;     // 無ければ nullptr
+        // トラック番号から引く。無ければ nullptr
+        Track*                folderOf(int trackIdx) const noexcept;
+        FolderBus*            busOf(int trackIdx) noexcept;
+        InternalSynth*        synthOf(int trackIdx) const noexcept;
+        const MidiPlayback*   midiOf(int trackIdx) const noexcept;
         ExternalClipRenderer* rendererOf(int trackIdx) const noexcept;
+        bool                  hasBuffer(int trackIdx) const noexcept;
+        juce::AudioBuffer<float>& silentBuffer(int trackIdx, int numSamples);
         bool                  anySoloed() const noexcept;                // アプリ音声は含まない
     };
     bool   midiFlushOnPlay { true };     // 再生開始時に、前回の再生で鳴り残った音を止める
-    bool   midiFlushLiveChain { false }; // 停止した時に、ライブ演奏先の音源の音を止める
     std::atomic<double> lastBlockPosEnd { -1.0 };  // 不連続検知用 (再生中の作り直しで画面側も -1 を書く)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)

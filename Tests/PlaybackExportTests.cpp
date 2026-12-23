@@ -9,6 +9,44 @@
 
 using namespace RandomSong;
 
+namespace
+{
+// 届いた MIDI ノートを、鳴らし始めてからのサンプル位置と一緒に書き留める音源の代わり
+struct NoteRecorder : public juce::AudioPluginInstance
+{
+    NoteRecorder() : juce::AudioPluginInstance(BusesProperties()
+              .withInput ("In",  juce::AudioChannelSet::stereo())
+              .withOutput("Out", juce::AudioChannelSet::stereo())) {}
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer& midi) override
+    {
+        for (const auto meta : midi)
+            if (const auto m = meta.getMessage(); m.isNoteOn())
+                notes.push_back({ m.getNoteNumber(), done + meta.samplePosition });
+        done += b.getNumSamples();
+    }
+    using juce::AudioProcessor::processBlock;
+    const juce::String getName() const override            { return "NoteRecorder"; }
+    void prepareToPlay(double, int) override               {}
+    void releaseResources() override                       {}
+    double getTailLengthSeconds() const override           { return 0.0; }
+    bool acceptsMidi() const override                      { return true; }
+    bool producesMidi() const override                     { return false; }
+    juce::AudioProcessorEditor* createEditor() override    { return nullptr; }
+    bool hasEditor() const override                        { return false; }
+    int getNumPrograms() override                          { return 1; }
+    int getCurrentProgram() override                       { return 0; }
+    void setCurrentProgram(int) override                   {}
+    const juce::String getProgramName(int) override        { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override  {}
+    void setStateInformation(const void*, int) override    {}
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = getName(); }
+
+    std::vector<std::pair<int, juce::int64>> notes;
+    juce::int64 done { 0 };
+};
+}
+
 struct PlaybackExportTests : public juce::UnitTest
 {
     PlaybackExportTests() : juce::UnitTest("Playback matches export") {}
@@ -74,8 +112,71 @@ struct PlaybackExportTests : public juce::UnitTest
         expect(same, "seed " + juce::String(seed) + (effects ? " fx" : " dry") + " differs by " + juce::String(diff, 6));
     }
 
+    // 拍にぴったり合わせたノートは、ブロックの境目ちょうどに来ることが多い (48kHz・480 サンプルなら 10ms ごと)。
+    // 境目の時刻の計算が前後のブロックで食い違うと、同じ音が 2 回鳴ったり抜けたりする
+    void notesOnBlockEdges(double rate, int block, double bpm, double from)
+    {
+        juce::AudioFormatManager fmt;
+        fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto* t = tm.addTrack({}, false);
+        t->setMidiTrack(true); t->setSynthEnabled(false);
+        const double step = 60.0 / bpm / 4.0, length = 12.0;
+        auto* clip = t->addMidiClip(0.0, from + length + 1.0);
+        std::vector<std::pair<int, juce::int64>> expected;
+        for (int k = 0; k * step < from + length; ++k)
+        {
+            const int note = 40 + k % 40;
+            auto on = juce::MidiMessage::noteOn(1, note, (juce::uint8) 100); on.setTimeStamp(k * step);
+            auto off = juce::MidiMessage::noteOff(1, note);                  off.setTimeStamp((k + 0.5) * step);
+            clip->getSequence().addEvent(on); clip->getSequence().addEvent(off);
+            if (k * step >= from) expected.push_back({ note, juce::roundToInt((k * step - from) * rate) });
+        }
+        clip->getSequence().updateMatchedPairs();
+        auto owned = std::make_unique<NoteRecorder>();
+        auto& seen = *owned;
+        t->getPluginChain().addPlugin(std::move(owned));
+
+        AudioEngine e;
+        SizedDevice device(rate, block);
+        e.audioDeviceAboutToStart(&device);
+        e.preparePlayback(tm);
+        const juce::String where = juce::String(rate) + " Hz, " + juce::String(block) + " samples, " + juce::String(bpm) + " bpm, from " + juce::String(from);
+        auto check = [&](const juce::String& how)
+        {
+            expectEquals((int) seen.notes.size(), (int) expected.size(), how + ": each note once at " + where);
+            int wrong = 0;
+            for (size_t i = 0; i < juce::jmin(seen.notes.size(), expected.size()); ++i)
+                if (seen.notes[i].first != expected[i].first || std::abs(seen.notes[i].second - expected[i].second) > 1) ++wrong;
+            expectEquals(wrong, 0, how + ": in the right place at " + where);
+            seen.notes.clear(); seen.done = 0;
+        };
+
+        juce::AudioBuffer<float> file;
+        e.renderOfflineRange(from, from + length, file);
+        check("export");
+
+        juce::AudioBuffer<float> out(2, block);
+        e.setPosition(from);
+        e.play();
+        while (seen.done < (juce::int64) std::llround(length * rate))
+            e.audioDeviceIOCallbackWithContext(nullptr, 0, out.getArrayOfWritePointers(), 2,
+                                               (int) juce::jmin((juce::int64) block, (juce::int64) std::llround(length * rate) - seen.done), {});
+        check("playback");
+        e.audioDeviceStopped();
+        e.clearPlayback();
+    }
+
     void runTest() override
     {
+        beginTest("notes on the edge of a block sound exactly once");
+        for (const double bpm : { 100.0, 120.0, 150.0 })
+            for (const double from : { 0.0, 2.0 })
+            {
+                notesOnBlockEdges(48000.0, 480, bpm, from);
+                notesOnBlockEdges(48000.0, 128, bpm, from);
+                notesOnBlockEdges(44100.0, 441, bpm, from);
+            }
         dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawavePlaybackExport" + juce::String(juce::Time::getHighResolutionTicks()));
         writeSources(dir);
         juce::int64 first = 1; int count = 12;
