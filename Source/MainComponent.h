@@ -404,7 +404,7 @@ private:
     std::vector<Track*> midiCaptureTracks;          // 録音開始時に Rec アームされていた MIDI トラック (配置先)
     bool beginMidiCapture(double recStart);        // アーム済み MIDI トラックが無ければ false
     // discard=true はテイクを捨てる (Q リテイク)。配置は Rec アーム済みの全 MIDI トラックへ
-    void finalizeMidiRecording(double stopPos, bool discard);
+    bool finalizeMidiRecording(double stopPos, bool discard);
     void commitRetrospective();
     // ── オーディオインポート ──
     // 変換本体 (ファイル I/O のみ・UI/trackManager に触れない)。バックグラウンドスレッドから

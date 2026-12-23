@@ -652,6 +652,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/SmallWindowTests.cpp
         Tests/Flow/AudioFilesTests.cpp
         Tests/Flow/ExportFlowTests.cpp
+        Tests/Flow/KeyboardFlowTests.cpp
         Tests/Flow/KeyMatrixTests.cpp
         ${_flow_app_sources}
     )

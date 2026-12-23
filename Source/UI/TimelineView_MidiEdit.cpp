@@ -461,14 +461,14 @@ void TimelineView::carveMidiRange(Track* track, double a, double b,
     if (track != nullptr) MidiClipCarve::carveRange(*track, a, b, removes, adds);
 }
 
-void TimelineView::placeRecordedMidiClip(Track* track,
+bool TimelineView::placeRecordedMidiClip(Track* track,
                                          const std::vector<juce::MidiMessage>& absEvents,
-                                         double stopPos)
+                                         double stopPos, bool newTransaction)
 {
-    if (track == nullptr) return;
+    if (track == nullptr) return false;
     double firstOn = 0.0, lastEnd = 0.0;
     if (!MidiRecorder::noteSpan(absEvents, stopPos, firstOn, lastEnd))
-        return;   // ノートが 1 つも無ければクリップを作らない (CC だけの誤爆防止)
+        return false;   // ノートが 1 つも無ければクリップを作らない (CC だけの誤爆防止)
     firstOn = juce::jmax(0.0, firstOn);
     lastEnd = juce::jmax(lastEnd, firstOn + 0.01);
 
@@ -477,7 +477,7 @@ void TimelineView::placeRecordedMidiClip(Track* track,
     const double clipStart = ruler.barStartSecs(ruler.barAtTime(firstOn));
     const double clipEnd   = ruler.barStartSecs(
         ruler.barAtTime(juce::jmax(clipStart, lastEnd) - 1e-6) + 1);
-    if (clipEnd <= clipStart + 1e-6) return;
+    if (clipEnd <= clipStart + 1e-6) return false;
 
     using NewMidiClip = EditActions::MidiClipReplaceAction::NewMidiClip;
     NewMidiClip np;
@@ -492,7 +492,8 @@ void TimelineView::placeRecordedMidiClip(Track* track,
     adds.push_back(std::move(np));
 
     clearAllSelections();   // 置換で破棄されるクリップを指す選択を先に解除
-    pushMidiReplaceAction(track, std::move(removes), std::move(adds));
+    pushMidiReplaceAction(track, std::move(removes), std::move(adds), newTransaction);
+    return true;
 }
 
 // ── MIDI クリップのクォンタイズ (タイムライン右クリック) ─────────────────

@@ -303,9 +303,9 @@ public:
     }
     // MIDI 録音の確定配置: キャプチャ列 (タイムライン秒タイムスタンプ) を小節単位のクリップに
     // して track へ置く。重なった既存クリップは置換 (音声のパンチインと同じ作法・テイク無し)。
-    // 1 トラック 1 トランザクション (pushMidiReplaceAction 経由で Undo 可)
-    void placeRecordedMidiClip(Track* track, const std::vector<juce::MidiMessage>& absEvents,
-                               double stopPos);
+    // newTransaction = false は、直前と同じ Undo 1 回分に含める (複数トラック同時の録音)。置いたら true
+    bool placeRecordedMidiClip(Track* track, const std::vector<juce::MidiMessage>& absEvents,
+                               double stopPos, bool newTransaction = true);
     // クリップを全トラックより下の空き領域へドロップした時: 新規トラックを作って移す。
     // MainComponent が Undo (TrackAdd + ClipDelete + ClipAdd) を 1 トランザクションで配線する。
     std::function<void(const EditActions::ClipParams& /*p*/, bool /*stereo*/,

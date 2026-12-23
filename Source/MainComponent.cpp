@@ -1117,7 +1117,7 @@ void MainComponent::stopRecording(bool takesOnly)
         statusBar.setMessage(tr(u8"録音した音が無音でした。マイクの使用許可と、トラックの入力 (In:) を確認してください"), 12000);
     // MIDI 録音の確定 (テイクレーンが無いので takesOnly = Q リテイクの「テイクを残す」でも
     // 破棄する。残す先が無く、次の録り直しの重なり置換で消える運命のクリップを置かない)
-    finalizeMidiRecording(stopPos, /*discard*/ takesOnly);
+    const bool midiPlaced = finalizeMidiRecording(stopPos, /*discard*/ takesOnly);
     isRecording = false;
     markProjectDirty();   // 録音結果はプロジェクトの変更
     toolbar.setRecording(false);
@@ -1135,7 +1135,7 @@ void MainComponent::stopRecording(bool takesOnly)
     if (!preRecSnaps.empty())
     {
         using ClipSnap = EditActions::LaneSnapshotAction::ClipSnap;
-        undoManager.beginNewTransaction();
+        if (! midiPlaced) undoManager.beginNewTransaction();   // 一緒に弾いた MIDI も Undo 1 回で戻す
         auto onChange = [this]
         {
             markProjectDirty();
@@ -1253,10 +1253,11 @@ bool MainComponent::beginMidiCapture(double recStart)
 // 録音停止/リテイクからの確定。discard=true はキャプチャを捨てるだけ (クリップを置かない)。
 // 配置は Rec アーム済みの全 MIDI トラックへ (音声の複数トラック同時録音と同じ作法。
 // 小節スナップ / 重なり置換 / Undo は TimelineView::placeRecordedMidiClip が行う)
-void MainComponent::finalizeMidiRecording(double stopPos, bool discard)
+// クリップを置いたら true (新しい Undo の 1 回分を始めてある。同時に録った音声もそこへ入れる)
+bool MainComponent::finalizeMidiRecording(double stopPos, bool discard)
 {
     timelineView.setMidiRecordingIndicator(false, 0.0);
-    if (!midiCaptureActive.load()) return;
+    if (!midiCaptureActive.load()) return false;
     midiCaptureActive.store(false);
 
     std::vector<juce::MidiMessage> events;
@@ -1266,15 +1267,17 @@ void MainComponent::finalizeMidiRecording(double stopPos, bool discard)
     }
     auto targets = std::move(midiCaptureTracks);
     midiCaptureTracks.clear();
-    if (discard || events.empty()) return;
+    if (discard || events.empty()) return false;
     MidiRecorder::closeNotesAtLoopWrap(events, loopActive ? loopStartSecs : 0.0,
                                        loopActive ? loopEndSecs : 0.0, stopPos);
 
+    bool placed = false;
     for (auto* t : targets)
     {
         if (t == nullptr || trackManager.indexOf(t) < 0 || !t->isMidiTrack()) continue;
-        timelineView.placeRecordedMidiClip(t, events, stopPos);
+        placed = timelineView.placeRecordedMidiClip(t, events, stopPos, /*newTransaction*/ ! placed) || placed;
     }
+    return placed;
 }
 
 void MainComponent::scheduleWaveformRefresh()
