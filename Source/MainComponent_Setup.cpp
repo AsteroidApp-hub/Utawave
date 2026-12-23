@@ -449,9 +449,7 @@ void MainComponent::startAudioAndMidi()
     toolbar.setBpm(bpm);
     audioEngine.setMetronomeBpm(bpm);
     toolbar.setTimePosition(0.0, 1, 1);
-    statusBar.setSampleRate((int) appSettings.projectSampleRate);
     statusBar.setBitDepth(appSettings.projectBitDepth);
-    statusBar.setTrackCount(0);
 
     audioEngine.initialise();
 
@@ -479,7 +477,6 @@ void MainComponent::startAudioAndMidi()
     if (auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice())
     {
         int sr = (int)dev->getCurrentSampleRate();
-        statusBar.setSampleRate(sr);
         timelineView.setSampleRate((double)sr);
     }
 }

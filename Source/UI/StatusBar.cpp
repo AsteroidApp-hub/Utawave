@@ -29,251 +29,167 @@ static double getProcessMemoryMB()
     return 0.0;
 }
 
-StatusBar::StatusBar()
+namespace
 {
-    startTimerHz(1);
+juce::String hzText(double r) { return juce::String((juce::int64) std::llround(r)) + " Hz"; }
+juce::FontOptions textFont()  { return juce::FontOptions(11.0f); }
 }
 
-StatusBar::~StatusBar()
-{
-    stopTimer();
-}
+StatusBar::StatusBar()  { startTimerHz(1); }
+StatusBar::~StatusBar() { stopTimer(); }
 
 void StatusBar::timerCallback()
 {
-    cpuUsage = getCpuPercent ? getCpuPercent() : 0.0;
-    memoryMB = getProcessMemoryMB();
+    cpuPercent = getCpuPercent ? getCpuPercent() : 0.0;
+    memoryMB   = getProcessMemoryMB();
     if (message.isNotEmpty() && juce::Time::getMillisecondCounter() >= messageExpiresAtMs)
+    {
         message.clear();
+        repaint();
+    }
+    update();
+}
 
-    // 表示される値が変化したときだけ再描画する (何も変わらないなら repaint しない)。
-    const double shownCpu     = juce::String(cpuUsage, 1).getDoubleValue();
-    const double shownMemory  = juce::String(memoryMB, 0).getDoubleValue();
-    const bool   messageShown = message.isNotEmpty();
+void StatusBar::setBitDepth(int bits) { bitDepth = bits; update(); }
 
-    const bool changed = shownCpu     != lastShownCpu
-                      || shownMemory  != lastShownMemory
-                      || messageShown != lastMessageVisible
-                      || message      != lastShownMessage;
-
-    if (!changed)
-        return;
-
-    lastShownCpu       = shownCpu;
-    lastShownMemory    = shownMemory;
-    lastShownMessage   = message;
-    lastMessageVisible = messageShown;
-
-    repaint();
+void StatusBar::setSampleRates(double deviceSr, std::vector<double> mismatched)
+{
+    deviceRate      = deviceSr;
+    mismatchedRates = std::move(mismatched);
+    if (mismatchedRates.empty() && hovered == Id::sampleRate) setHovered(Id::none);   // もう押せない
+    update();
 }
 
 void StatusBar::setMessage(const juce::String& text, int durationMs)
 {
     message = text;
-    messageExpiresAtMs = juce::Time::getMillisecondCounter() + (juce::uint32)juce::jmax(0, durationMs);
+    messageExpiresAtMs = juce::Time::getMillisecondCounter() + (juce::uint32) juce::jmax(0, durationMs);
     repaint();
 }
 
-static juce::String hzText(double r)
+void StatusBar::setWaveformProgress(int remaining, int total)
 {
-    return juce::String((juce::int64) std::llround(r)) + " Hz";
-}
-
-void StatusBar::setSampleRates(double deviceSr, std::vector<double> mismatched)
-{
-    if (std::abs(deviceSr - deviceRate) < 0.5 && mismatched == mismatchedRates)
-        return;
-    deviceRate = deviceSr;
-    mismatchedRates = std::move(mismatched);
-    if (! srMismatch()) srHover = false;
+    wfRemaining = remaining;
+    wfTotal     = total;
     repaint();
 }
 
-juce::String StatusBar::getTooltip()
+//==============================================================================
+// 並べる項目を作り直す。見た目が変わった時だけ描き直す
+void StatusBar::update()
 {
-    const auto pos = getMouseXYRelative();
-    if (! srBounds.contains(pos))
-        return {};
-    if (srMismatch())
-        return tr(u8"音声ファイルとオーディオ機器のサンプリングレートが一致していません。"
-                  u8"このままだと音程が変わり、ノイズが出ます。クリックで直し方を表示します");
-    return tr(u8"オーディオ機器のサンプリングレート (音声ファイルと一致しています)");
+    std::vector<Item> now;
+    int x = 8;
+    const auto left = [&](Id id, const juce::String& text, int width)
+    {
+        now.push_back({ id, text, { x, 0, width, getHeight() } });
+        x += width;
+    };
+    const auto widthOf = [](const juce::String& text, int atLeast)
+    {
+        return juce::jmax(atLeast, juce::GlyphArrangement::getStringWidthInt(juce::Font(textFont()), text) + 24);
+    };
+
+    left(Id::cpu,    juce::String::formatted("CPU: %.1f%%", cpuPercent), 120);
+    left(Id::memory, juce::String::formatted("Memory: %.0f MB", memoryMB), 140);
+    if (deviceRate > 0.0)
+    {
+        // 普段は機器のレート。音声ファイルと違っていれば両方
+        juce::StringArray files;
+        for (const double r : mismatchedRates) files.add(hzText(r));
+        const auto text = files.isEmpty() ? hzText(deviceRate)
+                                          : tr(u8"音声 {FILE} / 機器 {DEV}").replace("{FILE}", files.joinIntoString(", "))
+                                                                            .replace("{DEV}", hzText(deviceRate));
+        left(Id::sampleRate, text, widthOf(text, 90));
+    }
+    if (bitDepth > 0)
+    {
+        const auto text = juce::String(bitDepth) + (bitDepth >= 32 ? " bit float" : " bit");
+        left(Id::bitDepth, text, widthOf(text, 60));
+    }
+    int right = getWidth();
+    const auto fromRight = [&](Id id, const juce::String& text, int width)
+    {
+        right -= width;
+        now.push_back({ id, text, { right, 0, width, getHeight() } });
+    };
+    fromRight(Id::shortcuts, platformMenuShortcut(juce::String::fromUTF8(u8"⌘/")) + "  " + tr(u8"ショートカット"), 138);
+    fromRight(Id::lyrics,    tr(u8"歌詞パッド"), 92);
+
+    messageArea = { x + 8, 0, juce::jmax(0, right - 8 - (x + 8)), getHeight() };   // 残った真ん中
+    if (now == items) return;
+    items = std::move(now);
+    repaint();
 }
 
 void StatusBar::paint(juce::Graphics& g)
 {
     g.fillAll(AppColours::panelBg);
-
     g.setColour(AppColours::separator);
-    g.drawLine(0.0f, 0.0f, (float)getWidth(), 0.0f, 1.0f);
+    g.drawLine(0.0f, 0.0f, (float) getWidth(), 0.0f, 1.0f);
+    g.setFont(textFont());
 
-    g.setColour(AppColours::textDim);
-    g.setFont(juce::FontOptions(11.0f));
-
-    auto drawItem = [&](const juce::String& text, int x, int w)
+    for (const auto& item : items)
     {
-        g.drawText(text, x, 0, w, getHeight(), juce::Justification::centred);
-        g.setColour(AppColours::separator);
-        g.drawLine((float)(x + w), 2.0f, (float)(x + w), (float)(getHeight() - 2), 1.0f);
-        g.setColour(AppColours::textDim);
-    };
-
-    int x = 8;
-
-    drawItem(juce::String::formatted("CPU: %.1f%%", cpuUsage), x, 120);          x += 120;
-    drawItem(juce::String::formatted("Memory: %.0f MB", memoryMB), x, 140);      x += 140;
-
-    // ── サンプリングレート: 通常は機器のレート。音声ファイルとずれていれば赤で両方を出す ──
-    srBounds = {};
-    if (deviceRate > 0.0)
-    {
-        juce::String text;
-        if (srMismatch())
+        const bool atRight = item.id == Id::shortcuts || item.id == Id::lyrics;
+        const bool hot     = item.id == hovered;
+        const bool warning = item.id == Id::sampleRate && ! mismatchedRates.empty();
+        if (warning)
         {
-            juce::StringArray files;
-            for (double r : mismatchedRates) files.add(hzText(r));
-            text = tr(u8"音声 {FILE} / 機器 {DEV}")
-                       .replace("{FILE}", files.joinIntoString(", "))
-                       .replace("{DEV}", hzText(deviceRate));
+            g.setColour(AppColours::recRed.withAlpha(hot ? 0.35f : 0.22f));
+            g.fillRect(item.area.reduced(2, 3));
         }
-        else
-        {
-            text = hzText(deviceRate);
-        }
-        const juce::Font font { juce::FontOptions(11.0f) };
-        const int w = juce::jmax(90, juce::GlyphArrangement::getStringWidthInt(font, text) + 24);
-        srBounds = { x, 0, w, getHeight() };
-        if (srMismatch())
-        {
-            g.setColour(AppColours::recRed.withAlpha(srHover ? 0.35f : 0.22f));
-            g.fillRect(srBounds.reduced(2, 3));
-            g.setColour(srHover ? AppColours::textBright : AppColours::text);
-        }
-        drawItem(text, x, w);
-        x += w;
-    }
+        g.setColour(hot ? AppColours::textBright : warning ? AppColours::text : AppColours::textDim);
+        g.drawText(item.text, item.area.reduced(atRight ? 8 : 0, 0), juce::Justification::centred);
 
-    if (bitDepth > 0)
-    {
-        const juce::String text = bitDepth >= 32 ? juce::String(bitDepth) + " bit float"
-                                                 : juce::String(bitDepth) + " bit";
-        const juce::Font font { juce::FontOptions(11.0f) };
-        const int w = juce::jmax(60, juce::GlyphArrangement::getStringWidthInt(font, text) + 24);
-        drawItem(text, x, w);
-        x += w;
-    }
-
-    // ── 右端: ショートカット一覧へのヒント (クリックで開く) ──
-    {
-        // Mac は ⌘/ ・非 Mac は Ctrl+/ (メニューのショートカット列と同じ変換ヘルパに集約)
-        const juce::String keyHint = platformMenuShortcut(juce::String::fromUTF8(u8"⌘/"));
-        const juce::String hint = keyHint + "  " + tr(u8"ショートカット");
-        const int hw = 138;
-        helpHintBounds = juce::Rectangle<int>(getWidth() - hw, 0, hw, getHeight());
-
-        // 左に区切り線
+        const float edge = (float) (atRight ? item.area.getX() : item.area.getRight());
         g.setColour(AppColours::separator);
-        g.drawLine((float) helpHintBounds.getX(), 2.0f,
-                   (float) helpHintBounds.getX(), (float) (getHeight() - 2), 1.0f);
-
-        g.setColour(helpHover ? AppColours::textBright : AppColours::textDim);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(hint, helpHintBounds.reduced(8, 0), juce::Justification::centred);
+        g.drawLine(edge, 2.0f, edge, (float) (getHeight() - 2), 1.0f);
     }
 
-    // ── ショートカットの左: 歌詞パッドを開くヒント (クリックで開く) ──
-    {
-        const int lw = 92;
-        lyricsHintBounds = juce::Rectangle<int>(helpHintBounds.getX() - lw, 0, lw, getHeight());
-
-        // 左に区切り線
-        g.setColour(AppColours::separator);
-        g.drawLine((float) lyricsHintBounds.getX(), 2.0f,
-                   (float) lyricsHintBounds.getX(), (float) (getHeight() - 2), 1.0f);
-
-        g.setColour(lyricsHover ? AppColours::textBright : AppColours::textDim);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(tr(u8"歌詞パッド"), lyricsHintBounds.reduced(8, 0), juce::Justification::centred);
-    }
-
-    // メッセージ域は左の固定項目と右端ヒント群の間。極端に狭い幅でも負にならないようクランプ。
-    const int msgX = x + 8;
-    const int msgW = juce::jmax(0, (lyricsHintBounds.getX() - 8) - msgX);
-
-    // 波形ロード中は進捗を優先表示。完了 (remaining==0) 後は通常メッセージを表示。
-    if (wfRemaining > 0)
-    {
-        const int loaded = juce::jmax(0, wfTotal - wfRemaining);
-        g.setColour(AppColours::accent);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(tr(u8"波形を読み込み中… ")
-                       + juce::String(loaded) + " / " + juce::String(wfTotal),
-                   msgX, 0, msgW, getHeight(),
-                   juce::Justification::centredLeft);
-    }
-    else if (message.isNotEmpty())
-    {
-        // 「Memory:」等の固定項目と同じ控えめな色で目立ちすぎないようにする
-        g.setColour(AppColours::textDim);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(message, msgX, 0, msgW, getHeight(),
-                   juce::Justification::centredLeft);
-    }
+    // 波形を読み込んでいる間は、その進み具合を先に出す
+    const bool loading = wfRemaining > 0;
+    g.setColour(loading ? AppColours::accent : AppColours::textDim);
+    g.drawText(loading ? tr(u8"波形を読み込み中… ") + juce::String(juce::jmax(0, wfTotal - wfRemaining)) + " / " + juce::String(wfTotal)
+                       : message,
+               messageArea, juce::Justification::centredLeft);
 }
 
-void StatusBar::resized() {}
+//==============================================================================
+// 押せる項目。レートは、音声ファイルと違っている時だけ
+StatusBar::Id StatusBar::clickableAt(juce::Point<int> p) const
+{
+    for (const auto& item : items)
+        if (item.area.contains(p) && (item.id == Id::shortcuts || item.id == Id::lyrics
+                                      || (item.id == Id::sampleRate && ! mismatchedRates.empty())))
+            return item.id;
+    return Id::none;
+}
 
 void StatusBar::mouseDown(const juce::MouseEvent& e)
 {
-    if (srMismatch() && srBounds.contains(e.getPosition()))
+    switch (clickableAt(e.getPosition()))
     {
-        if (onSampleRateClicked) onSampleRateClicked();
-    }
-    else if (helpHintBounds.contains(e.getPosition()) && onHelpClicked)
-        onHelpClicked();
-    else if (lyricsHintBounds.contains(e.getPosition()) && onLyricsClicked)
-        onLyricsClicked();
-}
-
-void StatusBar::mouseMove(const juce::MouseEvent& e)
-{
-    const bool overHelp   = helpHintBounds.contains(e.getPosition());
-    const bool overLyrics = lyricsHintBounds.contains(e.getPosition());
-    const bool overSr     = srMismatch() && srBounds.contains(e.getPosition());
-    setMouseCursor((overHelp || overLyrics || overSr) ? juce::MouseCursor::PointingHandCursor
-                                                      : juce::MouseCursor::NormalCursor);
-    if (overSr != srHover)
-    {
-        srHover = overSr;
-        repaint(srBounds);
-    }
-    if (overHelp != helpHover)
-    {
-        helpHover = overHelp;
-        repaint(helpHintBounds);
-    }
-    if (overLyrics != lyricsHover)
-    {
-        lyricsHover = overLyrics;
-        repaint(lyricsHintBounds);
+        case Id::sampleRate: if (onSampleRateClicked) onSampleRateClicked(); break;
+        case Id::shortcuts:  if (onHelpClicked)       onHelpClicked();       break;
+        case Id::lyrics:     if (onLyricsClicked)     onLyricsClicked();     break;
+        default: break;
     }
 }
 
-void StatusBar::mouseExit(const juce::MouseEvent&)
+void StatusBar::setHovered(Id id)
 {
-    if (srHover)
-    {
-        srHover = false;
-        repaint(srBounds);
-    }
-    if (helpHover)
-    {
-        helpHover = false;
-        repaint(helpHintBounds);
-    }
-    if (lyricsHover)
-    {
-        lyricsHover = false;
-        repaint(lyricsHintBounds);
-    }
+    setMouseCursor(id != Id::none ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    if (std::exchange(hovered, id) != id) repaint();
+}
+
+juce::String StatusBar::getTooltip()
+{
+    const auto p = getMouseXYRelative();
+    if (std::none_of(items.begin(), items.end(), [p](const auto& i) { return i.id == Id::sampleRate && i.area.contains(p); }))
+        return {};
+    if (! mismatchedRates.empty())
+        return tr(u8"音声ファイルとオーディオ機器のサンプリングレートが一致していません。"
+                  u8"このままだと音程が変わり、ノイズが出ます。クリックで直し方を表示します");
+    return tr(u8"オーディオ機器のサンプリングレート (音声ファイルと一致しています)");
 }

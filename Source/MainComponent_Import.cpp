@@ -147,7 +147,6 @@ void MainComponent::finishPlacing()
     refreshViews();
     audioEngine.preparePlayback(trackManager);
     scheduleWaveformRefresh();
-    statusBar.setTrackCount(trackManager.getTrackCount());
     markProjectDirty();
 }
 

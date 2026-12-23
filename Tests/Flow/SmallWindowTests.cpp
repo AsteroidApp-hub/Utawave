@@ -31,6 +31,7 @@ public:
         std::vector<std::unique_ptr<SmallWindowTests>> v;
         const auto add = [&](const char* name, void (SmallWindowTests::*what)()) { v.push_back(std::make_unique<SmallWindowTests>(name, what)); };
         add("notices", &SmallWindowTests::testNotices);
+        add("status bar", &SmallWindowTests::testStatusBar);
         add("lyrics pad", &SmallWindowTests::testLyrics);
         add("tap tempo", &SmallWindowTests::testTapTempo);
         add("plugin manager", &SmallWindowTests::testPluginManager);
@@ -52,6 +53,61 @@ private:
         for (auto* l : allParts<juce::Label>(a.toolbar())) if (std::abs(l->getText().getDoubleValue() - bpm) < 0.051) return true;
         return false;
     }
+    // ── 下の帯 ──
+    void testStatusBar()
+    {
+        StatusBar bar;
+        int rate = 0, help = 0, lyrics = 0;
+        bar.onSampleRateClicked = [&] { ++rate; };
+        bar.onHelpClicked       = [&] { ++help; };
+        bar.onLyricsClicked     = [&] { ++lyrics; };
+        bar.getCpuPercent       = [] { return 12.3; };
+        bar.setSize(1000, 22);
+        bar.setBitDepth(24);
+        const auto picture = [&](const char* name)
+        {
+            const auto img = bar.createComponentSnapshot(bar.getLocalBounds(), false, 2.0f);
+            if (const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_BAR_IMAGE", {}); dir.isNotEmpty())
+                if (juce::FileOutputStream out(juce::File(dir).getChildFile(juce::String(name) + ".png")); out.openedOk())
+                { out.setPosition(0); out.truncate(); juce::PNGImageFormat().writeImageToStream(img, out); }
+            return img;
+        };
+        const auto same = [](const juce::Image& a, const juce::Image& b)
+        {
+            for (int y = 0; y < a.getHeight(); ++y) for (int x = 0; x < a.getWidth(); ++x) if (a.getPixelAt(x, y) != b.getPixelAt(x, y)) return false;
+            return true;
+        };
+        // x の所をマウスで触り、押す
+        const auto over  = [&](int x) { bar.mouseMove(mouseAt(bar, { x, 11 }, 0, { x, 11 })); return bar.getMouseCursor() == juce::MouseCursor::PointingHandCursor; };
+        const auto click = [&](int x) { bar.mouseDown(mouseAt(bar, { x, 11 }, juce::ModifierKeys::leftButtonModifier, { x, 11 })); return std::array<int, 3> { rate, lyrics, help }; };
+        using Clicks = std::array<int, 3>;
+
+        beginTest("status bar: the right end opens the lyrics and the shortcuts");
+        bar.setSampleRates(48000.0, {});
+        const auto plain = picture("plain");
+        expect(over(930));   expect(! same(plain, picture("shortcuts")), "lit under the mouse");
+        expect(over(800));   expect(! over(500)); expect(same(plain, picture("away")), "back to normal");
+        expect(click(930) == Clicks { 0, 0, 1 }); expect(click(800) == Clicks { 0, 1, 1 }); expect(click(500) == Clicks { 0, 1, 1 });
+
+        beginTest("status bar: the sample rate can be pressed only while the files differ from the device");
+        expect(! over(300)); expect(click(300) == Clicks { 0, 1, 1 });
+        bar.setSampleRates(48000.0, { 44100.0 });
+        expect(! same(plain, picture("different")), "shown in red");
+        expect(over(300));   expect(click(300) == Clicks { 1, 1, 1 });
+        bar.setSampleRates(48000.0, {});
+        expect(bar.getMouseCursor() == juce::MouseCursor::NormalCursor, "no longer a button");
+        expect(same(plain, picture("matched again")), "and not lit any more");
+
+        beginTest("status bar: messages, and loading waveforms first");
+        bar.setMessage("saved", 60000);  const auto saved = picture("message"); expect(! same(plain, saved));
+        bar.setWaveformProgress(3, 10);  expect(! same(saved, picture("loading")));
+        bar.setWaveformProgress(0, 10);  expect(same(saved, picture("loaded")), "the message comes back");
+
+        beginTest("status bar: a very narrow window");
+        bar.setSize(200, 22); picture("narrow");
+        expect(click(190) == Clicks { 1, 1, 2 }, "the right end still works");
+    }
+
     void menu(App& a, int id) { FLOW_GET(a.mc, menuItemSelected)(id, 0); settle(); }
 
     // ── 案内と確認の画面 ──

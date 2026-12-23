@@ -51,7 +51,6 @@ void MainComponent::refreshTracks()
     if (selected != nullptr) selectedTrackIndex = trackManager.indexOf(selected);
 
     refreshViews();
-    statusBar.setTrackCount(trackManager.getTrackCount());
     if (playLanesChanged()) audioEngine.invalidatePlayback();
 }
 

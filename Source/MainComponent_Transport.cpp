@@ -157,7 +157,6 @@ void MainComponent::followPlayback()
 {
     playPosition = audioEngine.getCurrentPositionSeconds();
     showTime(playPosition);
-    statusBar.setDuration(playPosition);
 
     if (isRecording && recordingMgr.followLoop())   // 1 周ごとにテイクを 1 つ置く
     {

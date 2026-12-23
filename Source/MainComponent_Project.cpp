@@ -304,7 +304,6 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
 void MainComponent::applyRecordingFormat()
 {
     recordingMgr.setBitDepth(appSettings.projectBitDepth);
-    statusBar.setSampleRate((int) appSettings.projectSampleRate);
     statusBar.setBitDepth(appSettings.projectBitDepth);
 }
 
@@ -348,7 +347,6 @@ void MainComponent::showLoadedProject(const std::vector<Marker>& markers, double
     if (lyricsWindow)
         if (auto* v = lyricsWindow->getView())
             v->setTextSilently(juce::String::fromUTF8(appSettings.lyrics.c_str()));
-    statusBar.setTrackCount(trackManager.getTrackCount());
 
     timelineView.refresh();
     audioEngine.preparePlayback(trackManager);
@@ -384,7 +382,6 @@ bool MainComponent::createNewProject(const juce::File& projectFile, double sampl
     // 空の曲を保存しておく (録音/取り込みは、このフォルダの下に入る)
     currentProjectFile = projectFile;
     if (! saveProjectTo(projectFile, /*announce=*/false)) return false;
-    statusBar.setTrackCount(trackManager.getTrackCount());
     restartAutoSaveTimer();
     return true;
 }

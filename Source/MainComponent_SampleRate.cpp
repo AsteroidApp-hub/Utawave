@@ -140,7 +140,6 @@ void MainComponent::applyProjectSampleRateToDevice()
         appSettings.projectSampleRate = actualSr;
         audioEngine.setAppSettings(appSettings);
     }
-    statusBar.setSampleRate((int) appSettings.projectSampleRate);
 }
 
 std::vector<double> MainComponent::scanProjectAudioRates(std::map<juce::String, double>* fileRatesOut)
