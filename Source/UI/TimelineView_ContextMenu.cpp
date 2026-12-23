@@ -292,7 +292,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                         double off, dur; double result = 0.0;
                         DetectJob (juce::File f, juce::AudioFormatManager& fm, double o, double d,
                                    const juce::String& title, const juce::String& status)
-                            : juce::ThreadWithProgressWindow (title, true, true),
+                            : juce::ThreadWithProgressWindow (title, true, true, -1),
                               file (f), fmt (fm), off (o), dur (d)
                         { setStatusMessage (status); }
                         void run() override
@@ -471,7 +471,8 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                         : juce::ThreadWithProgressWindow(
                             /*title*/ makeTitle(sem),
                             /*hasProgressBar*/ true,
-                            /*hasCancelButton*/ true),
+                            /*hasCancelButton*/ true,
+                            /*timeOut*/ -1),   // 途中で強制終了しない (書き出しと同じ)
                           inFile(in), outFile(out), formatManager(fmt), semitones(sem) {}
 
                     static juce::String makeTitle(double sem)

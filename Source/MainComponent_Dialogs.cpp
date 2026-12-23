@@ -112,7 +112,7 @@ MainComponent::convertImportSourcesWithProgress(const juce::Array<juce::File>& s
         juce::Array<juce::File> srcs;
         std::vector<ImportedItem> result;
         BatchImportTask(MainComponent& m, juce::Array<juce::File> s)
-            : juce::ThreadWithProgressWindow(tr(u8"インポート中..."), true, true),
+            : juce::ThreadWithProgressWindow(tr(u8"インポート中..."), true, true, -1)   /* 途中で強制終了しない (書き出しと同じ) */,
               mc(m), srcs(std::move(s)) {}
         void run() override
         {

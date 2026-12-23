@@ -97,6 +97,7 @@ private:
 
     juce::Label    bitDepthLabel;
     juce::ComboBox bitDepthBox;
+    bool floatDepthBeforeAiff = false;   // AIFF を選んで 32bit float から 24bit に変わったか
 
     juce::ToggleButton ditherBtn       { tr(u8"TPDFディザ (16/24bit)") };
     juce::ToggleButton autoRenameBtn   { tr(u8"同名ファイルがある場合は自動連番") };

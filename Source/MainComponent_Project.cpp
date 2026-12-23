@@ -739,7 +739,7 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
         std::map<juce::String, juce::File> done;   // 元パス → 変換後
         juce::StringArray failed;
         ConvertTask(MainComponent& m, juce::Array<juce::File> s, double t)
-            : juce::ThreadWithProgressWindow(tr(u8"サンプリングレートを変換中..."), true, true),
+            : juce::ThreadWithProgressWindow(tr(u8"サンプリングレートを変換中..."), true, true, -1)   /* 途中で強制終了しない (書き出しと同じ) */,
               mc(m), srcs(std::move(s)), target(t) {}
         void run() override
         {

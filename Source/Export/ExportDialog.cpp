@@ -167,7 +167,7 @@ ExportDialog::ExportDialog(const Context& ctx) : context(ctx)
         ditherBtn.setToggleState(!is32, juce::dontSendNotification);
         ditherBtn.setEnabled(!is32);
     };
-    bitDepthBox.onChange = refreshDitherState;
+    bitDepthBox.onChange = [this, refreshDitherState] { floatDepthBeforeAiff = false; refreshDitherState(); };
     refreshDitherState();
 
     // MP3 選択時のみビットレート / ビット深度の有効状態を切替
@@ -178,6 +178,16 @@ ExportDialog::ExportDialog(const Context& ctx) : context(ctx)
         mp3BitrateBox.setVisible(isMp3);
         bitDepthLabel.setEnabled(!isMp3);
         bitDepthBox.setEnabled(!isMp3);
+        // AIFF は 32bit float に対応していない → 24bit に切り替え、別の形式に戻したら 32bit に戻す
+        const bool isAiff = (formatBox.getSelectedId() == 2);
+        bitDepthBox.setItemEnabled(32, !isAiff);
+        if (isAiff && bitDepthBox.getSelectedId() == 32)
+        {
+            bitDepthBox.setSelectedId(24, juce::sendNotificationSync);
+            floatDepthBeforeAiff = true;   // 上の通知で消えるので後に立てる
+        }
+        else if (!isAiff && std::exchange(floatDepthBeforeAiff, false))
+            bitDepthBox.setSelectedId(32, juce::sendNotificationSync);
         resized();
     };
     formatBox.onChange();

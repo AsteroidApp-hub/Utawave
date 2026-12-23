@@ -251,8 +251,10 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
     }
 
     // Phase 3: ディザ
-    if (opts.dither && opts.bitDepth < 32)
-        applyDither(buffer, opts.bitDepth);
+    // AIFF は 32bit float に対応していないので 24bit で書く
+    const int bits = opts.format == Format::AIFF ? juce::jmin(24, opts.bitDepth) : opts.bitDepth;
+    if (opts.dither && bits < 32)
+        applyDither(buffer, bits);
 
     // Phase 4: ファイル書き出し
     // ※ 同名衝突時の連番処理は呼び出し側 (MainComponent) で行う想定
@@ -294,13 +296,15 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
     auto wopts = juce::AudioFormatWriterOptions{}
                      .withSampleRate(dstSr)
                      .withNumChannels(outChannels)
-                     .withBitsPerSample(opts.bitDepth)
-                     .withSampleFormat(opts.bitDepth == 32 ? SF::floatingPoint : SF::integral);
+                     .withBitsPerSample(bits)
+                     .withSampleFormat(bits == 32 ? SF::floatingPoint : SF::integral);
 
     std::unique_ptr<juce::OutputStream> stream = std::move(streamUP);
     std::unique_ptr<juce::AudioFormatWriter> writer(format->createWriterFor(stream, wopts));
     if (!writer)
     {
+        stream.reset();
+        outFile.deleteFile();  // 空のファイルを残さない
         setErr(tr(u8"ライターを作成できません"));
         return false;
     }
@@ -316,7 +320,7 @@ static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
     writer.reset();
     // 最後に溜まっていた分が書けなかった場合 (ディスク容量不足など) は上の書き込みが成功を返すため、
     // 実際のファイルの大きさで確かめる (末尾の欠けたファイルを成功として渡さない)
-    if (outFile.getSize() < (juce::int64) buffer.getNumSamples() * outChannels * (opts.bitDepth / 8))
+    if (outFile.getSize() < (juce::int64) buffer.getNumSamples() * outChannels * (bits / 8))
     {
         outFile.deleteFile();
         setErr(tr(u8"書き出しに失敗しました"));

@@ -9,6 +9,7 @@
 #include "Localisation.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "Export/ExportEngine.h"
+#include "Export/ExportFileNames.h"
 #include "Export/ExportDialog.h"
 #include "MIDI/MidiImporter.h"
 #include "MIDI/MidiImportDialog.h"
@@ -695,20 +696,13 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
         // (出力フォルダに Audio フォルダを選び、取り込んだファイルと同じ名前のトラックを書き出すと、
         // 元の録音/オケが書き出し結果に置き換わるため)。大文字小文字だけの違いも同じとみなす
         // (macOS / Windows の既定のファイルシステムは区別しない)
-        std::set<juce::String> clipFiles;
-        trackManager.forEachAudioClip([&clipFiles](AudioClip& c)
+        ExportFileNames fileNames(options.autoRename);
+        trackManager.forEachAudioClip([&fileNames](AudioClip& c)
         {
-            clipFiles.insert(c.getFile().getFullPathName().toLowerCase());
-            if (c.getStretch().isActive()) clipFiles.insert(c.getStretch().source.getFullPathName().toLowerCase());
+            fileNames.protect(c.getFile());
+            if (c.getStretch().isActive()) fileNames.protect(c.getStretch().source);
             return true;
         });
-        auto avoidClash = [&clipFiles, &options](juce::File f)
-        {
-            if (options.autoRename ? f.existsAsFile()
-                                   : clipFiles.count(f.getFullPathName().toLowerCase()) > 0)
-                f = f.getNonexistentSibling(true);
-            return f;
-        };
 
         const juce::String projectStem = currentProjectFile.existsAsFile()
                                              ? currentProjectFile.getFileNameWithoutExtension()
@@ -716,10 +710,6 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
 
         if (options.stems)
         {
-            // 同じ名前のトラック (ファイル名にすると同じになるものも) が上書きし合わないよう、
-            // このジョブ内で使った名前を覚えて番号を足す。大文字小文字だけの違いも同じとみなす
-            // (Windows / macOS の既定はファイル名の大文字小文字を区別しない)
-            juce::StringArray usedNames;
             for (int trackIdx : options.selectedTrackIndices)
             {
                 auto* track = trackManager.getTrack(trackIdx);
@@ -742,12 +732,7 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                 job.opts.preFader = (faIt != options.trackPreFaderMap.end())
                                          ? faIt->second
                                          : false;
-                const auto baseName = safeName;   // 空の名前は上で "TrackN" に置き換え済み
-                for (int n = 2; usedNames.contains(safeName, /*ignoreCase*/ true); ++n)
-                    safeName = baseName + " (" + juce::String(n) + ")";
-                usedNames.add(safeName);
-                auto outF = avoidClash(folder.getChildFile(safeName + extStr));
-                job.opts.file  = outF;
+                job.opts.file  = fileNames.pick(folder, safeName, extStr);
                 job.label      = track->getName();
                 jobs.push_back(std::move(job));
             }
@@ -814,8 +799,7 @@ void MainComponent::runExport(const ExportEngine::Options& optionsIn)
                     break;
                 }
             if (base.isEmpty()) base = projectStem;
-            auto outF = avoidClash(folder.getChildFile(base + extStr));
-            job.opts.file = outF;
+            job.opts.file = fileNames.pick(folder, base, extStr);
             job.label     = base;
             jobs.push_back(std::move(job));
         }

@@ -505,6 +505,12 @@ public:
         expect(!d.isFloat, "integral");
         expectEquals(d.numCh, 2);
         expectEquals(d.len, (juce::int64) 96000);
+
+        // AIFF に 32bit float は無い → 24bit で書く (以前は必ず失敗し、空のファイルが残った)
+        o.bitDepth = 32;
+        expect(ExportEngine::render(engine, o, {}, {}, &err), "render 32: " + err);
+        d = readAudio(out, /*aiff*/ true);
+        expect(d.ok && d.bits == 24 && d.len == 96000, "32 bit AIFF is written as 24 bit");
     }
 
     //==========================================================================

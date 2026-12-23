@@ -18,7 +18,7 @@ namespace
     public:
         StretchJob(const juce::String& title,
                    std::function<bool(const std::function<bool(double)>&)> w)
-            : juce::ThreadWithProgressWindow(title, true, true), work(std::move(w)) {}
+            : juce::ThreadWithProgressWindow(title, true, true, -1), work(std::move(w)) {}
 
         void run() override
         {
