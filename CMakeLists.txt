@@ -519,6 +519,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/MasterPanel.cpp
         Tests/AudioEngineTests.cpp
         Tests/PlaybackExportTests.cpp
+        Tests/EngineSessionTests.cpp
         Tests/MidiIoTests.cpp
         Tests/BackupManagerTests.cpp
         Tests/AudioClipTests.cpp
