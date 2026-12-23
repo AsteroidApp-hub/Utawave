@@ -17,27 +17,6 @@
 #include <map>
 #include <utility>
 
-namespace
-{
-    // クリップの端 (start/end) に別クリップが重なっているか = その端のフェードが
-    // クロスフェード由来か。コピー/複製で別位置へ移すと重なり相手がいなくなるため、
-    // クロスフェード由来の大きなフェードはそのまま持っていくと「相手のいない巨大フェード」
-    // になり描画が崩れる。重なり端のフェードは小さな既定値にリセットする判定に使う。
-    bool clipEdgeOverlapsNeighbor(Lane* lane, AudioClip* self, double edgeTime)
-    {
-        if (!lane) return false;
-        for (auto& cp : lane->clips)
-        {
-            auto* o = cp.get();
-            if (o == self) continue;
-            if (o->getStartPosition() < edgeTime - 0.001
-                && o->getEndPosition() > edgeTime + 0.001)
-                return true;
-        }
-        return false;
-    }
-}
-
 void TimelineView::deleteSelectedClips()
 {
     pruneStaleClipSelections();
@@ -378,7 +357,7 @@ void TimelineView::copySelectedClips()
     clipboardSelectionStart = -1.0;
     copySelectedMidiToClipboard();   // MIDI クリップも一緒に (範囲選択なら範囲の部分)
 
-    // クロスフェード由来のフェード判定は clipEdgeOverlapsNeighbor (ファイル先頭) を使う。
+    // クロスフェード由来のフェード判定は clipEdgeOverlapsNeighbor を使う。
     // コピー先には重なり相手がいないため、重なり端 (クロスフェード由来) のフェードは小さな
     // 既定値にリセットしてコピーする。重なり相手のいない端の意図的フェードは保持。
     auto& edgeIsCrossfade = clipEdgeOverlapsNeighbor;

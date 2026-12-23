@@ -731,6 +731,71 @@ private:
                         const std::vector<AudioClip*>& added = {});
     void restorePreDragOrder();
 
+    // ── マウス操作。mouseDown / mouseDrag / mouseUp (TimelineView_Mouse.cpp) が振り分け、下の 1 つずつが受け持つ ──
+    // MIDI の上 (TimelineView_MouseMidi.cpp)。受け持ったら true
+    bool pressOnMidi(const juce::MouseEvent& e);
+    bool dragMidi(const juce::MouseEvent& e);
+    bool finishMidiDrag();
+    void showMidiClipContextMenu(MidiClip* clip, Track* track);
+
+    // 押した時 (TimelineView_MousePress.cpp)
+    bool openAudioClipMenu(const juce::MouseEvent& e);
+    void pressOnEmptyArea(const juce::MouseEvent& e);
+    void toggleClipSelection(const ClipRef& ref);
+    bool grabCrossfade(const juce::MouseEvent& e, const ClipRef& ref);
+    void selectPressedClip(const ClipRef& ref);
+    void seekOnPress(const juce::MouseEvent& e, const ClipRef& ref);
+    void raisePressedClips(const ClipRef& ref);
+    bool pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref);
+    void rememberBeforeDrag(const ClipRef& ref);
+    void splitPressedClip(const ClipRef& ref);
+    void commitClipEdit(AudioClip* clip);
+    static void bringToFront(Lane* lane, AudioClip* clip);
+
+    // 動かしている間 (TimelineView_MouseDrag.cpp)
+    struct DragStep
+    {
+        double curSec { 0.0 };     // 今のマウス位置 (秒)
+        double delta  { 0.0 };     // 押した所からの差 (秒)
+        bool   jitter { false };   // クリックの手ぶれ程度しか動いていない
+        bool   noSnap { false };   // Cmd / Ctrl = グリッドへの吸着を一時解除
+    };
+    double snapEdge(const DragStep& step, double t) const;
+    void keepEnvelopeInPlace(AudioClip* c, double shift);
+    void dragRubberBand(const juce::MouseEvent& e);
+    void dragMove(const juce::MouseEvent& e, const DragStep& step);
+    void dragResizeLeft(const DragStep& step);
+    void dragResizeRight(const DragStep& step);
+    void dragCrossfadeLeft(const DragStep& step);
+    void dragCrossfadeRight(const DragStep& step);
+    void dragCrossfadeCentre(const DragStep& step);
+    void dragGain(const juce::MouseEvent& e);
+    void dragGainPoint(const juce::MouseEvent& e, const DragStep& step);
+    void dragSelection(const juce::MouseEvent& e, const DragStep& step);
+
+    // 離した時 (TimelineView_MouseRelease.cpp)
+    struct GroupMove;
+    struct SplitTail;
+    struct DropEdit;
+    bool dropOnOtherRow(int mouseY);
+    bool dropBelowAllTracks(int mouseY);
+    std::vector<GroupMove> planMoveToRow(int destTrackIdx, int destLaneIdx);
+    void moveClipsToRows(std::vector<GroupMove>& moves);
+    void makeRoomFor(const GroupMove& g, const std::vector<AudioClip*>& allMoved);
+    void finishClipDrag();
+    void collectAffectedClips(DropEdit& d);
+    void syncMovedCrossfades(DropEdit& d, Lane& lane);
+    void releaseResizedCrossfade();
+    void cutClipsUnder(DropEdit& d, Lane* lane, AudioClip* dragged);
+    void recordDrop(DropEdit& d);
+    void deselectCoveredClips(const DropEdit& d);
+    void addSplitTail(Lane* lane, const SplitTail& t, Track& track);
+    static EditActions::ClipParams movedClipParams(AudioClip* clip, Lane* srcLane);
+    // クリップの端に別クリップが重なっている (= その端のフェードはクロスフェード由来) か
+    static bool clipEdgeOverlapsNeighbor(Lane* lane, AudioClip* self, double edgeTime);
+    Lane*  laneOf(AudioClip* c) const;
+    Track* trackOf(const Lane* ln) const;
+
     double pixelsPerBeat  { 80.0 };
     double scrollX        { 0.0 };
     int    scrollY        { 0 };
