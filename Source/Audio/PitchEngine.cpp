@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PitchEngine.h"
-#include "WavFileWriter.h"
+#include "SoundFileWriter.h"
 #include "pitchcore/PitchShiftEngine.h"
 #include <vector>
 #include <cstring>
@@ -60,7 +60,7 @@ namespace PitchEngine
                           onProgress))
             return false;
 
-        WavFileWriter out(outputFile, { sampleRate, numCh, outputBits, outputBits >= 32, {} });
+        SoundFileWriter out(outputFile, { sampleRate, numCh, outputBits, outputBits >= 32, {} });
         return out.write(outBuf) && out.finish();
     }
 
@@ -115,7 +115,7 @@ namespace PitchEngine
         if (! shiftBufferAndTime(inBuf, sampleRate, semitones, timeRatio, outBuf, onProgress))
             return false;
 
-        WavFileWriter out(outputFile, { sampleRate, numCh, 32, true, {} });
+        SoundFileWriter out(outputFile, { sampleRate, numCh, 32, true, {} });
         return out.write(outBuf) && out.finish();
     }
 

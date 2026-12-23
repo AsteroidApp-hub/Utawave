@@ -24,119 +24,55 @@ namespace
     };
 }
 
-bool Mp3EncoderWriter::encodeBuffer(const juce::AudioBuffer<float>& buffer,
-                                    double sampleRate,
-                                    int bitrateKbps,
-                                    const juce::File& outFile,
-                                    juce::String* errorOut,
-                                    std::function<bool()> shouldCancel)
+bool Mp3EncoderWriter::encodeBuffer(const juce::AudioBuffer<float>& buffer, double sampleRate, int bitrateKbps,
+                                    const juce::File& outFile, juce::String* errorOut, std::function<bool()> shouldCancel)
 {
-    auto setErr = [errorOut](const juce::String& s) { if (errorOut) *errorOut = s; };
-
-    const int channels = juce::jlimit(1, 2, buffer.getNumChannels());
-    const int nFrames  = buffer.getNumSamples();
-    if (nFrames <= 0) { setErr(tr(u8"空のバッファ")); return false; }
+    const auto fail = [errorOut](const juce::String& why) { if (errorOut != nullptr) *errorOut = why; return false; };
+    const int total = buffer.getNumSamples();
+    if (total <= 0 || buffer.getNumChannels() < 1) return fail(tr(u8"範囲が無効です"));
+    const bool   stereo = buffer.getNumChannels() >= 2;
+    const float* left   = buffer.getReadPointer(0);
+    const float* right  = stereo ? buffer.getReadPointer(1) : left;
 
     LameHandle lame;
-    if (!lame) { setErr("lame_init failed"); return false; }
+    if (! lame) return fail(tr(u8"書き出しに失敗しました"));
+    lame_set_in_samplerate(lame, (int) sampleRate);
+    lame_set_num_channels (lame, stereo ? 2 : 1);
+    lame_set_brate        (lame, bitrateKbps);
+    lame_set_mode         (lame, stereo ? JOINT_STEREO : MONO);
+    lame_set_quality      (lame, 2);         // 0 = 最高品質 / 9 = 最低
+    lame_set_VBR          (lame, vbr_off);
+    lame_set_bWriteVbrTag (lame, 1);         // 固定ビットレートでも、尺とシークが正確になるプレーヤーがある
+    if (lame_init_params(lame) < 0) return fail(tr(u8"書き出しに失敗しました"));
 
-    lame_set_in_samplerate(lame, (int)sampleRate);
-    lame_set_num_channels  (lame, channels);
-    lame_set_brate         (lame, bitrateKbps);
-    lame_set_mode          (lame, channels == 1 ? MONO : JOINT_STEREO);
-    lame_set_quality       (lame, 2);                 // 0=最高品質 / 9=最低
-    lame_set_VBR           (lame, vbr_off);           // CBR
-    // CBR でも INFO タグを書くことで一部プレーヤーで尺/シーク精度が改善する
-    lame_set_bWriteVbrTag  (lame, 1);
-    if (lame_init_params(lame) < 0)
+    // 全部書けてから置き換える (失敗・中止しても、前からあるファイルはそのまま)
+    const juce::TemporaryFile temp(outFile, outFile.getSiblingFile(outFile.getFileName() + ".tmp").getNonexistentSibling(false));
     {
-        setErr("lame_init_params failed");
-        return false;
-    }
+        juce::FileOutputStream out(temp.getFile());
+        if (! out.openedOk()) return fail(tr(u8"出力ファイルを開けません"));
 
-    juce::FileOutputStream out(outFile);
-    if (!out.openedOk())
-    {
-        setErr(tr(u8"出力ファイルを開けません"));
-        return false;
-    }
-    out.setPosition(0);
-    out.truncate();
-
-    // ブロック単位でエンコード
-    const int blockSamples = 1152 * 4;
-    // LAME 推奨の出力バッファサイズ: 1.25 * numSamples + 7200
-    std::vector<unsigned char> mp3Buf((size_t)(1.25 * blockSamples + 7200));
-
-    auto* const* readPtrs = buffer.getArrayOfReadPointers();
-
-    int pos = 0;
-    while (pos < nFrames)
-    {
-        if (shouldCancel && shouldCancel())
-            return false;  // キャンセル: errorOut は設定しない (呼び出し側がファイルを破棄)
-
-        const int n = juce::jmin(blockSamples, nFrames - pos);
-
-        int written = 0;
-        if (channels == 1)
+        constexpr int block = 1152 * 4;
+        std::vector<unsigned char> mp3((size_t) (1.25 * block + 7200));   // LAME が求める大きさ
+        bool written = true;
+        for (int position = 0; position < total && written; position += block)
         {
-            written = lame_encode_buffer_ieee_float(
-                lame,
-                readPtrs[0] + pos,    // L
-                readPtrs[0] + pos,    // R (mono は L を流用)
-                n,
-                mp3Buf.data(),
-                (int)mp3Buf.size());
+            if (shouldCancel && shouldCancel()) return false;
+            const int bytes = lame_encode_buffer_ieee_float(lame, left + position, right + position, juce::jmin(block, total - position),
+                                                            mp3.data(), (int) mp3.size());
+            if (bytes < 0) return fail(tr(u8"書き出しに失敗しました"));
+            written = out.write(mp3.data(), (size_t) bytes);
         }
-        else
-        {
-            written = lame_encode_buffer_ieee_float(
-                lame,
-                readPtrs[0] + pos,
-                readPtrs[1] + pos,
-                n,
-                mp3Buf.data(),
-                (int)mp3Buf.size());
-        }
+        const int rest = lame_encode_flush(lame, mp3.data(), (int) mp3.size());
+        if (rest > 0) written = out.write(mp3.data(), (size_t) rest) && written;
 
-        if (written < 0)
-        {
-            setErr("lame_encode_buffer_ieee_float failed: " + juce::String(written));
-            return false;
-        }
-        if (written > 0 && !out.write(mp3Buf.data(), (size_t)written))
-        {
-            setErr(tr(u8"出力ファイルへの書き込みに失敗しました (ディスク容量を確認してください)"));
-            return false;
-        }
-
-        pos += n;
+        // 先頭に空けてあった場所へ、長さなどの情報を書く
+        std::vector<unsigned char> info(16384);
+        const size_t infoSize = lame_get_lametag_frame(lame, info.data(), info.size());
+        if (infoSize > 0 && infoSize <= info.size() && out.setPosition(0)) out.write(info.data(), infoSize);
+        out.flush();
+        if (! written || out.getStatus().failed())   // 最後に溜まっていた分は、ここで初めて書ける
+            return fail(tr(u8"出力ファイルへの書き込みに失敗しました (ディスク容量を確認してください)"));
     }
-
-    // 末尾フラッシュ
-    int flushed = lame_encode_flush(lame, mp3Buf.data(), (int)mp3Buf.size());
-    if (flushed > 0 && !out.write(mp3Buf.data(), (size_t)flushed))
-    {
-        setErr(tr(u8"出力ファイルへの書き込みに失敗しました (ディスク容量を確認してください)"));
-        return false;
-    }
-
-    // INFO/Xing タグをファイル先頭に書き戻す。
-    // LAME はエンコード開始時にプレースホルダフレームを書いており、
-    // ここで実際のタグ (尺・トータルフレーム数等) で上書きする。
-    std::vector<unsigned char> infoBuf(16384);
-    size_t infoSize = lame_get_lametag_frame(lame, infoBuf.data(), infoBuf.size());
-    if (infoSize > 0 && infoSize <= infoBuf.size())
-    {
-        out.setPosition(0);
-        out.write(infoBuf.data(), infoSize);
-    }
-    out.flush();
-    if (out.getStatus().failed())   // 最後に溜まっていた分が書けなかった (ディスク容量不足など)
-    {
-        setErr(tr(u8"出力ファイルへの書き込みに失敗しました (ディスク容量を確認してください)"));
-        return false;
-    }
-    return true;
+    return temp.overwriteTargetFileWithTemporary()
+        || fail(tr(u8"書き出し先のファイルを置き換えられませんでした。ほかのアプリで開いている場合は閉じてから、もう一度書き出してください。"));
 }

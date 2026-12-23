@@ -17,51 +17,6 @@ namespace
 {
 using ExportJobs::Job;
 
-// 実時間の書き出し (Options::realtime。画面の項目は今は出していない) は、鳴っている音をそのまま写す。
-// 1 件ごとに対象のトラックだけを鳴らすため、ミュート / 音量 / パンを変えて、終わったら元に戻す
-class RealtimeTrackStates
-{
-public:
-    explicit RealtimeTrackStates(TrackManager& t) : tm(t)
-    {
-        for (int i = 0; i < tm.getTrackCount(); ++i)
-            saved.push_back({ tm.getTrack(i)->getVolume(), tm.getTrack(i)->getPan(), tm.getTrack(i)->isMuted() });
-    }
-    ~RealtimeTrackStates() { restore(); }
-
-    void solo(const Job& job)
-    {
-        restore();
-        const auto& inc = job.opts.selectedTrackIndices;
-        for (int i = 0; i < tm.getTrackCount(); ++i)
-        {
-            auto* t = tm.getTrack(i);
-            if (t->isClickTrack())      { t->setMuted(true);  continue; }
-            if (t->isFolderTrack())     { t->setMuted(false); continue; }   // ミュートすると、書き出す子まで黙る
-            if (t->isAppCaptureTrack()) continue;   // 書き出しに乗らない。触ると今聞いている音が変わる
-            const bool include = inc.empty() || std::find(inc.begin(), inc.end(), i) != inc.end();
-            t->setMuted(! include);
-            if (include && job.opts.preFader) { t->setVolume(0.0f); t->setPan(0.0f); }
-        }
-        juce::Thread::sleep(60);   // 変更がオーディオスレッドに届くのを待つ
-    }
-
-private:
-    void restore()
-    {
-        for (int i = 0; i < (int) saved.size() && i < tm.getTrackCount(); ++i)
-        {
-            tm.getTrack(i)->setVolume(saved[(size_t) i].volume);
-            tm.getTrack(i)->setPan   (saved[(size_t) i].pan);
-            tm.getTrack(i)->setMuted (saved[(size_t) i].muted);
-        }
-    }
-
-    struct State { float volume, pan; bool muted; };
-    TrackManager&      tm;
-    std::vector<State> saved;
-};
-
 // 1 件ずつ書き出す (進み具合の窓の中で動く)
 struct ExportOutcome
 {
@@ -69,22 +24,17 @@ struct ExportOutcome
     juce::String error;             // 全部終わっていないのに空なら、利用者がやめた
 };
 
-ExportOutcome writeAll(AudioEngine& engine, TrackManager& tracks, const std::vector<Job>& jobs)
+ExportOutcome writeAll(AudioEngine& engine, const std::vector<Job>& jobs)
 {
     ExportOutcome out;
     ProgressJob::run(tr(u8"書き出し中..."), [&](ProgressJob& progress)
     {
-        std::unique_ptr<RealtimeTrackStates> realtime;
-        if (std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.opts.realtime; }))
-            realtime = std::make_unique<RealtimeTrackStates>(tracks);
-
         const auto total = (int) jobs.size();
         for (const auto& job : jobs)
         {
             if (progress.cancelled()) return false;
             progress.status(tr(u8"書き出し中: ") + job.label
                             + " (" + juce::String(out.completed + 1) + "/" + juce::String(total) + ")");
-            if (job.opts.realtime) realtime->solo(job);
             if (! ExportEngine::render(engine, job.opts,
                                        [&](double p) { progress.progress((out.completed + p) / total); },
                                        [&] { return progress.cancelled(); }, &out.error))
@@ -272,7 +222,7 @@ void MainComponent::runExport(const ExportEngine::Options& chosenIn)
         // 書き出し中はキー / メニュー操作 (再生・Undo・別の曲を開く) を無視する。進み具合の窓が出ていても
         // GlobalKeyMonitor とメニューのショートカットは素通りするため (MainComponent.h の exportInProgress 参照)
         const juce::ScopedValueSetter<bool> exportGuard(exportInProgress, true);
-        outcome = writeAll(audioEngine, trackManager, jobs);
+        outcome = writeAll(audioEngine, jobs);
     }
     if (outcome.completed == (int) jobs.size()) showExportDone(chosen, jobs.back().opts.file, outcome.completed);
     else if (outcome.error.isNotEmpty())        Notice::warn(tr(u8"書き出し失敗"), outcome.error);

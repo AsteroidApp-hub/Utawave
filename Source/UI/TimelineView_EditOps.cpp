@@ -9,7 +9,7 @@
 #include "StripSilenceDialog.h"
 #include "../Audio/BpmDetector.h"
 #include "../Audio/LufsMeter.h"
-#include "../Audio/WavFileWriter.h"
+#include "../Audio/SoundFileWriter.h"
 #include "../Edit/ClipMixdown.h"
 #include "../Edit/SilenceDetector.h"
 #include <algorithm>
@@ -89,7 +89,7 @@ void TimelineView::consolidateSelectedClips()
     folder.createDirectory();
     const auto file = folder.getChildFile("Consolidated_" + juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S") + ".wav")
                             .getNonexistentSibling(false);
-    WavFileWriter out(file, { rate, channels, 32, true, {} });
+    SoundFileWriter out(file, { rate, channels, 32, true, {} });
     if (! out.write(mix) || ! out.finish())
         return fail(tr(u8"音声ファイルを書き出せませんでした。ディスクの空き容量を確認してください。"));
 

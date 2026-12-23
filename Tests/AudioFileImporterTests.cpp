@@ -28,7 +28,7 @@
 #include <cstring>
 #include "../Source/Audio/AudioFileImporter.h"
 #include "../Source/Audio/RawWav.h"
-#include "../Source/Audio/WavFileWriter.h"
+#include "../Source/Audio/SoundFileWriter.h"
 #include "../Source/Audio/AudioImport.h"
 #include "../Source/Audio/LufsMeter.h"
 #include "../Source/Export/Mp3EncoderWriter.h"
@@ -261,7 +261,7 @@ public:
         testImplausibleHeaderLength(fmt);
         testWavDeclaredLengthRepair(fmt);
         testRawWavFormats(fmt);
-        testWavFileWriter(fmt);
+        testSoundFileWriter(fmt);
         testStripCopyProgressAndCancel(fmt);
         testRepairThenResample(fmt);
 
@@ -961,7 +961,7 @@ public:
     }
 
     // ── 書き終えていない WAV は、正式な名前では残らない ──
-    void testWavFileWriter(juce::AudioFormatManager& fmt)
+    void testSoundFileWriter(juce::AudioFormatManager& fmt)
     {
         beginTest("WAV writer: nothing appears under the real name until it is finished");
         const auto file = dir.getChildFile("writer.wav");
@@ -970,13 +970,13 @@ public:
         juce::FloatVectorOperations::fill(audio.getWritePointer(0), 0.25f, 100);
         const auto files = [&] { return dir.findChildFiles(juce::File::findFiles, false, "writer.wav*").size(); };
         {
-            WavFileWriter out(file, { 48000.0, 1, 32, true, {} });
+            SoundFileWriter out(file, { 48000.0, 1, 32, true, {} });
             expect(out.isOpen() && out.write(audio));
         }
         expectEquals(file.loadFileAsString(), juce::String("the old one"), "given up: the old file stays");
         expectEquals(files(), 1, "no half-written file is left");
         {
-            WavFileWriter out(file, { 48000.0, 1, 24, false, {} });
+            SoundFileWriter out(file, { 48000.0, 1, 24, false, {} });
             expect(out.write(audio) && out.write(audio, 0, 50) && out.finish());
             expect(! out.write(audio), "closed");
         }
@@ -984,13 +984,13 @@ public:
         expect(b.ok && b.length == 150 && b.bits == 24 && ! b.isFloat);
         expectEquals(files(), 1);
 
-        for (const auto bad : { WavFileWriter::Format { 48000.0, 0 }, WavFileWriter::Format { 48000.0, 65 }, WavFileWriter::Format { 0.0, 2 },
-                                WavFileWriter::Format { std::numeric_limits<double>::quiet_NaN(), 2 } })
+        for (const auto bad : { SoundFileWriter::Format { 48000.0, 0 }, SoundFileWriter::Format { 48000.0, 65 }, SoundFileWriter::Format { 0.0, 2 },
+                                SoundFileWriter::Format { std::numeric_limits<double>::quiet_NaN(), 2 } })
         {
-            WavFileWriter out(file, bad);
+            SoundFileWriter out(file, bad);
             expect(! out.isOpen() && ! out.write(audio) && ! out.finish());
         }
-        WavFileWriter nowhere(dir.getChildFile("no such folder/a.wav"), { 48000.0, 1 });
+        SoundFileWriter nowhere(dir.getChildFile("no such folder/a.wav"), { 48000.0, 1 });
         expect(! nowhere.isOpen() && ! nowhere.finish());
         expectEquals(readBack(fmt, file).length, (juce::int64) 150, "the finished file is untouched");
     }

@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "RawWav.h"
-#include "WavFileWriter.h"
+#include "SoundFileWriter.h"
 #include <cfloat>
 
 namespace
@@ -83,7 +83,7 @@ bool RawWav::rewrite(const juce::File& src, const juce::File& dst, FileJob& job)
     const auto h = readHeader(src);
     const int  bytes = (h.bits + 7) / 8;
     const bool known = h.formatTag == 1 || h.formatTag == 3 || h.formatTag == 0xFFFE;
-    if (! h.ok || ! known || ! WavFileWriter::accepts(h.channels, h.sampleRate)
+    if (! h.ok || ! known || ! SoundFileWriter::accepts(h.channels, h.sampleRate)
         || ! (h.isFloat ? h.bits == 32 || h.bits == 64 : (bytes <= 4 || h.bits == 64)))
         return job.failUnreadable();
     const auto total = h.frames();
@@ -92,7 +92,7 @@ bool RawWav::rewrite(const juce::File& src, const juce::File& dst, FileJob& job)
     const auto in = src.createInputStream();
     if (in == nullptr || ! in->setPosition(h.dataOffset)) return job.failUnreadable();
     const bool toFloatFile = h.isFloat || bytes >= 4;
-    WavFileWriter out(dst, { h.sampleRate, h.channels, toFloatFile ? 32 : bytes * 8, toFloatFile, {} });
+    SoundFileWriter out(dst, { h.sampleRate, h.channels, toFloatFile ? 32 : bytes * 8, toFloatFile, {} });
 
     constexpr int block = 16384;
     juce::AudioBuffer<float> audio(h.channels, block);

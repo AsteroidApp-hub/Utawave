@@ -159,13 +159,7 @@ struct EngineSessionTests : public juce::UnitTest
                     e.invalidatePlayback(); return "edit";
                 }
                 case 24: e.setMasterGain(0.2f + r.nextFloat()); e.setAnyTrackRecArmed(r.nextBool()); return "master";
-                default: if (r.nextBool()) e.beginRealtimeCapture(s.block * 5 + 7); else
-                {
-                    juce::AudioBuffer<float> got(2, s.block * 5 + 7); got.clear(); e.copyRealtimeCaptureTo(got); e.endRealtimeCapture();
-                    Hash c; for (int ch = 0; ch < got.getNumChannels(); ++ch) c.add(got.getReadPointer(ch), got.getNumSamples());
-                    return "captured " + c.text();
-                }
-                return "capture";
+                default: return "nothing";
             }
         };
         auto runBlock = [&](Hash& h)

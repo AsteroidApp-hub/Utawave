@@ -161,6 +161,7 @@ target_sources(Utawave PRIVATE
     Source/Audio/AudioEngine_Playback.cpp
     Source/Audio/AudioFileImporter.cpp
     Source/Audio/RawWav.cpp
+    Source/Audio/RateConversion.cpp
     Source/Audio/AudioImport.cpp
     Source/Audio/AudioDeviceSettings.cpp
     Source/Audio/FileStreamVoice.cpp
@@ -483,6 +484,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/PianoRollEditor_Draw.cpp
         Source/Audio/AudioFileImporter.cpp
         Source/Audio/RawWav.cpp
+        Source/Audio/RateConversion.cpp
         Source/Audio/AudioImport.cpp
         Source/Audio/FileStreamVoice.cpp
         Source/Audio/AudioWorkerPool.cpp

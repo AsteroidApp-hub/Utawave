@@ -79,16 +79,6 @@ public:
                             bool includeClick = false,
                             std::function<bool()> shouldCancel = {});
 
-    // ── 実時間レンダリング (Realtime capture) ──
-    // オーディオデバイスのコールバック経由で実時間にミックス出力を録る。
-    // 通常の再生と並行してキャプチャされ、書き出し完了までは音もスピーカに流れる。
-    // VST プラグイン等オフライン処理に対応しないエフェクト向け。
-    void beginRealtimeCapture(int totalSamples);
-    void endRealtimeCapture();
-    int  getRealtimeCaptureWritePos() const { return captureWritePos.load(); }
-    int  getRealtimeCaptureTotal()    const { return captureTotalSamples.load(); }
-    void copyRealtimeCaptureTo(juce::AudioBuffer<float>& dst) const;
-
     // パンチイン録音中: 録音開始位置以降の古いクリップをミュート
     // startSecs     = パンチイン位置 (既存 Lane 0 クリップをミュートし始める位置)
     // writeFromSecs = ファイルへの書き込み開始位置。カウントイン/プリロール区間を遡及的に
@@ -516,7 +506,6 @@ private:
     const juce::AudioBuffer<float>& renderMidiTrack(Segment& s, MidiPlayback& mp, InternalSynth& syn, MidiRestart restart);
     void mixFolderBuses(Segment& s);
     void mixReverbBus(Segment& s);
-    void captureOutput(const Segment& s);
     void mixMetronome(Segment& s);
     void advancePosition(Segment& s);
     void onLoopWrapped(Segment& s, double loopStart);
@@ -560,7 +549,7 @@ private:
     // trackDelays) と内蔵シンセを 1 つの PlaybackSnapshot にまとめ、shared_ptr を snapshotLock
     // (極小 SpinLock) 下で原子的に差し替える。audio thread はブロック先頭で shared_ptr を 1 回
     // コピーするだけで、以降の処理はロックを取らない (旧 playbackLock の lock-free 化)。
-    // 旧 captureLock / previewMidiLock は別経路 (前者は realtime capture 専用、後者は ScopedTryLock)。
+    // previewMidiLock は別経路 (ScopedTryLock)。
     std::shared_ptr<PlaybackSnapshot> activeSnapshot;
     juce::SpinLock                    snapshotLock;
     // 退役スナップショット (非 audio スレッドが保持し、audio が手放した = use_count()==1 で解放する)。
@@ -720,13 +709,6 @@ private:
     juce::AudioBuffer<float>  monitorReverbBuf;
     std::atomic<float>        monitorReverbSend { 0.0f };  // モニター中トラックの Rev 量
     bool                      monitorReverbDirty { false }; // audio thread 専用
-
-    // ── 実時間キャプチャ ──
-    std::atomic<bool>   captureActive       { false };
-    std::atomic<int>    captureWritePos     { 0 };
-    std::atomic<int>    captureTotalSamples { 0 };
-    juce::AudioBuffer<float> captureBuffer;
-    juce::CriticalSection    captureLock;
 
     // ── レベルメーター ──
     StereoMeter        masterMeter;

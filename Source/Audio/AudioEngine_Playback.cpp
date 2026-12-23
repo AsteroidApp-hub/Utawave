@@ -290,7 +290,6 @@ void AudioEngine::processPlaying(Segment& s)
 
     for (int ch = 0; ch < s.numOut; ++ch)
         juce::FloatVectorOperations::copy(s.out[ch], workBuffer.getReadPointer(ch), s.n);
-    captureOutput(s);
 
     // ここから先は出力だけに足す
     mixMetronome(s);
@@ -460,19 +459,6 @@ void AudioEngine::mixReverbBus(Segment& s)
     masterReverbBus.processStereo(reverbSend.buf.getWritePointer(0), reverbSend.buf.getWritePointer(1), s.n);
     reverbBusDirty = true;
     addStereo(workBuffer, reverbSend.buf, s.n, {});
-}
-
-// 実時間での取り込み (マスターの後・クリックの前)
-void AudioEngine::captureOutput(const Segment& s)
-{
-    if (! captureActive.load()) return;
-    const int pos = captureWritePos.load();
-    const int count = juce::jmin(s.n, captureTotalSamples.load() - pos);
-    if (count <= 0) return;
-    const juce::ScopedLock sl(captureLock);
-    for (int ch = 0; ch < juce::jmin(2, captureBuffer.getNumChannels()); ++ch)
-        captureBuffer.copyFrom(ch, pos, workBuffer, ch, 0, count);
-    captureWritePos.store(pos + count);
 }
 
 // クリックは CLICK トラックがある時だけ鳴らす (カウントイン中も自動では鳴らさない)。

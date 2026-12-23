@@ -4,8 +4,9 @@
 #include "ExportEngine.h"
 #include "../Localisation.h"
 #include "../Audio/AudioEngine.h"
+#include "../Audio/RateConversion.h"
+#include "../Audio/SoundFileWriter.h"
 #include "Mp3EncoderWriter.h"
-#include "CDSPResampler.h"  // r8brain (header-only)
 
 namespace {
 
@@ -63,293 +64,104 @@ void applyDither(juce::AudioBuffer<float>& buf, int bits)
     }
 }
 
-bool resampleBuffer(juce::AudioBuffer<float>& inOut, double srcSr, double dstSr,
-                    const std::function<bool()>& shouldCancel, juce::String& errOut)
+using Cancelled = std::function<bool()>;
+
+bool changeRate(juce::AudioBuffer<float>& audio, double from, double to, const Cancelled& cancelled)
 {
-    if (std::abs(srcSr - dstSr) < 0.01) return true;
-
-    const int nIn      = inOut.getNumSamples();
-    const int channels = inOut.getNumChannels();
-    if (nIn <= 0 || channels < 1) return true;
-
-    const int blockSize = 4096;
-    std::vector<std::unique_ptr<r8b::CDSPResampler24>> rs;
-    rs.reserve((size_t)channels);
-    for (int c = 0; c < channels; ++c)
-        rs.emplace_back(std::make_unique<r8b::CDSPResampler24>(srcSr, dstSr, blockSize));
-
-    const juce::int64 expectedOut = (juce::int64)((double)nIn * dstSr / srcSr);
-
-    juce::AudioBuffer<float> out((int)channels, (int)expectedOut + blockSize);
-    out.clear();
-
-    std::vector<std::vector<double>> inDouble((size_t)channels);
-    for (auto& v : inDouble) v.resize((size_t)blockSize);
-
-    int readPos = 0;
-    juce::int64 writtenOut = 0;
-
-    while (writtenOut < expectedOut)
-    {
-        if (shouldCancel && shouldCancel()) return false;
-        int toRead = juce::jmin(blockSize, nIn - readPos);
-        bool flushing = (toRead <= 0);
-        if (flushing) toRead = blockSize;
-
-        for (int c = 0; c < channels; ++c)
+    if (std::abs(from - to) < 0.01 || audio.getNumSamples() <= 0) return true;
+    const int channels = audio.getNumChannels();
+    const RateConversion conversion(from, to, channels);
+    juce::AudioBuffer<float> converted(channels, (int) conversion.convertedLength(audio.getNumSamples()));
+    converted.clear();
+    int written = 0;
+    const bool done = conversion.run(audio.getNumSamples(),
+        [&](juce::AudioBuffer<float>& into, juce::int64 position, int num)
         {
-            const float* src = inOut.getReadPointer(c);
-            for (int i = 0; i < toRead; ++i)
-                inDouble[(size_t)c][(size_t)i] = flushing ? 0.0
-                                                          : (double)src[readPos + i];
-        }
-        if (!flushing) readPos += toRead;
-
-        int writeCount = 0;
-        std::vector<double*> outPtrs((size_t)channels, nullptr);
-        for (int c = 0; c < channels; ++c)
+            for (int ch = 0; ch < channels; ++ch) into.copyFrom(ch, 0, audio, ch, (int) position, num);
+        },
+        [&](const juce::AudioBuffer<float>& made)
         {
-            double* opp = nullptr;
-            int wc = rs[(size_t)c]->process(inDouble[(size_t)c].data(), toRead, opp);
-            outPtrs[(size_t)c] = opp;
-            writeCount = wc;
-        }
-
-        if (writeCount <= 0)
-        {
-            if (flushing) break;
-            continue;
-        }
-
-        if (writtenOut + writeCount > expectedOut)
-            writeCount = (int)(expectedOut - writtenOut);
-        if (writeCount <= 0) break;
-
-        for (int c = 0; c < channels; ++c)
-        {
-            auto* dst = out.getWritePointer(c);
-            for (int i = 0; i < writeCount; ++i)
-                dst[(int)writtenOut + i] = (float)outPtrs[(size_t)c][i];
-        }
-        writtenOut += writeCount;
-    }
-
-    inOut.setSize(channels, (int)expectedOut, false, false, true);
-    for (int c = 0; c < channels; ++c)
-        inOut.copyFrom(c, 0, out, c, 0, (int)expectedOut);
-
-    juce::ignoreUnused(errOut);
-    return true;
+            for (int ch = 0; ch < channels; ++ch) converted.copyFrom(ch, written, made, ch, 0, made.getNumSamples());
+            written += made.getNumSamples();
+            return ! cancelled();
+        });
+    audio = std::move(converted);
+    return done;
 }
 
-} // namespace
+// 左右の平均
+void toMono(juce::AudioBuffer<float>& audio)
+{
+    if (audio.getNumChannels() < 2) return;
+    juce::AudioBuffer<float> mono(1, audio.getNumSamples());
+    for (int i = 0; i < mono.getNumSamples(); ++i)
+        mono.setSample(0, i, 0.5f * (audio.getSample(0, i) + audio.getSample(1, i)));
+    audio = std::move(mono);
+}
 
-static bool renderBody(AudioEngine& engine, const ExportEngine::Options& opts,
-                       std::function<void(double)> progress,
-                       std::function<bool()> shouldCancel,
-                       juce::String* errorOut)
+// ピークが -0.1dB を超えていれば、全体を下げる (少し余裕を残して、ディザを足しても 0dB を超えないようにする)
+void limitPeak(juce::AudioBuffer<float>& audio)
+{
+    constexpr float ceiling = 0.989f;
+    const float peak = audio.getMagnitude(0, audio.getNumSamples());
+    if (peak > ceiling) audio.applyGain(ceiling / peak);
+}
+
+bool renderAndWrite(AudioEngine& engine, const ExportEngine::Options& opts, const std::function<void(double)>& progress,
+                    const Cancelled& cancelled, juce::String& error)
 {
     using Format = ExportEngine::Format;
-    auto setErr = [errorOut](const juce::String& s) { if (errorOut) *errorOut = s; };
+    const auto fail = [&error](const juce::String& why) { error = why; return false; };
+    if (opts.endSec <= opts.startSec) return fail(tr(u8"範囲が無効です"));
+    const double engineRate = engine.getSampleRate();
+    if (engineRate <= 0.0) return fail(tr(u8"オーディオエンジンが起動していません"));
 
-    if (opts.endSec <= opts.startSec)
+    // 描く
+    juce::AudioBuffer<float> audio;
+    engine.renderOfflineRange(opts.startSec, opts.endSec, audio, [&](double p) { progress(p * 0.85); },
+                              opts.selectedTrackIndices, opts.preFader, opts.includeClick, cancelled);
+    if (cancelled()) return false;
+
+    // 仕上げる
+    const double rate = opts.sampleRate > 0.0 ? opts.sampleRate : engineRate;
+    if (! changeRate(audio, engineRate, rate, cancelled)) return false;
+    progress(0.92);
+    if (opts.numChannels <= 1) toMono(audio);
+    if (opts.peakGuard) limitPeak(audio);
+    // AIFF は 32bit float に対応していないので 24bit で書く
+    const int bits = opts.format == Format::AIFF ? juce::jmin(24, opts.bitDepth) : opts.bitDepth;
+    if (opts.dither) applyDither(audio, bits);
+
+    // 書く (同じ名前がある時の連番は、呼び出し側が済ませている)
+    if (opts.format == Format::MP3)
     {
-        setErr(tr(u8"範囲が無効です"));
-        return false;
-    }
-
-    const double engineSr = engine.getSampleRate();
-    if (engineSr <= 0.0)
-    {
-        setErr(tr(u8"オーディオエンジンが起動していません"));
-        return false;
-    }
-
-    // Phase 1: 描画（オフライン or 実時間）
-    juce::AudioBuffer<float> buffer;
-    if (opts.realtime)
-    {
-        const int totalSamp = (int)std::round((opts.endSec - opts.startSec) * engineSr);
-        engine.beginRealtimeCapture(totalSamp);
-        engine.setPosition(opts.startSec);
-        engine.play();
-
-        // 完了まで待つ
-        while (engine.getRealtimeCaptureWritePos() < totalSamp)
-        {
-            if (shouldCancel && shouldCancel())
-            {
-                engine.stop();
-                engine.endRealtimeCapture();
-                return false;
-            }
-            if (progress) progress(0.85 * (double)engine.getRealtimeCaptureWritePos() / (double)totalSamp);
-            juce::Thread::sleep(40);
-        }
-        engine.stop();
-        engine.copyRealtimeCaptureTo(buffer);
-        engine.endRealtimeCapture();
+        if (! Mp3EncoderWriter::encodeBuffer(audio, rate, opts.mp3BitrateKbps, opts.file, &error, cancelled)) return false;
     }
     else
     {
-        engine.renderOfflineRange(opts.startSec, opts.endSec, buffer,
-            [progress](double p)
-            {
-                if (progress) progress(p * 0.85);
-            },
-            opts.selectedTrackIndices,
-            opts.preFader,
-            opts.includeClick,
-            shouldCancel);
+        SoundFileWriter out(opts.file, { rate, audio.getNumChannels(), bits, bits == 32, {}, opts.format == Format::AIFF });
+        if (! out.isOpen()) return fail(tr(u8"出力ファイルを開けません"));
+        if (! out.write(audio) || ! out.finish()) return fail(out.getError());
     }
-
-    if (shouldCancel && shouldCancel()) return false;
-
-    // Phase 2: SR 変換
-    const double dstSr = (opts.sampleRate > 0.0) ? opts.sampleRate : engineSr;
-    if (std::abs(dstSr - engineSr) > 0.01)
-    {
-        juce::String e;
-        if (!resampleBuffer(buffer, engineSr, dstSr, shouldCancel, e))
-        {
-            if (shouldCancel && shouldCancel()) return false;  // キャンセルはエラー扱いしない
-            setErr(tr(u8"リサンプル失敗: ") + e);
-            return false;
-        }
-    }
-    if (progress) progress(0.92);
-
-    // Phase 2.5: チャンネル数調整（モノラル指定なら L+R を平均で 1ch に）
-    int outChannels = juce::jlimit(1, 2, opts.numChannels);
-    if (outChannels == 1 && buffer.getNumChannels() >= 2)
-    {
-        const int n = buffer.getNumSamples();
-        juce::AudioBuffer<float> mono(1, n);
-        auto* dst = mono.getWritePointer(0);
-        const auto* L = buffer.getReadPointer(0);
-        const auto* R = buffer.getReadPointer(1);
-        for (int i = 0; i < n; ++i)
-            dst[i] = 0.5f * (L[i] + R[i]);
-        buffer.makeCopyOf(mono);
-    }
-
-    // Phase 2.7: ピーク超過保護 (環境設定でオン/オフ、デフォルト ON)
-    // 32bit float でも超過分を減衰させて再生機で歪まないようにする。
-    if (opts.peakGuard)
-    {
-        float peak = 0.0f;
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-        {
-            const float* p = buffer.getReadPointer(ch);
-            for (int i = 0; i < buffer.getNumSamples(); ++i)
-                peak = juce::jmax(peak, std::abs(p[i]));
-        }
-        // -0.1 dBFS まで余裕を持たせる (ディザ加算でわずかに山が伸びても 0 dBFS 以下)
-        constexpr float ceiling = 0.989f;  // 10^(-0.1/20)
-        if (peak > ceiling)
-            buffer.applyGain(ceiling / peak);
-    }
-
-    // Phase 3: ディザ
-    // AIFF は 32bit float に対応していないので 24bit で書く
-    const int bits = opts.format == Format::AIFF ? juce::jmin(24, opts.bitDepth) : opts.bitDepth;
-    if (opts.dither && bits < 32)
-        applyDither(buffer, bits);
-
-    // Phase 4: ファイル書き出し
-    // ※ 同名衝突時の連番処理は呼び出し側 (MainComponent) で行う想定
-    // 同じフォルダの一時ファイルに書き、全部書けてから置き換える。途中で失敗・中止しても、
-    // 上書きしようとした前のファイルはそのまま残る (一時ファイルは temp が片付ける)
-    const juce::TemporaryFile temp(opts.file, opts.file.getSiblingFile("Utawave_export.tmp")
-                                                       .getNonexistentSibling(false));
-    const juce::File outFile = temp.getFile();
-    const auto finish = [&]
-    {
-        if (! temp.overwriteTargetFileWithTemporary())
-        {
-            setErr(tr(u8"書き出し先のファイルを置き換えられませんでした。ほかのアプリで開いている場合は閉じてから、もう一度書き出してください。"));
-            return false;
-        }
-        if (progress) progress(1.0);
-        return true;
-    };
-
-    if (opts.format == Format::MP3)
-    {
-        // 内蔵 libmp3lame でエンコード（外部バイナリ不要・全プラットフォーム共通）
-        juce::String e;
-        if (!Mp3EncoderWriter::encodeBuffer(buffer, dstSr, opts.mp3BitrateKbps, outFile, &e,
-                                            shouldCancel))
-        {
-            if (shouldCancel && shouldCancel()) return false;  // キャンセルはエラー扱いしない
-            setErr(tr(u8"MP3 書き出しに失敗しました: ") + e);
-            return false;
-        }
-        return finish();
-    }
-
-    std::unique_ptr<juce::AudioFormat> format;
-    if (opts.format == Format::WAV)        format = std::make_unique<juce::WavAudioFormat>();
-    else if (opts.format == Format::AIFF)  format = std::make_unique<juce::AiffAudioFormat>();
-    else { setErr(tr(u8"未対応フォーマット")); return false; }
-
-    auto streamUP = std::make_unique<juce::FileOutputStream>(outFile);
-    if (!streamUP->openedOk())
-    {
-        setErr(tr(u8"出力ファイルを開けません"));
-        return false;
-    }
-    streamUP->setPosition(0);
-    streamUP->truncate();
-
-    using SF = juce::AudioFormatWriterOptions::SampleFormat;
-    auto wopts = juce::AudioFormatWriterOptions{}
-                     .withSampleRate(dstSr)
-                     .withNumChannels(outChannels)
-                     .withBitsPerSample(bits)
-                     .withSampleFormat(bits == 32 ? SF::floatingPoint : SF::integral);
-
-    std::unique_ptr<juce::OutputStream> stream = std::move(streamUP);
-    std::unique_ptr<juce::AudioFormatWriter> writer(format->createWriterFor(stream, wopts));
-    if (!writer)
-    {
-        setErr(tr(u8"ライターを作成できません"));
-        return false;
-    }
-
-    if (!writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples()))
-    {
-        setErr(tr(u8"書き出しに失敗しました"));
-        return false;
-    }
-    writer->flush();
-    writer.reset();
-    // 最後に溜まっていた分が書けなかった場合 (ディスク容量不足など) は上の書き込みが成功を返すため、
-    // 実際のファイルの大きさで確かめる (末尾の欠けたファイルを成功として渡さない)
-    if (outFile.getSize() < (juce::int64) buffer.getNumSamples() * outChannels * (bits / 8))
-    {
-        setErr(tr(u8"書き出しに失敗しました"));
-        return false;
-    }
-    return finish();
+    progress(1.0);
+    return true;
+}
 }
 
-bool ExportEngine::render(AudioEngine& engine, const Options& opts,
-                          std::function<void(double)> progress,
-                          std::function<bool()> shouldCancel,
-                          juce::String* errorOut)
+bool ExportEngine::render(AudioEngine& engine, const Options& opts, std::function<void(double)> progress,
+                          std::function<bool()> shouldCancel, juce::String* errorOut)
 {
-    // 書き出しは範囲全体をメモリに描く (1 時間のステレオで約 1.4GB・SR 変換でさらに増える)。
-    // 確保に失敗すると書き出しスレッドの例外でアプリごと落ちるため、エラーとして返す
+    juce::String error;
+    bool ok = false;
+    // 範囲全体をメモリに描く (1 時間のステレオで約 1.4GB)。足りない時の例外で、アプリごと落ちないようにする
     try
     {
-        return renderBody(engine, opts, std::move(progress), std::move(shouldCancel),
-                          errorOut);
+        ok = renderAndWrite(engine, opts, progress ? progress : [](double) {}, shouldCancel ? shouldCancel : [] { return false; }, error);
     }
     catch (const std::bad_alloc&)
     {
-        if (errorOut != nullptr)
-            *errorOut = tr(u8"メモリが足りず書き出せませんでした。書き出す範囲を短くするか、トラックを分けて書き出してください。");
-        return false;
+        error = tr(u8"メモリが足りず書き出せませんでした。書き出す範囲を短くするか、トラックを分けて書き出してください。");
     }
+    if (errorOut != nullptr && error.isNotEmpty()) *errorOut = error;   // 中止した時は空のまま
+    return ok;
 }

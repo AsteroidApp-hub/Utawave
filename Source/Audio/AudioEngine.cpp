@@ -869,37 +869,6 @@ void AudioEngine::audioDeviceStopped()
     previewBuf.setSize(0, 0);
 }
 
-void AudioEngine::beginRealtimeCapture(int totalSamples)
-{
-    const juce::ScopedLock sl(captureLock);
-    captureBuffer.setSize(2, juce::jmax(1, totalSamples), false, true, true);
-    captureBuffer.clear();
-    captureTotalSamples.store(totalSamples);
-    captureWritePos.store(0);
-    captureActive.store(true);
-}
-
-void AudioEngine::endRealtimeCapture()
-{
-    captureActive.store(false);
-    const juce::ScopedLock sl(captureLock);
-    captureWritePos.store(0);
-    captureTotalSamples.store(0);
-    captureBuffer.setSize(0, 0);
-}
-
-void AudioEngine::copyRealtimeCaptureTo(juce::AudioBuffer<float>& dst) const
-{
-    const juce::ScopedLock sl(captureLock);
-    const int total = captureTotalSamples.load();
-    dst.setSize(2, total, false, true, true);
-    dst.clear();
-    const int written = juce::jmin(captureWritePos.load(), total);
-    if (written <= 0) return;
-    for (int ch = 0; ch < 2 && ch < captureBuffer.getNumChannels(); ++ch)
-        dst.copyFrom(ch, 0, captureBuffer, ch, 0, written);
-}
-
 void AudioEngine::fillPlayHead(EnginePlayHead& ph, double posSecs, double sr,
                                const AppSettings& cfg, bool isPlaying, bool isRecording,
                                bool looping, double loopStartSec, double loopEndSec)

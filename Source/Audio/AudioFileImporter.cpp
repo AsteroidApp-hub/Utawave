@@ -2,9 +2,9 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "AudioFileImporter.h"
+#include "RateConversion.h"
 #include "RawWav.h"
-#include "WavFileWriter.h"
-#include "CDSPResampler.h"  // r8brain (header-only)
+#include "SoundFileWriter.h"
 
 namespace
 {
@@ -36,48 +36,24 @@ void addDither(juce::AudioBuffer<float>& audio, juce::Random& random)
 // レートを変えて書く
 bool resample(juce::AudioFormatReader& reader, const juce::File& dst, double rate, int bits, FileJob& job)
 {
-    constexpr int block = 4096;
     const int channels = (int) reader.numChannels;
-    WavFileWriter out(dst, { rate, channels, bits, bits == 32, {} });
-
-    std::vector<std::unique_ptr<r8b::CDSPResampler24>> resamplers;
-    for (int ch = 0; ch < channels; ++ch)
-        resamplers.push_back(std::make_unique<r8b::CDSPResampler24>(reader.sampleRate, rate, block));
-
-    juce::AudioBuffer<float> in(channels, block), converted;
-    std::vector<double>      samples((size_t) block);
-    juce::Random             random;
-    const auto total = (juce::int64) ((double) reader.lengthInSamples * rate / reader.sampleRate);
-    for (juce::int64 position = 0, written = 0; written < total; position += block)
-    {
-        if (! job.step((double) written / (double) total)) return false;
-
-        // ファイルの終わりの後は 0 を送って、変換器の中に残っている分を取り出す
-        const int available = (int) juce::jlimit((juce::int64) 0, (juce::int64) block, reader.lengthInSamples - position);
-        const int feed      = available > 0 ? available : block;
-        in.clear();
-        if (available > 0) reader.read(&in, 0, available, position, true, true);
-
-        int made = 0;
-        for (int ch = 0; ch < channels; ++ch)
+    const RateConversion conversion(reader.sampleRate, rate, channels);
+    const auto total = (double) juce::jmax((juce::int64) 1, conversion.convertedLength(reader.lengthInSamples));
+    SoundFileWriter out(dst, { rate, channels, bits, bits == 32, {} });
+    juce::Random random;
+    juce::AudioBuffer<float> dithered;
+    juce::int64 written = 0;
+    if (! job.step(0.0)) return false;
+    const bool done = conversion.run(reader.lengthInSamples,
+        [&](juce::AudioBuffer<float>& into, juce::int64 position, int num) { reader.read(&into, 0, num, position, true, true); },
+        [&](const juce::AudioBuffer<float>& made)
         {
-            std::copy_n(in.getReadPointer(ch), feed, samples.begin());
-            double* result = nullptr;
-            const int count = resamplers[(size_t) ch]->process(samples.data(), feed, result);
-            if (ch == 0)   // 出てくる数はどのチャンネルも同じ
-            {
-                made = (int) juce::jmin((juce::int64) count, total - written);
-                converted.setSize(channels, juce::jmax(0, made), false, false, true);
-            }
-            for (int i = 0; i < made; ++i) converted.setSample(ch, i, (float) result[i]);
-        }
-        if (made <= 0 && available <= 0) break;   // もう出てこない
-        if (made <= 0) continue;
-        if (bits == 24) addDither(converted, random);
-        if (! out.write(converted)) return job.failWriting();
-        written += made;
-    }
-    return out.finish() || job.failWriting();
+            if (bits == 24) { dithered.makeCopyOf(made, true); addDither(dithered, random); }
+            if (! out.write(bits == 24 ? dithered : made)) return job.failWriting();
+            written += made.getNumSamples();
+            return job.step((double) written / total);
+        });
+    return done && (out.finish() || job.failWriting());
 }
 }
 
@@ -140,7 +116,7 @@ bool AudioFileImporter::convert(const juce::File& src, double projectRate, int o
     if (reader == nullptr) return job.failUnreadable();
     if (reader->lengthInSamples <= 0) return job.failEmpty();   // 0 秒のクリップは描画や再生の計算を壊す
     const int channels = (int) reader->numChannels;
-    if (! WavFileWriter::accepts(channels, reader->sampleRate) || reader->lengthInSamples > longestPossible(working, channels))
+    if (! SoundFileWriter::accepts(channels, reader->sampleRate) || reader->lengthInSamples > longestPossible(working, channels))
         return job.failUnreadable();
 
     r.sampleRate  = reader->sampleRate;
@@ -173,10 +149,10 @@ bool AudioFileImporter::decodeToWav(const juce::File& src, const juce::File& dst
     if (reader == nullptr) return job.failUnreadable();
     if (reader->lengthInSamples <= 0) return job.failEmpty();
     const int channels = (int) reader->numChannels;
-    if (! WavFileWriter::accepts(channels, reader->sampleRate)) return job.failUnreadable();
+    if (! SoundFileWriter::accepts(channels, reader->sampleRate)) return job.failUnreadable();
 
     constexpr int block = 4096;
-    WavFileWriter out(dst, { reader->sampleRate, channels, 32, true, {} });
+    SoundFileWriter out(dst, { reader->sampleRate, channels, 32, true, {} });
     juce::AudioBuffer<float> audio(channels, block);
     const auto total = juce::jmin(reader->lengthInSamples, juce::jmax((juce::int64) block, longestPossible(src, channels)));
     juce::int64 position = 0;
@@ -201,10 +177,10 @@ bool AudioFileImporter::copyStrippingMetadata(const juce::File& src, const juce:
     const std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(in.release(), true));
     if (reader == nullptr) return job.failUnreadable();
 
-    WavFileWriter::Format format { reader->sampleRate, (int) reader->numChannels, (int) reader->bitsPerSample, reader->usesFloatingPointData, {} };
+    SoundFileWriter::Format format { reader->sampleRate, (int) reader->numChannels, (int) reader->bitsPerSample, reader->usesFloatingPointData, {} };
     for (auto& key : reader->metadataValues.getAllKeys())
         if (isInfoTag(key)) format.tags[key] = reader->metadataValues[key];
-    WavFileWriter out(dst, format);
+    SoundFileWriter out(dst, format);
 
     constexpr int block = 65536;
     juce::AudioBuffer<float> audio(format.channels, block);
