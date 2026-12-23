@@ -212,6 +212,21 @@ public:
         cachedReader.reset();
         cachedSampleRate = 0.0;
     }
+    // 編集で音声ファイルを差し替える (キー変更・タイムストレッチ・元に戻す)。波形も描き直す
+    void replaceFile(const juce::File& f)
+    {
+        setFile(f);
+        invalidateWaveformCache();
+        refreshThumbnail();
+    }
+    // 頭を by 秒詰める (負なら伸ばす)。音と音量の線の位置は動かさない
+    void trimStart(double by)
+    {
+        gainPoints = trimmedEnvelope(gainPoints, by);
+        startPosition += by;
+        setFileOffset(fileOffset + by);
+        setDuration(duration - by);
+    }
     bool hasCustomColour() const        { return customColour; }
     void restoreColour(juce::Colour c, bool custom) { colour = c; customColour = custom; }   // Undo 用 (トラック色に従う状態へも戻せる)
 

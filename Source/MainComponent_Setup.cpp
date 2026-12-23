@@ -464,7 +464,7 @@ void MainComponent::connectTimeline()
         scheduleWaveformRefresh();
     };
     // クリップを全トラックより下の空き領域へドロップ → 新規トラックを作って移す
-    timelineView.onMoveClipToNewTrack = [this](const EditActions::ClipParams& p, bool stereo,
+    timelineView.onMoveClipToNewTrack = [this](const ClipState& p, bool stereo,
                                                Lane* srcLane, AudioClip* srcClip)
     {
         moveClipToNewTrack(p, stereo, srcLane, srcClip);

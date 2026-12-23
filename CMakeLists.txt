@@ -217,7 +217,11 @@ target_sources(Utawave PRIVATE
     Source/UI/TimelineView_MouseMidi.cpp
     Source/UI/TimelineView_ContextMenu.cpp
     Source/UI/TimelineView_MidiEdit.cpp
+    Source/UI/TimelineView_ClipEdits.cpp
+    Source/UI/TimelineView_Clipboard.cpp
     Source/UI/TimelineView_Edit.cpp
+    Source/UI/TimelineView_Selection.cpp
+    Source/UI/TimelineView_Zoom.cpp
     Source/UI/TimelineView_EditOps.cpp
     Source/UI/TimelineView_Takes.cpp
     Source/UI/TimelineView_Fades.cpp
@@ -527,7 +531,11 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/TimelineView_MouseMidi.cpp
         Source/UI/TimelineView_ContextMenu.cpp
         Source/UI/TimelineView_MidiEdit.cpp
+        Source/UI/TimelineView_ClipEdits.cpp
+        Source/UI/TimelineView_Clipboard.cpp
         Source/UI/TimelineView_Edit.cpp
+        Source/UI/TimelineView_Selection.cpp
+        Source/UI/TimelineView_Zoom.cpp
         Source/UI/TimelineView_EditOps.cpp
         Source/UI/TimelineView_Takes.cpp
         Source/UI/TimelineView_Fades.cpp

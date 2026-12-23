@@ -218,9 +218,9 @@ private:
         auto* c = lane.addClip(f, 0.0, 2.0, fmt, cache);
 
         // ARA を掛ける前の移動 → ARA を掛ける → 移動を元に戻す: ARA は外れない
-        EditActions::ClipState m0; m0.capture(c);
+        auto m0 = ClipState::of(c);
         c->setStartPosition(1.0);
-        EditActions::ClipState m1; m1.capture(c);
+        auto m1 = ClipState::of(c);
         int changes = 0;
         EditActions::ClipsPropertyAction move({ m0 }, { m1 }, [&] { ++changes; }, nullptr);
         c->setAra(makeAra("melodyne"));
@@ -237,10 +237,10 @@ private:
         c->setAra(makeAra("melodyne"));
 
         // レンダー相当 (ファイルの差し替え + ARA を外す): 元に戻すとファイルと ARA が戻る
-        EditActions::ClipState r0; r0.capture(c);
+        auto r0 = ClipState::of(c);
         c->setFile(juce::File("/tmp/ara_u_ara.wav"));
         c->setAra({});
-        EditActions::ClipState r1; r1.capture(c);
+        auto r1 = ClipState::of(c);
         EditActions::ClipsPropertyAction render({ r0 }, { r1 }, {}, nullptr);
         render.undo();
         expect(c->getFile() == f && c->getAra() == makeAra("melodyne"), "undo render -> original file with ARA");
@@ -264,10 +264,10 @@ private:
         // レーンのスナップショット (テイク採用等) を元に戻しても、同じファイルのクリップの ARA は残る
         Lane lane3;
         auto* e = lane3.addClip(f, 0.0, 4.0, fmt, cache);
-        std::vector<EditActions::LaneSnapshotAction::ClipSnap> sb, sa;
-        sb.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(e));
+        std::vector<ClipState> sb, sa;
+        sb.push_back(ClipState::of(e));
         e->setDuration(3.0);
-        sa.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(e));
+        sa.push_back(ClipState::of(e));
         EditActions::LaneSnapshotAction snap(&lane3, sb, sa, fmt, cache, {});
         lane3.clips[0]->setAra(makeAra("melodyne"));
         snap.undo();
@@ -292,8 +292,8 @@ private:
         for (auto& p : lane.clips) both = both && p->getAra() == ara;
         expect(both, "both split pieces keep the ARA mark");
 
-        std::vector<EditActions::LaneSnapshotAction::ClipSnap> before, after;
-        for (auto& p : lane.clips) before.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(p.get()));
+        std::vector<ClipState> before, after;
+        for (auto& p : lane.clips) before.push_back(ClipState::of(p.get()));
         EditActions::LaneSnapshotAction snap(&lane, before, after, fmt, cache, {});
         snap.perform();
         snap.undo();
@@ -301,7 +301,7 @@ private:
         for (auto& p : lane.clips) restored = restored && p->getAra() == ara;
         expect(restored, "lane snapshot undo recreates clips with the ARA mark");
 
-        EditActions::ClipParams prm;
+        ClipState prm;
         prm.file = juce::File("/tmp/ara_s.wav"); prm.startPos = 8.0; prm.duration = 1.0; prm.ara = ara;
         EditActions::ClipAddAction add(&lane, prm, fmt, cache, {});
         add.perform();

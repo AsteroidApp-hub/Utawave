@@ -116,13 +116,7 @@ void shorten(Lane& lane, const Snapshot& before, WillChange&& willChange, Skip&&
                 if (keepRight)
                     p.left->setDuration(r.start + xf - l.start);
                 else
-                {
-                    const double shift = l.end - xf - r.start;
-                    p.right->setStartPosition(r.start + shift);
-                    p.right->setFileOffset(p.right->getFileOffset() + shift);
-                    p.right->getGainPointsRW() = AudioClip::trimmedEnvelope(p.right->getGainPoints(), shift);
-                    p.right->setDuration(r.end - r.start - shift);
-                }
+                    p.right->trimStart(l.end - xf - r.start);
                 p.left->setFadeOutSecs(xf);
                 p.right->setFadeInSecs(xf);
             }

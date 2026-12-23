@@ -269,7 +269,7 @@ bool TimelineView::grabCrossfade(const juce::MouseEvent& e, const ClipRef& ref)
         preDragStates.clear();
         for (auto* c : { clipA, clipB })
         {
-            EditActions::ClipState s; s.capture(c);
+            auto s = ClipState::of(c);
             preDragStates.push_back(s);
         }
         repaint();
@@ -401,15 +401,8 @@ bool TimelineView::pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref
     // Option+クリック = 削除
     if (hitIndex >= 0 && e.mods.isAltDown())
     {
-        // Undo 用に状態保存
-        preDragStates.clear();
-        EditActions::ClipState s; s.capture(ref.clip);
-        preDragStates.push_back(s);
-        pts.erase(pts.begin() + hitIndex);
-        // すぐに Undo アクション作成
-        commitClipEdit(ref.clip);
+        editClips({ ref.clip }, [&](AudioClip&) { pts.erase(pts.begin() + hitIndex); });
         dragMode = DragMode::None;
-        repaint();
         return true;
     }
 
@@ -421,11 +414,6 @@ bool TimelineView::pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref
     else
     {
         // ライン上クリック → 新規ポイント追加（既存エンベロープのdBを維持）
-        // Undo 用に追加前の状態を記録 (削除と同じ作法。これが無いと追加だけ Undo できない)
-        preDragStates.clear();
-        EditActions::ClipState s; s.capture(ref.clip);
-        preDragStates.push_back(s);
-
         double timeInClip = juce::jlimit(0.0, ref.clip->getDuration(),
                                           dragStartSecs - ref.clip->getStartPosition());
         // 現在のラインの上に置く（クリックYは無視）。ポイントの値はクリップゲインに掛かる
@@ -433,56 +421,29 @@ bool TimelineView::pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref
         const float dB = ref.clip->getEnvelopeDBAt(timeInClip);
         size_t insertAt = 0;
         while (insertAt < pts.size() && pts[insertAt].time < timeInClip) ++insertAt;
-        pts.insert(pts.begin() + insertAt, GainPoint { timeInClip, dB });
-        commitClipEdit(ref.clip);
+        editClips({ ref.clip }, [&](AudioClip&) { pts.insert(pts.begin() + (std::ptrdiff_t) insertAt, GainPoint { timeInClip, dB }); });
         // ドラッグせず、追加だけ。再クリックで掴んで調整する流れ
         draggedGainPointIdx = -1;
         dragMode            = DragMode::None;
         // GAIN 編集中のポイント追加はここで完結させる。後段の分割 (Alt+クリック) へ
         // 抜けると「ポイント追加と同時にクリップ分割」が起きてしまうため return する。
-        repaint();
         return true;
     }
     return false;
 }
 
-// 控えた状態 (preDragStates) → 今の状態 を 1 回の Undo として積む
-void TimelineView::commitClipEdit(AudioClip* clip)
-{
-    if (undoManager)
-    {
-        std::vector<EditActions::ClipState> newStates;
-        EditActions::ClipState ns; ns.capture(clip);
-        newStates.push_back(ns);
-        undoManager->beginNewTransaction();
-        undoManager->perform(new EditActions::ClipsPropertyAction(
-            std::move(preDragStates), std::move(newStates), editChangeCb, clipResolver()));
-    }
-    preDragStates.clear();
-}
-
+// 離した時に、動かす前と比べて Undo に積む (finishClipDrag)
 void TimelineView::rememberBeforeDrag(const ClipRef& ref)
 {
-    // Undo 用に編集対象クリップの状態を記録（Selection は記録不要）
     preDragStates.clear();
     extraOrigStarts.clear();
-    if (dragMode != DragMode::None && dragMode != DragMode::CrossfadeRight
-        && dragMode != DragMode::Selection)
+    if (dragMode == DragMode::None || dragMode == DragMode::CrossfadeRight || dragMode == DragMode::Selection) return;
+    preDragStates.push_back(ClipState::of(ref.clip));
+    if (dragMode != DragMode::Move) return;
+    for (auto& r : extraSelections)   // 選んでいる他のクリップも一緒に動く
     {
-        EditActions::ClipState s;
-        s.capture(ref.clip);
-        preDragStates.push_back(s);
-
-        // Move モードで複数選択がある場合、追加クリップの状態も記録
-        if (dragMode == DragMode::Move)
-        {
-            for (auto& er : extraSelections)
-            {
-                EditActions::ClipState es; es.capture(er.clip);
-                preDragStates.push_back(es);
-                extraOrigStarts.push_back(er.clip->getStartPosition());
-            }
-        }
+        preDragStates.push_back(ClipState::of(r.clip));
+        extraOrigStarts.push_back(r.clip->getStartPosition());
     }
 }
 
@@ -497,32 +458,10 @@ void TimelineView::splitPressedClip(const ClipRef& ref)
     if (splitSecs > cs + 0.01 && splitSecs < ce - 0.01)
     {
         const auto beforeCut = CrossfadeKeeper::find(*ref.lane);
-        auto& fmt   = ref.track->getFormatManager();
-        auto& cache = ref.track->getThumbnailCache();
-
-        if (undoManager)
-        {
-            undoManager->beginNewTransaction();
-            // editBeforeChangeCb (= audioEngine.clearPlayback) を渡す。これを渡さないと
-            // 再生中に Alt+Click 分割を Undo した際、left/right 破棄と invalidatePlayback の
-            // 間にオーディオスレッドが破棄済み AudioClip を読む UAF の窓が開く。
-            undoManager->perform(new EditActions::ClipSplitAction(
-                ref.lane, ref.clip, splitSecs, fmt, cache, editChangeCb, editBeforeChangeCb));
-            keepCrossfades(ref.lane, beforeCut);
-        }
-        else
-        {
-            auto* left = ref.lane->addClip(ref.clip->getFile(), cs,
-                                            splitSecs - cs, fmt, cache);
-            if (left) { left->setFileOffset(ref.clip->getFileOffset()); left->setStretch(ref.clip->getStretch()); left->setAra(ref.clip->getAra()); }
-            auto* right = ref.lane->addClip(ref.clip->getFile(), splitSecs,
-                                             ce - splitSecs, fmt, cache);
-            if (right) { right->setFileOffset(ref.clip->getFileOffset() + (splitSecs - cs)); right->setStretch(ref.clip->getStretch()); right->setAra(ref.clip->getAra()); }
-            auto& clips = ref.lane->clips;
-            clips.erase(std::remove_if(clips.begin(), clips.end(),
-                [&](const auto& c){ return c.get() == ref.clip; }), clips.end());
-        }
-
+        undoManager->beginNewTransaction();
+        undoManager->perform(new EditActions::ClipSplitAction(ref.lane, ref.clip, splitSecs, ref.track->getFormatManager(),
+                                                              ref.track->getThumbnailCache(), editChangeCb, editBeforeChangeCb));
+        keepCrossfades(*ref.lane, beforeCut);
         selectedClip.clear();
     }
     // Alt はカット専用モード。分割できない位置 (クリップ端付近など) でも、getDragMode が

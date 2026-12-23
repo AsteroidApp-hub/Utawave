@@ -170,7 +170,7 @@ void MainComponent::placeImportedItem(const ImportedItem& it, Track* target, dou
     if (target != nullptr)
     {
         // 既存トラックのフェーダーは書き換えない (音量の自動調整は新しいトラックだけ)
-        EditActions::ClipParams p;
+        ClipState p;
         p.file     = it.file;
         p.startPos = startSecs;
         p.duration = it.dur;
@@ -204,7 +204,7 @@ void MainComponent::finishImportPlacement()
     markProjectDirty();
 }
 
-void MainComponent::moveClipToNewTrack(const EditActions::ClipParams& p, bool stereo,
+void MainComponent::moveClipToNewTrack(const ClipState& p, bool stereo,
                                        Lane* srcLane, AudioClip* srcClip)
 {
     if (!srcLane || !srcClip) return;

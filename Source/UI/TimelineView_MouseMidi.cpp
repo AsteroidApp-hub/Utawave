@@ -285,8 +285,8 @@ bool TimelineView::finishMidiDrag()
         const double oldDur   = midiResizeOrigDur;
         const double newStart = clip->getStartPosition();
         const double newDur   = clip->getDuration();
-        constexpr double kRounding = EditActions::ClipState::kRounding;   // 計算の端数だけなら変わっていない
-        if (undoManager && (std::abs(newStart - oldStart) > kRounding || std::abs(newDur - oldDur) > kRounding))
+        constexpr double kRounding = ClipState::kRounding;   // 計算の端数だけなら変わっていない
+        if ((std::abs(newStart - oldStart) > kRounding || std::abs(newDur - oldDur) > kRounding))
         {
             undoManager->beginNewTransaction();
             undoManager->perform(new EditActions::MidiClipPropertyAction(
@@ -343,7 +343,7 @@ bool TimelineView::finishMidiDrag()
         const double oldStart = midiDragOrigStart;
         const double newStart = clip->getStartPosition();
         const double dur      = clip->getDuration();   // 移動では尺は不変
-        if (undoManager && newStart != oldStart)
+        if (newStart != oldStart)
         {
             undoManager->beginNewTransaction();
             undoManager->perform(new EditActions::MidiClipPropertyAction(

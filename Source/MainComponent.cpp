@@ -942,17 +942,10 @@ void MainComponent::startRecording()
         if (!lane) continue;
         PreRecSnapshot ps;
         ps.track = t;
-        for (auto& c : lane->clips)
-            ps.lane0Snap.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(c.get()));
+        ps.lane0Snap = ClipState::allOf(lane);
         // テイクレーン (lane 1..) も控える: 録音で増えた/変わったレーンを停止時に特定する
         for (int li = 1; li < t->getLaneCount(); ++li)
-        {
-            std::vector<EditActions::LaneSnapshotAction::ClipSnap> laneSnap;
-            if (auto* l = t->getLane(li))
-                for (auto& c : l->clips)
-                    laneSnap.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(c.get()));
-            ps.takeLaneSnaps.push_back(std::move(laneSnap));
-        }
+            ps.takeLaneSnaps.push_back(ClipState::allOf(t->getLane(li)));
         preRecSnaps.push_back(std::move(ps));
     }
 
@@ -1082,11 +1075,11 @@ void MainComponent::stopRecording(bool takesOnly)
         const auto realtime = recordingMgr.getRealtimeClips();
         auto captureLane = [&realtime](Lane* l)
         {
-            std::vector<EditActions::LaneSnapshotAction::ClipSnap> snap;
+            std::vector<ClipState> snap;
             if (l != nullptr)
                 for (auto& c : l->clips)
                     if (std::find(realtime.begin(), realtime.end(), c.get()) == realtime.end())
-                        snap.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(c.get()));
+                        snap.push_back(ClipState::of(c.get()));
             return snap;
         };
         for (auto& ps : preRecSnaps)
@@ -1123,7 +1116,6 @@ void MainComponent::stopRecording(bool takesOnly)
     //   戻る。複数トラック同時録音は同じ周回のテイクを 1 つに束ねる)
     if (!preRecSnaps.empty())
     {
-        using ClipSnap = EditActions::LaneSnapshotAction::ClipSnap;
         if (! midiPlaced) undoManager.beginNewTransaction();   // 一緒に弾いた MIDI も Undo 1 回で戻す
         auto onChange = [this]
         {
@@ -1138,7 +1130,7 @@ void MainComponent::stopRecording(bool takesOnly)
         };
         auto deferSink = [this](std::vector<std::unique_ptr<AudioClip>>&& clips)
                          { audioEngine.deferClipDestruction(std::move(clips)); };
-        auto snapsDiffer = [](const std::vector<ClipSnap>& a, const std::vector<ClipSnap>& b)
+        auto snapsDiffer = [](const std::vector<ClipState>& a, const std::vector<ClipState>& b)
         {
             if (a.size() != b.size()) return true;
             for (size_t i = 0; i < a.size(); ++i)
@@ -1157,9 +1149,7 @@ void MainComponent::stopRecording(bool takesOnly)
             auto* lane = ps.track->getLane(0);
             if (!lane) continue;
 
-            std::vector<ClipSnap> afterSnap;
-            for (auto& c : lane->clips)
-                afterSnap.push_back(ClipSnap::capture(c.get()));
+            auto afterSnap = ClipState::allOf(lane);
 
             if (!snapsDiffer(ps.lane0Snap, afterSnap)) continue;  // 変化なしは積まない
 
@@ -1175,7 +1165,7 @@ void MainComponent::stopRecording(bool takesOnly)
         struct LaneDiff
         {
             Lane* lane { nullptr };
-            std::vector<ClipSnap> before, after;
+            std::vector<ClipState> before, after;
         };
         std::vector<std::vector<LaneDiff>> perTrackDiffs;  // [トラック][テイク順]
         size_t maxTakes = 0;
@@ -1191,8 +1181,7 @@ void MainComponent::stopRecording(bool takesOnly)
                 d.lane = lane;
                 if ((size_t)(li - 1) < ps.takeLaneSnaps.size())
                     d.before = std::move(ps.takeLaneSnaps[(size_t)(li - 1)]);
-                for (auto& c : lane->clips)
-                    d.after.push_back(ClipSnap::capture(c.get()));
+                d.after = ClipState::allOf(lane);
                 if (snapsDiffer(d.before, d.after))
                     diffs.push_back(std::move(d));
             }
@@ -1414,19 +1403,12 @@ void MainComponent::commitRetrospective()
     auto* lane = track->getLane(0);
     if (lane == nullptr) return;
 
-    using ClipSnap = EditActions::LaneSnapshotAction::ClipSnap;
-    auto capture = [lane]
-    {
-        std::vector<ClipSnap> snap;
-        for (auto& c : lane->clips) snap.push_back(ClipSnap::capture(c.get()));
-        return snap;
-    };
-    auto before = capture();
+    auto before = ClipState::allOf(lane);
     if (! recordingMgr.stopRetrospective(true, audioEngine.getCurrentPositionSeconds())) return;
 
     undoManager.beginNewTransaction();
     undoManager.perform(new EditActions::LaneSnapshotAction(
-        lane, std::move(before), capture(),
+        lane, std::move(before), ClipState::allOf(lane),
         trackManager.getFormatManager(), trackManager.getThumbnailCache(),
         [this]
         {

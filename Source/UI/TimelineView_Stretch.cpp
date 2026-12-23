@@ -86,66 +86,24 @@ juce::File TimelineView::findPitchOriginal(const juce::File& f, double& semitone
     return f;
 }
 
-void TimelineView::setClipFileUndoable(AudioClip* clip, const juce::File& f)
-{
-    if (clip == nullptr || clip->getFile() == f) return;
-    EditActions::ClipState before; before.capture(clip);
-    clip->setFile(f);
-    clip->invalidateWaveformCache();
-    clip->refreshThumbnail();
-    EditActions::ClipState after; after.capture(clip);
-    if (undoManager)
-    {
-        undoManager->beginNewTransaction("Change key");
-        undoManager->perform(new EditActions::ClipsPropertyAction(
-            { before }, { after }, editChangeCb, clipResolver()));
-    }
-    else if (editChangeCb) editChangeCb();
-    if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
-    repaint();
-}
-
 int TimelineView::replaceClipFilesUndoable(const std::map<juce::String, juce::File>& fileMap,
                                            const juce::String& transactionName)
 {
-    if (fileMap.empty()) return 0;
-    std::vector<EditActions::ClipState> before, after;
-    trackManager.forEachAudioClip([&](AudioClip& c)
+    auto mapped = [&fileMap](const juce::File& f)
     {
-        auto it = fileMap.find(c.getFile().getFullPathName());
-        auto st = c.getStretch();
-        auto sit = st.isActive() ? fileMap.find(st.source.getFullPathName()) : fileMap.end();
-        if (it == fileMap.end() && sit == fileMap.end()) return true;
-
-        EditActions::ClipState b; b.capture(&c);
-        before.push_back(b);
-        if (it != fileMap.end())
-        {
-            c.setFile(it->second);
-            c.invalidateWaveformCache();
-            c.refreshThumbnail();
-        }
-        if (sit != fileMap.end())
-        {
-            st.source = sit->second;
-            c.setStretch(st);
-        }
-        EditActions::ClipState a; a.capture(&c);
-        after.push_back(a);
-        return true;
-    });
-    if (before.empty()) return 0;
-
-    if (undoManager)
+        const auto it = fileMap.find(f.getFullPathName());
+        return it != fileMap.end() ? it->second : f;
+    };
+    std::vector<AudioClip*> clips;
+    trackManager.forEachAudioClip([&](AudioClip& c) { clips.push_back(&c); return true; });
+    return editClips(clips, [&](AudioClip& c)
     {
-        undoManager->beginNewTransaction(transactionName);
-        undoManager->perform(new EditActions::ClipsPropertyAction(
-            before, after, editChangeCb, clipResolver()));
-    }
-    else if (editChangeCb) editChangeCb();
-    if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
-    repaint();
-    return (int) before.size();
+        if (const auto f = mapped(c.getFile()); f != c.getFile()) c.replaceFile(f);
+        auto stretch = c.getStretch();
+        if (! stretch.isActive()) return;
+        stretch.source = mapped(stretch.source);
+        c.setStretch(stretch);
+    }, transactionName);
 }
 
 bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio, bool anchorEnd,
@@ -267,35 +225,16 @@ bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio,
         newStretch.semitones = semitones;
     }
 
-    EditActions::ClipState before; before.capture(clip);
-
-    if (clip->getFile() != newFile)
+    editClips({ clip }, [&](AudioClip& c)
     {
-        clip->setFile(newFile);
-        clip->invalidateWaveformCache();
-        clip->refreshThumbnail();
-    }
-    clip->setStretch(newStretch);
-    clip->setStartPosition(pl.startPos);
-    clip->setDuration(pl.duration);
-    clip->setFileOffset(pl.fileOffset);
-    if (oldDur > 0.0)
-    {
-        const double k = pl.duration / oldDur;   // ゲインエンベロープも同じ比率で伸縮
-        for (auto& gp : clip->getGainPointsRW()) gp.time *= k;
-    }
-
-    EditActions::ClipState after; after.capture(clip);
-    if (! after.differsFrom(before, EditActions::ClipState::kRounding)) { before.restore(); return true; }   // 元のまま
-    if (undoManager)
-    {
-        undoManager->beginNewTransaction("Time stretch");
-        undoManager->perform(new EditActions::ClipsPropertyAction(
-            { before }, { after }, editChangeCb, clipResolver()));
-    }
-    else if (editChangeCb) editChangeCb();
-    if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
-    repaint();
+        if (c.getFile() != newFile) c.replaceFile(newFile);
+        c.setStretch(newStretch);
+        c.setStartPosition(pl.startPos);
+        c.setDuration(pl.duration);
+        c.setFileOffset(pl.fileOffset);
+        if (oldDur > 0.0)   // 音量の線も同じ比率で伸び縮みさせる
+            for (auto& gp : c.getGainPointsRW()) gp.time *= pl.duration / oldDur;
+    }, "Time stretch");
     return true;
 }
 

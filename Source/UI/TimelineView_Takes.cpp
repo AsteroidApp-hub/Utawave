@@ -63,15 +63,12 @@ struct TakeInsert
             const double start = take->getStartPosition();
             const double from  = juce::jmax(t1, start), to = juce::jmin(t2, take->getEndPosition());
             if (to <= from + 0.001) continue;
-            auto* c = lane.addClip(take->getFile(), from, to - from, track.getFormatManager(), track.getThumbnailCache());
-            if (c == nullptr) continue;
-            c->setFileOffset(take->getFileOffset() + (from - start));
-            copyLook(*take, *c);
-            c->getGainPointsRW() = AudioClip::trimmedEnvelope(take->getGainPoints(), from - start);
-            // クリック防止だけ。隣と重なる端は joinEdges がクロスフェードにする
-            c->setFadeInSecs(0.005);
-            c->setFadeOutSecs(0.005);
-            added.insert(c);
+            auto part = ClipState::of(take);
+            part.trimStart(from - start);
+            part.duration    = to - from;
+            part.fadeIn      = part.fadeOut      = 0.005;   // クリック防止だけ。隣と重なる端は joinEdges がクロスフェードにする
+            part.fadeInCurve = part.fadeOutCurve = FadeCurve::Linear;
+            added.insert(part.addTo(lane, track.getFormatManager(), track.getThumbnailCache()));
         }
     }
 
@@ -130,34 +127,16 @@ private:
     }
     void cutStart(AudioClip& c, double start) const
     {
-        const double by = start - c.getStartPosition(), end = c.getEndPosition();
-        c.setStartPosition(start);
-        c.setDuration(end - start);
-        c.setFileOffset(c.getFileOffset() + by);
-        c.getGainPointsRW() = AudioClip::trimmedEnvelope(c.getGainPoints(), by);
+        c.trimStart(start - c.getStartPosition());
         c.setFadeInSecs(shortFade(c));
     }
-    std::unique_ptr<AudioClip> rightPart(const AudioClip& c, double start) const
+    std::unique_ptr<AudioClip> rightPart(AudioClip& c, double start) const
     {
-        const double by = start - c.getStartPosition();
-        auto part = std::make_unique<AudioClip>(c.getFile(), start, c.getEndPosition() - start,
-                                                track.getFormatManager(), track.getThumbnailCache());
-        part->setFileOffset(c.getFileOffset() + by);
-        copyLook(c, *part);
-        part->setFadeInSecs(shortFade(*part));
-        part->setFadeOutCurve(c.getFadeOutCurve());
-        part->setFadeOutSecs(c.getFadeOutSecs());
-        part->getGainPointsRW() = AudioClip::trimmedEnvelope(c.getGainPoints(), by);
-        return part;
-    }
-    // 位置とフェード以外で引き継ぐもの。色は、自分で付けた時だけ (付けていなければトラックの色に従う)
-    static void copyLook(const AudioClip& from, AudioClip& to)
-    {
-        to.setGain(from.getGain());
-        to.setName(from.getName());
-        if (from.hasCustomColour()) to.setColour(from.getColour());
-        to.setStretch(from.getStretch());
-        to.setAra(from.getAra());
+        auto part = ClipState::of(&c);
+        part.trimStart(start - part.startPos);
+        part.fadeIn      = juce::jmin(xf, part.duration * 0.5);
+        part.fadeInCurve = FadeCurve::Linear;
+        return part.make(track.getFormatManager(), track.getThumbnailCache());
     }
 
     static double secondsAfterEnd(AudioClip& c)   // 終わりより後ろに、ファイルの音がどれだけ残っているか
@@ -177,13 +156,7 @@ private:
         if (byLeft  < need * 0.5) byRight = juce::jmin(spareRight, need - byLeft);
         if (byRight < need * 0.5) byLeft  = juce::jmin(spareLeft,  need - byRight);
         if (byLeft > 0.0) left.setDuration(left.getDuration() + byLeft);
-        if (byRight > 0.0)
-        {
-            right.setStartPosition(right.getStartPosition() - byRight);
-            right.setFileOffset(right.getFileOffset() - byRight);
-            right.getGainPointsRW() = AudioClip::trimmedEnvelope(right.getGainPoints(), -byRight);
-            right.setDuration(right.getDuration() + byRight);
-        }
+        if (byRight > 0.0) right.trimStart(-byRight);
     }
     void join(AudioClip& left, AudioClip& right) const
     {
@@ -260,15 +233,7 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
     ClipInsertGeometry::clampToSpans(t1, t2, spans);
     if (t2 <= t1 + 0.001) return false;
 
-    using LaneSnapshot = EditActions::LaneSnapshotAction;
-    auto snapshot = [dstLane]
-    {
-        std::vector<LaneSnapshot::ClipSnap> s;
-        for (auto& c : dstLane->clips) s.push_back(LaneSnapshot::ClipSnap::capture(c.get()));
-        return s;
-    };
-    auto before = snapshot();
-
+    auto before = ClipState::allOf(dstLane);
     TakeInsert insert { *track, *dstLane, t1, t2, kMinCrossfadeSecs };
     insert.makeRoom();
     insert.place(takes);
@@ -276,14 +241,10 @@ bool TimelineView::promoteRangeToLane0(Track* track, Lane* srcLane, double t1, d
     insert.joinEdges();
 
     if (editBeforeChangeCb && ! insert.removed.empty()) editBeforeChangeCb(std::move(insert.removed));
-    if (undoManager)
-    {
-        undoManager->beginNewTransaction("Use take");
-        undoManager->perform(new LaneSnapshot(dstLane, std::move(before), snapshot(),
-                                              track->getFormatManager(), track->getThumbnailCache(),
-                                              editChangeCb, editBeforeChangeCb));
-    }
-    else if (editChangeCb) editChangeCb();
+    undoManager->beginNewTransaction("Use take");
+    undoManager->perform(new EditActions::LaneSnapshotAction(dstLane, std::move(before), ClipState::allOf(dstLane),
+                                                             track->getFormatManager(), track->getThumbnailCache(),
+                                                             editChangeCb, editBeforeChangeCb));
     refresh();
     repaint();
     return true;

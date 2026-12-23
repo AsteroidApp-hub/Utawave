@@ -912,21 +912,8 @@ TimelineView::TimelineView(TrackManager& tm) : trackManager(tm)
     // ルーラーを上下ドラッグして横方向ズーム
     ruler.onZoomDragged = [this](double newPpb, double centerTime, int centerXLocal)
     {
-        pixelsPerBeat = juce::jmin(newPpb, maxPixelsPerBeat());   // 拡大上限 (約 2 拍)
-        const double bps = bpm / 60.0;
-        // クリックした位置 (centerXLocal) が centerTime のまま動かないよう scrollX を再計算
-        scrollX = juce::jmax(0.0, centerTime * bps * pixelsPerBeat - (double) centerXLocal);
-        ruler.setPixelsPerBeat(pixelsPerBeat);
-        ruler.setPlayheadX(playheadSecs * bps * pixelsPerBeat);
-        ruler.setScrollX(scrollX);
-        hScrollBar.setCurrentRange(scrollX, hScrollBar.getCurrentRangeSize());
-        // Cmd+スクロールの横ズームと同じく、連続ズーム中は波形キャッシュの再生成を抑止して
-        // 既存を拡縮 blit するだけにする (イベント毎の全可視クリップ再生成でカクつくため)。
-        // ドラッグが止まって 70ms 後にタイマーが 1 度だけ綺麗に再描画する
-        zoomActive = true;
-        startTimer(70);
-        resized();
-        repaint();
+        zoomAround(newPpb, centerTime, centerXLocal);
+        deferWavesWhileZooming();
     };
 
     addAndMakeVisible(ruler);
@@ -1109,13 +1096,6 @@ double TimelineView::xToPosition(int x) const
     return (x + scrollX) / ((bpm / 60.0) * pixelsPerBeat);
 }
 
-bool TimelineView::isClipInSelection(const AudioClip* clip) const
-{
-    if (selectedClip.clip == clip) return true;
-    for (auto& r : extraSelections) if (r.clip == clip) return true;
-    return false;
-}
-
 void TimelineView::repaintTimeRange(double startSec, double endSec)
 {
     // setPlayheadPosition と同じ座標系 (positionToX = コンテンツ x = コンポーネント x)。
@@ -1192,48 +1172,6 @@ void TimelineView::repaintLiveLeadingEdge()
     }
 }
 
-bool TimelineView::getRangeForRulerFromSelection(double& start, double& end) const
-{
-    // 範囲選択を最優先、無ければ選択クリップ群 (primary + 追加選択) の全体スパン
-    std::vector<std::pair<double, double>> spans;
-    if (selectedClip.valid())
-        spans.emplace_back(selectedClip.clip->getStartPosition(),
-                           selectedClip.clip->getEndPosition());
-    for (auto& r : extraSelections)
-        if (r.clip)
-            spans.emplace_back(r.clip->getStartPosition(), r.clip->getEndPosition());
-    // MIDI クリップの選択も含める (MIDI クリップだけを選んで P を押しても何も起きなかった)
-    if (selectedMidiClip != nullptr && midiClipStillExists(selectedMidiClip, selectedMidiTrack))
-        spans.emplace_back(selectedMidiClip->getStartPosition(), selectedMidiClip->getEndPosition());
-    for (auto& [mc, mt] : extraMidiSelections)
-        if (mc != nullptr && midiClipStillExists(mc, mt))
-            spans.emplace_back(mc->getStartPosition(), mc->getEndPosition());
-    return RulerRangeMath::rangeForRuler(hasSelectionRange(), loopStartTV, loopEndTV,
-                                         spans, start, end);
-}
-
-void TimelineView::clearAllSelections()
-{
-    selectedClip.clear();
-    extraSelections.clear();
-    selectedCrossfade.clear();
-    crossfadeNeighbor = nullptr;  // クロスフェードドラッグ相手の stale ポインタも防止
-    selectedMidiClip  = nullptr;
-    selectedMidiTrack = nullptr;
-    extraMidiSelections.clear();
-    hoveredClip       = nullptr;  // 破棄系編集後の stale ポインタを防止 (次の mouseMove で再設定)
-    hoveredHandle     = DragMode::None;
-    notifySelectionChanged();     // 選択クリア → ヘッダの採用ボタンを dim に
-}
-
-void TimelineView::addToSelection(const ClipRef& ref)
-{
-    if (!ref.valid()) return;
-    if (selectedClip.clip == ref.clip) return;
-    for (auto& r : extraSelections) if (r.clip == ref.clip) return;
-    extraSelections.push_back(ref);
-}
-
 double TimelineView::snapTime(double secs) const
 {
     // 変拍子/途中テンポ変更対応: 描画グリッド (drawTrackRows) と同じ歩進で
@@ -1270,8 +1208,7 @@ void TimelineView::refresh()
 {
     pruneStaleClipSelections();
     clearMidiSelectionIfStale();
-    const int totalH = juce::jmax(400, trackManager.getTotalHeight() + 200);
-    vScrollBar.setRangeLimits(0.0, (double)totalH);
+    vScrollBar.setRangeLimits(0.0, (double) scrollableHeight());
     vScrollBar.setCurrentRange(scrollY, getHeight() - rulerHeight() - scrollLaneSize);
     repaint();
 }
@@ -1434,31 +1371,14 @@ void TimelineView::resized()
     ruler.setScrollX(scrollX);
 
     // ── スクロール範囲: 実コンテンツの末尾 + 30 秒余裕、最低 5 分まで保証 ──
-    double contentEndSec = 0.0;
-    for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-    {
-        auto* tr = trackManager.getTrack(ti);
-        if (!tr) continue;
-        for (int li = 0; li < tr->getLaneCount(); ++li)
-        {
-            auto* ln = tr->getLane(li);
-            if (!ln) continue;
-            for (auto& c : ln->clips)
-                if (c) contentEndSec = juce::jmax(contentEndSec, c->getEndPosition());
-        }
-        for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
-            if (auto* mc = tr->getMidiClip(ci))
-                contentEndSec = juce::jmax(contentEndSec, mc->getEndPosition());
-    }
     const double minLenSec = 300.0;            // 最低でも 5 分は保証
     const double extraSec  = 30.0;             // 末尾に少しスクロール余白
-    const double totalSec  = juce::jmax(minLenSec, contentEndSec + extraSec);
+    const double totalSec  = juce::jmax(minLenSec, trackManager.getContentEndSeconds() + extraSec);
     const double totalPx   = totalSec * (bpm / 60.0) * pixelsPerBeat;
     hScrollBar.setRangeLimits(0.0, totalPx);
     hScrollBar.setCurrentRange(scrollX, b.getWidth());
 
-    const int totalH = juce::jmax(400, trackManager.getTotalHeight() + 200);
-    vScrollBar.setRangeLimits(0.0, (double)totalH);
+    vScrollBar.setRangeLimits(0.0, (double) scrollableHeight());
     vScrollBar.setCurrentRange(scrollY, b.getHeight());
 }
 

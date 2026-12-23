@@ -148,8 +148,9 @@ public:
 
     // Lanes
     int         getLaneCount() const { return (int)lanes.size(); }
-    Lane*       getLane(int i)       { return lanes[(size_t)i].get(); }
-    const Lane* getLane(int i) const { return lanes[(size_t)i].get(); }
+    // 無い番号なら nullptr
+    Lane*       getLane(int i)       { return i >= 0 && i < (int) lanes.size() ? lanes[(size_t) i].get() : nullptr; }
+    const Lane* getLane(int i) const { return i >= 0 && i < (int) lanes.size() ? lanes[(size_t) i].get() : nullptr; }
     // 再生するレーン: ソロのテイクレーンがあればそれ、無ければ Lane 0
     int getPlayLaneIndex() const
     {

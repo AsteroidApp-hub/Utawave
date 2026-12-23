@@ -40,6 +40,8 @@ public:
     bool   hasMidiTrack() const;
     // 鳴るクリップ (再生するレーンの音声 + MIDI) の最後の時刻。クリックトラックは含めない
     double getAudibleEndSeconds() const;
+    // 置いてある全クリップ (聞こえないテイクも含む) の最後の時刻。表示する範囲に使う
+    double getContentEndSeconds() const;
     void   removeTrack(int index);
     // Undo 用: トラックを破棄せずリストから取り外す / 指定位置へ戻す。
     // インスタンスをアクション側が所有して延命するため、undo→redo で同一インスタンス

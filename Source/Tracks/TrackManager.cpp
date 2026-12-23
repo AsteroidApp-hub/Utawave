@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "TrackManager.h"
+#include "ClipState.h"
 #include "../Localisation.h"
 #include <algorithm>
 #include <set>
@@ -152,6 +153,18 @@ double TrackManager::getAudibleEndSeconds() const
         for (int i = 0; i < t->getMidiClipCount(); ++i)
             if (auto* m = t->getMidiClip(i))
                 end = juce::jmax(end, m->getEndPosition());
+    }
+    return end;
+}
+
+double TrackManager::getContentEndSeconds() const
+{
+    double end = 0.0;
+    for (auto& t : tracks)
+    {
+        for (int li = 0; li < t->getLaneCount(); ++li)
+            for (auto& c : t->getLane(li)->clips) end = juce::jmax(end, c->getEndPosition());
+        for (int i = 0; i < t->getMidiClipCount(); ++i) end = juce::jmax(end, t->getMidiClip(i)->getEndPosition());
     }
     return end;
 }
@@ -424,24 +437,7 @@ Track* TrackManager::duplicateTrack(int sourceIdx, bool includeTakeLanes)
         dstLane->soloed = srcLane->soloed.load();
         for (auto& srcClip : srcLane->clips)
         {
-            if (!srcClip) continue;
-            auto* nc = dstLane->addClip(srcClip->getFile(),
-                                         srcClip->getStartPosition(),
-                                         srcClip->getDuration(),
-                                         formatManager, thumbnailCache);
-            if (!nc) continue;
-            nc->setFileOffset  (srcClip->getFileOffset());
-            nc->setGain        (srcClip->getGain());
-            if (srcClip->getName().isNotEmpty()) nc->setName(srcClip->getName());
-            if (srcClip->hasCustomColour()) nc->setColour(srcClip->getColour());
-            nc->setFadeInCurve (srcClip->getFadeInCurve());
-            nc->setFadeOutCurve(srcClip->getFadeOutCurve());
-            nc->setFadeInSecs  (srcClip->getFadeInSecs());
-            nc->setFadeOutSecs (srcClip->getFadeOutSecs());
-            for (auto& gp : srcClip->getGainPoints())
-                nc->getGainPointsRW().push_back(gp);
-            nc->setStretch(srcClip->getStretch());
-            nc->setAra(srcClip->getAra());
+            if (srcClip) ClipState::of(srcClip.get()).addTo(*dstLane, formatManager, thumbnailCache);
         }
     }
 

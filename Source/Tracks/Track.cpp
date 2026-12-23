@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "Track.h"
+#include "ClipState.h"
 #include "CrossfadeKeeper.h"
 #include "../VST/PluginChain.h"
 
@@ -157,25 +158,12 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
         else if (cs < startPos && ce > endPos)
         {
             const double rightTrimStart = juce::jmax(startPos, endPos - kPunchXfade);
-            double rightFO = c->getFileOffset() + (rightTrimStart - cs);
-            auto right = std::make_unique<AudioClip>(
-                             c->getFile(), rightTrimStart, ce - rightTrimStart,
-                             formatManager, thumbnailCache);
-            right->setFileOffset(rightFO);
-            right->setName(c->getName());
-            // 元クリップがカスタム色を持つ場合のみ引き継ぐ。
-            // setColour は無条件で customColour=true を立てるので、
-            // 元がトラック色追従 (customColour=false) のときに呼ぶと
-            // デフォルト色 (青) が固定化されてしまうため。
-            if (c->hasCustomColour()) right->setColour(c->getColour());
-            right->setStretch(c->getStretch());
-            right->setAra(c->getAra());
-            const double rf = juce::jmin(kPunchXfade, right->getDuration() * 0.5, newHalf);
-            right->setFadeInSecs(rf);
-            right->setGain(c->getGain());
-            right->setFadeOutCurve(c->getFadeOutCurve());
-            right->setFadeOutSecs(c->getFadeOutSecs());
-            right->getGainPointsRW() = AudioClip::trimmedEnvelope(c->getGainPoints(), rightTrimStart - cs);
+            auto rest = ClipState::of(c);
+            rest.trimStart(rightTrimStart - cs);
+            const double rf = juce::jmin(kPunchXfade, rest.duration * 0.5, newHalf);
+            rest.fadeIn      = rf;
+            rest.fadeInCurve = FadeCurve::Linear;
+            auto right = rest.make(formatManager, thumbnailCache);
             rightFade = juce::jmin(rightFade, rf);   // newClip 右端と同値に
             const double leftEnd = juce::jmin(startPos + kPunchXfade, ce);
             c->setDuration(juce::jmax(0.01, leftEnd - cs));
@@ -200,11 +188,8 @@ void Track::trimAndCrossfadeOnLane0(AudioClip* newClip, double startPos, double 
         else
         {
             const double newCStart = juce::jmax(cs, endPos - kPunchXfade);
-            double newFO = c->getFileOffset() + (newCStart - cs);
-            c->setFileOffset(newFO);
-            c->setStartPosition(newCStart);
-            c->getGainPointsRW() = AudioClip::trimmedEnvelope(c->getGainPoints(), newCStart - cs);
-            c->setDuration(juce::jmax(0.01, ce - newCStart));
+            c->trimStart(newCStart - cs);
+            c->setDuration(juce::jmax(0.01, c->getDuration()));
             const double rf = juce::jmin(kPunchXfade, c->getDuration() * 0.5, newHalf);
             c->setFadeInSecs(rf);
             rightFade = juce::jmin(rightFade, rf);

@@ -5,8 +5,8 @@
 #include <JuceHeader.h>
 #include <algorithm>
 #include <map>
-#include "../Tracks/AudioClip.h"
-#include "../Tracks/Track.h"
+#include "../Tracks/ClipState.h"
+#include "MidiActions.h"
 
 namespace EditActions
 {
@@ -124,150 +124,6 @@ private:
     std::function<void(const T&)> apply;
 };
 
-// クリップ生成用のパラメータ（Add アクションで使用）
-struct ClipParams
-{
-    juce::File   file;
-    double       startPos   { 0.0 };
-    double       duration   { 0.0 };
-    double       fileOffset { 0.0 };
-    double       fadeIn     { 0.010 };
-    double       fadeOut    { 0.010 };
-    float        gain       { 1.0f };
-    juce::String name;
-    juce::Colour colour     { juce::Colour(0xff3a6ea5) };
-    // true の時だけ colour を明示色 (customColour) として焼き付ける。false (既定) は
-    // トラック色追従のまま。旧実装は無条件に setColour していたため、トラック色追従の
-    // クリップを移動/コピーすると getColour() の無意味な既定値 (青) が明示色として
-    // 焼き付き「移動すると色が変わる」バグになっていた。ソースクリップから作る時は
-    // 必ず customColour = src->hasCustomColour() を入れること
-    bool         customColour { false };
-    ClipStretch  stretch;   // ソースクリップから作る時は src->getStretch() を渡す (伸縮情報の継承)
-    ClipAra     ara;
-    // ソースクリップから作る時は copyCurvesFrom で渡す (渡さないとコピー/移動で音量カーブが消える)
-    FadeCurve   fadeInCurve  { FadeCurve::Linear };
-    FadeCurve   fadeOutCurve { FadeCurve::Linear };
-    std::vector<GainPoint> gainPoints;
-
-    // src の offset 秒目から始まるクリップとして、カーブ類を引き継ぐ
-    void copyCurvesFrom(const AudioClip& src, double offset = 0.0)
-    {
-        fadeInCurve  = src.getFadeInCurve();
-        fadeOutCurve = src.getFadeOutCurve();
-        gainPoints   = AudioClip::trimmedEnvelope(src.getGainPoints(), offset);
-    }
-};
-
-// クリップ全プロパティのスナップショット
-// ARA (Melodyne 等) の有無は Undo の対象にしない (ユーザー決定 2026-12): 元に戻すで ARA が外れると
-// プラグイン側の編集が消えたように見えて危険なため。同じ音声ファイルのクリップを復元するときは
-// 今の ARA をそのまま保ち、ファイルが入れ替わる操作 (レンダー) だけ記録どおりに戻す。
-inline ClipAra araForRestore(const ClipAra& recorded, const juce::File& recordedFile, const AudioClip* current)
-{
-    if (current != nullptr && (recordedFile == juce::File() || current->getFile() == recordedFile))
-        return current->getAra();
-    return recorded;
-}
-
-struct ClipState
-{
-    AudioClip* clip       { nullptr };
-    juce::int64 uid       { 0 };
-    juce::File file;          // タイムストレッチ / キー変更でファイルが差し替わるため保持
-    ClipStretch stretch;
-    ClipAra ara;
-    double     startPos   { 0.0 };
-    double     duration   { 0.0 };
-    double     fileOffset { 0.0 };
-    double     fadeIn     { 0.0 };
-    double     fadeOut    { 0.0 };
-    float      gain       { 1.0f };
-    FadeCurve  fadeInCurve  { FadeCurve::Linear };
-    FadeCurve  fadeOutCurve { FadeCurve::Linear };
-    juce::String name;
-    juce::Colour colour;
-    bool         customColour { false };
-    std::vector<GainPoint> gainPoints;
-
-    void capture(AudioClip* c)
-    {
-        clip = c;
-        if (!c) return;
-        uid          = c->getUid();
-        file         = c->getFile();
-        stretch      = c->getStretch();
-        ara      = c->getAra();
-        startPos     = c->getStartPosition();
-        duration     = c->getDuration();
-        fileOffset   = c->getFileOffset();
-        fadeIn       = c->getFadeInSecs();
-        fadeOut      = c->getFadeOutSecs();
-        gain         = c->getGain();
-        fadeInCurve  = c->getFadeInCurve();
-        fadeOutCurve = c->getFadeOutCurve();
-        name         = c->getName();
-        colour       = c->getColour();
-        customColour = c->hasCustomColour();
-        gainPoints   = c->getGainPoints();
-    }
-
-    void restore() const { restoreTo(clip); }
-
-    void restoreTo(AudioClip* target) const
-    {
-        auto* clip = target;
-        if (!clip) return;
-        const auto araToSet = araForRestore(ara, file, clip);
-        if (file != juce::File() && clip->getFile() != file)
-        {
-            clip->setFile(file);
-            clip->invalidateWaveformCache();
-            clip->refreshThumbnail();
-        }
-        clip->setStretch(stretch);
-        clip->setAra(araToSet);
-        clip->setStartPosition(startPos);
-        clip->setDuration(duration);
-        clip->setFileOffset(fileOffset);
-        clip->setFadeInSecs(fadeIn);
-        clip->setFadeOutSecs(fadeOut);
-        clip->setGain(gain);
-        clip->setFadeInCurve(fadeInCurve);
-        clip->setFadeOutCurve(fadeOutCurve);
-        if (name.isNotEmpty()) clip->setName(name);
-        clip->restoreColour(colour, customColour);
-        clip->getGainPointsRW() = gainPoints;
-    }
-
-    // 計算の端数 (1 サンプルの 1/100 未満) だけの差か。これだけの時は「変わっていない」とみなし、
-    // 履歴に積まずに元の値へ戻す (kRounding を渡して判定する)
-    static constexpr double kRounding = 2.0e-7;
-
-    bool differsFrom(const ClipState& other, double tolerance = 0.0) const
-    {
-        auto timeDiffers = [tolerance](double a, double b) { return ! (std::abs(a - b) <= tolerance); };
-        if (file         != other.file
-         || stretch      != other.stretch
-         || ara      != other.ara
-         || timeDiffers(startPos,   other.startPos)
-         || timeDiffers(duration,   other.duration)
-         || timeDiffers(fileOffset, other.fileOffset)
-         || timeDiffers(fadeIn,     other.fadeIn)
-         || timeDiffers(fadeOut,    other.fadeOut)
-         || gain         != other.gain
-         || fadeInCurve  != other.fadeInCurve
-         || fadeOutCurve != other.fadeOutCurve
-         || customColour != other.customColour
-         || (customColour && colour != other.colour)
-         || name         != other.name) return true;
-        if (gainPoints.size() != other.gainPoints.size()) return true;
-        for (size_t i = 0; i < gainPoints.size(); ++i)
-            if (timeDiffers(gainPoints[i].time, other.gainPoints[i].time)
-             || gainPoints[i].dB   != other.gainPoints[i].dB) return true;
-        return false;
-    }
-};
-
 // 複数クリップのプロパティ変更（移動・リサイズ・フェード・クロスフェード）
 // resolverCb (クリップの探索) は必須引数。本番経路は TimelineView::clipResolver() を渡す。
 // nullptr は「対象クリップの寿命を呼び出し側が保証する」テスト等の限定用途のみ (明示させるため
@@ -306,11 +162,11 @@ private:
 class ClipAddAction : public juce::UndoableAction
 {
 public:
-    ClipAddAction(Lane* l, ClipParams p,
+    ClipAddAction(Lane* l, ClipState newClip,
                   juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
                   std::function<void()> onChangeCb,
                   juce::int64 placeAfterUid = 0)   // 並びをこのクリップのすぐ後ろにする (0 = 最前面)
-        : lane(l), params(std::move(p)),
+        : lane(l), params(std::move(newClip)),
           formatMgr(fmt), thumbCache(cache),
           onChange(std::move(onChangeCb)), afterUid(placeAfterUid) {}
 
@@ -326,26 +182,9 @@ public:
         else
         {
             // 初回: 新規作成
-            addedPtr = lane->addClip(params.file, params.startPos, params.duration,
-                                      formatMgr, thumbCache);
-            if (addedPtr)
-            {
-                addedUid = addedPtr->getUid();
-                addedPtr->setFileOffset(params.fileOffset);
-                addedPtr->setFadeInSecs(params.fadeIn);
-                addedPtr->setFadeOutSecs(params.fadeOut);
-                addedPtr->setGain(params.gain);
-                if (params.name.isNotEmpty()) addedPtr->setName(params.name);
-                // setColour は無条件で customColour 化するため、明示色の時だけ焼き付ける
-                // (既定はトラック色追従のまま = 移動/コピーで色が変わらない)
-                if (params.customColour) addedPtr->setColour(params.colour);
-                addedPtr->setStretch(params.stretch);
-                addedPtr->setAra(params.ara);
-                addedPtr->setFadeInCurve(params.fadeInCurve);
-                addedPtr->setFadeOutCurve(params.fadeOutCurve);
-                addedPtr->getGainPointsRW() = params.gainPoints;
-                placeLastAfter(*lane, afterUid);
-            }
+            addedPtr = params.addTo(*lane, formatMgr, thumbCache);
+            addedUid = addedPtr->getUid();
+            placeLastAfter(*lane, afterUid);
         }
         if (onChange) onChange();
         return addedPtr != nullptr;
@@ -365,7 +204,7 @@ public:
 
 private:
     Lane*                       lane;
-    ClipParams                  params;
+    ClipState                   params;
     juce::AudioFormatManager&   formatMgr;
     juce::AudioThumbnailCache&  thumbCache;
     std::function<void()>       onChange;
@@ -410,342 +249,133 @@ private:
     std::function<void()>       onChange;
 };
 
-// クリップ分割（Alt+Click = Mac は Option）
-class ClipSplitAction : public juce::UndoableAction
+// 1 つのクリップを、その一部ずつに置き換える (分割 / 無音カット)。元のクリップは持っておき、Undo で戻す
+class ClipPiecesAction : public juce::UndoableAction
 {
 public:
-    ClipSplitAction(Lane* l, AudioClip* original, double splitPos,
-                    juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
-                    std::function<void()> onChangeCb,
-                    ClipSink deferClipsCb = {})
-        : lane(l), splitSecs(splitPos),
-          formatMgr(fmt), thumbCache(cache), onChange(std::move(onChangeCb)),
-          deferClips(std::move(deferClipsCb))
-    {
-        if (original)
-        {
-            origState.capture(original);
-            origFile          = original->getFile();
-            origName          = original->getName();
-            origColour        = original->getColour();
-            origHasCustomCol  = original->hasCustomColour();
-            origStretch       = original->getStretch();
-            origAra       = original->getAra();
-        }
-    }
+    // 始まりと終わりは元のクリップの先頭からの秒
+    struct Piece { double start, end, fadeIn, fadeOut; };
+
+    ClipPiecesAction(Lane* l, AudioClip* original, std::vector<Piece> piecesToKeep,
+                     juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
+                     std::function<void()> onChangeCb, ClipSink deferClipsCb = {})
+        : lane(l), whole(ClipState::of(original)), pieces(std::move(piecesToKeep)), uids(pieces.size(), 0),
+          formatMgr(fmt), thumbCache(cache), onChange(std::move(onChangeCb)), deferClips(std::move(deferClipsCb)) {}
 
     bool perform() override
     {
-        if (!lane || origState.uid == 0) return false;
-
-        // 元クリップを lane から storedOriginal へ移動
-        storedOriginal = takeClipByUid(*lane, origState.uid, &origIndex);
-        if (!storedOriginal) return false;
+        if (lane == nullptr || whole.uid == 0) return false;
+        stored = takeClipByUid(*lane, whole.uid, &index);
+        if (stored == nullptr) return false;
+        whole.ara = stored->getAra();   // Redo では、元のクリップの今の ARA を引き継ぐ
         const size_t numBefore = lane->clips.size();
-        origAra = storedOriginal->getAra();   // Redo では分割前のクリップの今の ARA を引き継ぐ
-
-        const double cs = origState.startPos;
-        const double ce = origState.startPos + origState.duration;
-        const double splitTimeInClip = splitSecs - cs;
-        const bool   hasEnv = !origState.gainPoints.empty();
-        const float  dBAtSplit = hasEnv
-                                 ? storedOriginal->getEnvelopeDBAt(splitTimeInClip)
-                                 : 0.0f;
-
-        // 左クリップ
-        auto* leftPtr = lane->addClip(origFile, cs, splitSecs - cs, formatMgr, thumbCache);
-        if (leftPtr)
+        for (size_t i = 0; i < pieces.size(); ++i)
         {
-            leftPtr->adoptUid(leftUid);   // Redo では前回と同じ番号にする
-            leftUid = leftPtr->getUid();
-            leftPtr->setFileOffset(origState.fileOffset);
-            leftPtr->setFadeInSecs(origState.fadeIn);
-            leftPtr->setGain(origState.gain);
-            leftPtr->setName(origName);
-            // フェードカーブを継承 (継承しないと分割で Linear に戻ってしまう)
-            leftPtr->setFadeInCurve(origState.fadeInCurve);
-            leftPtr->setFadeOutCurve(origState.fadeOutCurve);
-            // 元がカスタム色を持つ場合のみ引き継ぐ (トラック色追従を壊さないため)
-            if (origHasCustomCol) leftPtr->setColour(origColour);
-            leftPtr->setStretch(origStretch);
-            leftPtr->setAra(origAra);
-
-            // ゲインエンベロープを継承（境界に補間ポイントを追加）
-            auto& leftPts = leftPtr->getGainPointsRW();
-            for (auto& p : origState.gainPoints)
-                if (p.time < splitTimeInClip) leftPts.push_back(p);
-            if (hasEnv) leftPts.push_back({ splitTimeInClip, dBAtSplit });
+            if (pieces[i].end - pieces[i].start <= 0.001) continue;
+            auto* c = cut(pieces[i]).addTo(*lane, formatMgr, thumbCache);
+            c->adoptUid(uids[i]);       // Redo では前回と同じ番号にする
+            uids[i] = c->getUid();
         }
-        // 右クリップ
-        auto* rightPtr = lane->addClip(origFile, splitSecs, ce - splitSecs, formatMgr, thumbCache);
-        if (rightPtr)
-        {
-            rightPtr->adoptUid(rightUid);
-            rightUid = rightPtr->getUid();
-            rightPtr->setFileOffset(origState.fileOffset + (splitSecs - cs));
-            rightPtr->setFadeOutSecs(origState.fadeOut);
-            rightPtr->setGain(origState.gain);
-            rightPtr->setName(origName);
-            // フェードカーブを継承 (継承しないと分割で Linear に戻ってしまう)
-            rightPtr->setFadeInCurve(origState.fadeInCurve);
-            rightPtr->setFadeOutCurve(origState.fadeOutCurve);
-            if (origHasCustomCol) rightPtr->setColour(origColour);
-            rightPtr->setStretch(origStretch);
-            rightPtr->setAra(origAra);
-
-            // 右クリップ: 境界のポイント（時刻 0）と分割時刻以降のポイントを時刻シフトしてコピー
-            auto& rightPts = rightPtr->getGainPointsRW();
-            if (hasEnv) rightPts.push_back({ 0.0, dBAtSplit });
-            for (auto& p : origState.gainPoints)
-                if (p.time > splitTimeInClip)
-                    rightPts.push_back({ p.time - splitTimeInClip, p.dB });
-        }
-
-        placePiecesAt(*lane, numBefore, origIndex);
+        placePiecesAt(*lane, numBefore, index);
         if (onChange) onChange();
         return true;
     }
 
     bool undo() override
     {
-        if (!lane) return false;
-
-        // UAF防止: 分割クリップ(left/right)を即破棄すると再生中スナップショットの sourceClip が
-        // ダングリングするため、deferClips で遅延破棄へ所有権を渡す (audio を止めずに済む)。
-        // 元クリップへは分割後のクリップの今の ARA を戻す (ARA は Undo の対象外)
-        ClipAra piecesAra = origAra;
+        if (lane == nullptr) return false;
+        // 作ったクリップは再生中の音声処理がまだ読んでいることがあるので、破棄は deferClips に任せる
         std::vector<std::unique_ptr<AudioClip>> removed;
-        for (auto uid : { leftUid, rightUid })
-            if (auto piece = takeClipByUid(*lane, uid))
-            {
-                if (removed.empty()) piecesAra = piece->getAra();
-                removed.push_back(std::move(piece));
-            }
-        if (deferClips) deferClips(std::move(removed));
-
-        // 元クリップを復活
-        if (storedOriginal)
+        for (auto uid : uids)
+            if (auto piece = takeClipByUid(*lane, uid)) removed.push_back(std::move(piece));
+        if (stored != nullptr)
         {
-            origState.clip = storedOriginal.get();
-            origState.restore();
-            storedOriginal->setAra(piecesAra);
-            insertClipAt(*lane, std::move(storedOriginal), origIndex);
+            whole.restoreTo(stored.get());
+            if (! removed.empty()) stored->setAra(removed.front()->getAra());   // ARA は Undo の対象外 = 今の状態を保つ
+            insertClipAt(*lane, std::move(stored), index);
         }
-
+        if (deferClips) deferClips(std::move(removed));
         if (onChange) onChange();
         return true;
     }
 
 private:
+    ClipState cut(const Piece& p) const
+    {
+        auto s = whole;
+        if (p.start > 0.0) s.trimStart(p.start);
+        const double length = p.end - p.start;
+        if (p.end < whole.duration && ! s.gainPoints.empty())   // 音量の線も終わりで切る (終わりの高さに点を足す)
+        {
+            const float atEnd = AudioClip::envelopeDBAt(s.gainPoints, length);
+            s.gainPoints.erase(std::remove_if(s.gainPoints.begin(), s.gainPoints.end(),
+                                              [length](const GainPoint& g) { return g.time >= length; }), s.gainPoints.end());
+            s.gainPoints.push_back({ length, atEnd });
+        }
+        s.duration = length;
+        s.fadeIn   = p.fadeIn;
+        s.fadeOut  = p.fadeOut;
+        return s;
+    }
+
     Lane*                          lane;
-    double                         splitSecs;
+    ClipState                      whole;
+    std::vector<Piece>             pieces;
+    std::vector<juce::int64>       uids;            // pieces と同じ並び (0 = 作っていない)
     juce::AudioFormatManager&      formatMgr;
     juce::AudioThumbnailCache&     thumbCache;
     std::function<void()>          onChange;
-
-    ClipState                      origState;
-    juce::File                     origFile;
-    juce::String                   origName;
-    juce::Colour                   origColour;
-    bool                           origHasCustomCol { false };
-    ClipStretch                    origStretch;   // 分割片も同じレンダー/元ファイル対応を保つ
-    ClipAra                       origAra;
-
-    std::unique_ptr<AudioClip>     storedOriginal;
-    size_t                         origIndex { 0 };   // 並びの中の位置 (分割しても前後関係を変えない)
-    juce::int64                    leftUid  { 0 };
-    juce::int64                    rightUid { 0 };
-    ClipSink                       deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
+    ClipSink                       deferClips;
+    std::unique_ptr<AudioClip>     stored;
+    size_t                         index { 0 };     // 並びの中の位置 (分けても前後関係を変えない)
 };
 
-// 無音区間カット（Strip Silence）: 元クリップを「残すセグメント」群に分割
-// keepSegments は元クリップ内秒数 [start, end]、startPosition は維持される
-class StripSilenceAction : public juce::UndoableAction
+// クリップ分割（Alt+Click = Mac は Option）。切り口には既定の短いフェード
+class ClipSplitAction : public ClipPiecesAction
+{
+public:
+    ClipSplitAction(Lane* l, AudioClip* original, double splitPos, juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
+                    std::function<void()> onChangeCb, ClipSink deferClipsCb = {})
+        : ClipPiecesAction(l, original, halves(original, splitPos), fmt, cache, std::move(onChangeCb), std::move(deferClipsCb)) {}
+
+private:
+    static std::vector<Piece> halves(const AudioClip* c, double splitPos)
+    {
+        if (c == nullptr) return {};
+        const double at = splitPos - c->getStartPosition(), edge = ClipState().fadeIn;
+        return { { 0.0, at, c->getFadeInSecs(), edge }, { at, c->getDuration(), edge, c->getFadeOutSecs() } };
+    }
+};
+
+// 無音区間カット（Strip Silence）: 残す区間だけのクリップに分ける。両端は元のフェード、間の切り口は fadeSecs
+class StripSilenceAction : public ClipPiecesAction
 {
 public:
     struct Segment { double startInClip; double endInClip; };
 
-    StripSilenceAction(Lane* l, AudioClip* original,
-                       std::vector<Segment> segments, double fadeSecs,
+    StripSilenceAction(Lane* l, AudioClip* original, const std::vector<Segment>& keep, double fadeSecs,
                        juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
-                       std::function<void()> onChangeCb,
-                       ClipSink deferClipsCb = {})
-        : lane(l),
-          keepSegments(std::move(segments)), fadeAtBoundarySecs(fadeSecs),
-          formatMgr(fmt), thumbCache(cache),
-          onChange(std::move(onChangeCb)),
-          deferClips(std::move(deferClipsCb))
-    {
-        if (original)
-        {
-            origState.capture(original);
-            origFile          = original->getFile();
-            origName          = original->getName();
-            origColour        = original->getColour();
-            origHasCustomCol  = original->hasCustomColour();
-            origStretch       = original->getStretch();
-            origAra       = original->getAra();
-        }
-    }
-
-    bool perform() override
-    {
-        if (!lane || origState.uid == 0) return false;
-
-        // 元クリップを lane から storedOriginal へ移動
-        storedOriginal = takeClipByUid(*lane, origState.uid, &origIndex);
-        if (!storedOriginal) return false;
-        const size_t numBefore = lane->clips.size();
-        origAra = storedOriginal->getAra();   // Redo では元クリップの今の ARA を引き継ぐ
-
-        createdUids.resize(keepSegments.size(), 0);
-        const double cs        = origState.startPos;
-        const double origFI    = origState.fadeIn;
-        const double origFO    = origState.fadeOut;
-        const double origDur   = origState.duration;
-        const double boundary  = juce::jmax(0.0, fadeAtBoundarySecs);
-
-        for (size_t i = 0; i < keepSegments.size(); ++i)
-        {
-            const auto& seg = keepSegments[i];
-            const double segDur = seg.endInClip - seg.startInClip;
-            if (segDur <= 0.001) continue;
-
-            auto* nc = lane->addClip(origFile, cs + seg.startInClip, segDur,
-                                      formatMgr, thumbCache);
-            if (!nc) continue;
-            nc->adoptUid(createdUids[i]);   // Redo では前回と同じ番号にする
-            createdUids[i] = nc->getUid();
-            nc->setFileOffset(origState.fileOffset + seg.startInClip);
-            nc->setGain(origState.gain);
-            nc->setName(origName);
-            if (origHasCustomCol) nc->setColour(origColour);
-            nc->setStretch(origStretch);
-            nc->setAra(origAra);
-            nc->setFadeInCurve(origState.fadeInCurve);
-            nc->setFadeOutCurve(origState.fadeOutCurve);
-            nc->getGainPointsRW() = AudioClip::trimmedEnvelope(origState.gainPoints, seg.startInClip);
-
-            // フェード: 先頭/末尾セグメントは元のフェード値を継承、内側境界には短いフェードを当てる
-            const bool isFirst = (i == 0);
-            const bool isLast  = (i == keepSegments.size() - 1);
-            const double fadeInSecs  = isFirst
-                ? juce::jmin(origFI, segDur * 0.5)
-                : juce::jmin(boundary, segDur * 0.5);
-            const double fadeOutSecs = isLast
-                ? juce::jmin(origFO, segDur * 0.5)
-                : juce::jmin(boundary, segDur * 0.5);
-            nc->setFadeInSecs(fadeInSecs);
-            nc->setFadeOutSecs(fadeOutSecs);
-        }
-
-        placePiecesAt(*lane, numBefore, origIndex);
-        if (onChange) onChange();
-        juce::ignoreUnused(origDur);
-        return true;
-    }
-
-    bool undo() override
-    {
-        if (!lane) return false;
-
-        // UAF防止: 生成クリップを即破棄すると再生中スナップショットの sourceClip がダングリング
-        // するため、deferClips で遅延破棄へ所有権を渡す (audio を止めずに済む)。
-        // 元クリップへは生成クリップの今の ARA を戻す (ARA は Undo の対象外)
-        ClipAra piecesAra = origAra;
-        std::vector<std::unique_ptr<AudioClip>> removed;
-        for (auto uid : createdUids)
-            if (auto piece = takeClipByUid(*lane, uid))
-            {
-                if (removed.empty()) piecesAra = piece->getAra();
-                removed.push_back(std::move(piece));
-            }
-        if (deferClips) deferClips(std::move(removed));
-
-        // 元クリップを復活
-        if (storedOriginal)
-        {
-            origState.clip = storedOriginal.get();
-            origState.restore();
-            storedOriginal->setAra(piecesAra);
-            insertClipAt(*lane, std::move(storedOriginal), origIndex);
-        }
-
-        if (onChange) onChange();
-        return true;
-    }
+                       std::function<void()> onChangeCb, ClipSink deferClipsCb = {})
+        : ClipPiecesAction(l, original, toPieces(original, keep, juce::jmax(0.0, fadeSecs)), fmt, cache,
+                           std::move(onChangeCb), std::move(deferClipsCb)) {}
 
 private:
-    Lane*                          lane;
-    std::vector<Segment>           keepSegments;
-    double                         fadeAtBoundarySecs;
-    juce::AudioFormatManager&      formatMgr;
-    juce::AudioThumbnailCache&     thumbCache;
-    std::function<void()>          onChange;
-
-    ClipState                      origState;
-    juce::File                     origFile;
-    juce::String                   origName;
-    juce::Colour                   origColour;
-    bool                           origHasCustomCol { false };
-    ClipStretch                    origStretch;   // 分割片も同じレンダー/元ファイル対応を保つ
-    ClipAra                       origAra;
-
-    std::unique_ptr<AudioClip>     storedOriginal;
-    size_t                         origIndex { 0 };   // 並びの中の位置 (分割しても前後関係を変えない)
-    std::vector<juce::int64>       createdUids;   // keepSegments と同じ並び (0 = 未生成)
-    ClipSink                       deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
+    static std::vector<Piece> toPieces(const AudioClip* c, const std::vector<Segment>& keep, double edge)
+    {
+        std::vector<Piece> out;
+        if (c != nullptr) for (auto& s : keep) out.push_back({ s.startInClip, s.endInClip, edge, edge });
+        if (! out.empty()) { out.front().fadeIn = c->getFadeInSecs(); out.back().fadeOut = c->getFadeOutSecs(); }
+        return out;
+    }
 };
 
 // レーン全体のスナップショット (テイク差し込み等、複雑な操作の Undo に使用)
 class LaneSnapshotAction : public juce::UndoableAction
 {
 public:
-    struct ClipSnap
-    {
-        juce::int64  uid { 0 };   // 作り直しても同じクリップとして扱うための番号
-        juce::File   file;
-        double       startPos { 0.0 };
-        double       duration { 0.0 };
-        double       fileOffset { 0.0 };
-        double       fadeIn { 0.0 };
-        double       fadeOut { 0.0 };
-        float        gain { 1.0f };
-        juce::String name;
-        juce::Colour colour { juce::Colour(0xff3a6ea5) };
-        bool         hasCustomColour { false };
-        FadeCurve    fadeInCurve  { FadeCurve::Linear };
-        FadeCurve    fadeOutCurve { FadeCurve::Linear };
-        std::vector<GainPoint> gainPoints;
-        ClipStretch  stretch;
-        ClipAra     ara;
-
-        static ClipSnap capture(AudioClip* c)
-        {
-            ClipSnap s;
-            s.uid             = c->getUid();
-            s.file            = c->getFile();
-            s.startPos        = c->getStartPosition();
-            s.duration        = c->getDuration();
-            s.fileOffset      = c->getFileOffset();
-            s.fadeIn          = c->getFadeInSecs();
-            s.fadeOut         = c->getFadeOutSecs();
-            s.gain            = c->getGain();
-            s.name            = c->getName();
-            s.colour          = c->getColour();
-            s.hasCustomColour = c->hasCustomColour();
-            s.fadeInCurve     = c->getFadeInCurve();
-            s.fadeOutCurve    = c->getFadeOutCurve();
-            s.gainPoints      = c->getGainPoints();  // クリップゲインエンベロープも保存 (テイク採用で消えるのを防ぐ)
-            s.stretch         = c->getStretch();
-            s.ara         = c->getAra();
-            return s;
-        }
-    };
-
     LaneSnapshotAction(Lane* l,
-                       std::vector<ClipSnap> beforeState,
-                       std::vector<ClipSnap> afterState,
+                       std::vector<ClipState> beforeState,
+                       std::vector<ClipState> afterState,
                        juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
                        std::function<void()> onChangeCb,
                        ClipSink deferClipsCb = {})
@@ -760,7 +390,7 @@ public:
     bool undo()    override { applySnap(beforeSnap); return true; }
 
 private:
-    void applySnap(const std::vector<ClipSnap>& snap)
+    void applySnap(const std::vector<ClipState>& snap)
     {
         if (!lane) return;
         // ARA は Undo の対象外: 今のレーンで同じファイルのクリップが持つ ARA を保つ
@@ -778,212 +408,21 @@ private:
         lane->clips.clear();
         for (auto& s : snap)
         {
-            auto* c = lane->addClip(s.file, s.startPos, s.duration, formatMgr, thumbCache);
-            if (!c) continue;
+            auto* c = s.addTo(*lane, formatMgr, thumbCache);
             c->adoptUid(s.uid);
-            c->setFileOffset(s.fileOffset);
-            c->setGain(s.gain);
-            if (s.name.isNotEmpty()) c->setName(s.name);
-            if (s.hasCustomColour) c->setColour(s.colour);
-            c->setFadeInCurve(s.fadeInCurve);
-            c->setFadeOutCurve(s.fadeOutCurve);
-            c->setFadeInSecs(s.fadeIn);
-            c->setFadeOutSecs(s.fadeOut);
-            c->getGainPointsRW() = s.gainPoints;  // ゲインエンベロープを復元
-            c->setStretch(s.stretch);
             const auto it = currentAra.find(s.file.getFullPathName());
-            c->setAra(it != currentAra.end() ? it->second : s.ara);
+            if (it != currentAra.end()) c->setAra(it->second);
         }
         if (onChange) onChange();
     }
 
     Lane* lane;
-    std::vector<ClipSnap> beforeSnap;
-    std::vector<ClipSnap> afterSnap;
+    std::vector<ClipState> beforeSnap;
+    std::vector<ClipState> afterSnap;
     juce::AudioFormatManager&  formatMgr;
     juce::AudioThumbnailCache& thumbCache;
     std::function<void()>      onChange;
     ClipSink                   deferClips;  // 取り除いたクリップを遅延破棄へ渡す (audio を止めない)
-};
-
-// ───────────────────────── MIDI クリップ ─────────────────────────
-// MIDI クリップは AudioClip と違い、再生スナップショット (AudioEngine::preparePlayback) が
-// MidiClip* ではなくイベント列を「値コピー」して保持するため、編集で MidiClip を破棄/作成しても
-// audio thread の dangling は起きない (onChange = editChangeCb で再構築すれば良い)。よって
-// 遅延破棄 (deferClips) は不要。開いているピアノロールだけ willRemove で閉じる。
-
-// MIDI クリップの移動 / リサイズ (start / duration の変更。クリップ実体は作り直さないので
-// 開いているピアノロールも保持される)
-class MidiClipPropertyAction : public juce::UndoableAction
-{
-public:
-    MidiClipPropertyAction(MidiClip* c,
-                           double oldStart, double oldDur,
-                           double newStart, double newDur,
-                           std::function<void()> onChangeCb)
-        : clip(c), oStart(oldStart), oDur(oldDur),
-          nStart(newStart), nDur(newDur), onChange(std::move(onChangeCb)) {}
-
-    bool perform() override { return apply(nStart, nDur); }
-    bool undo()    override { return apply(oStart, oDur); }
-
-private:
-    bool apply(double s, double d)
-    {
-        if (clip == nullptr) return false;
-        clip->setStartPosition(s);
-        clip->setDuration(d);
-        if (onChange) onChange();
-        return true;
-    }
-    MidiClip* clip;
-    double oStart, oDur, nStart, nDur;
-    std::function<void()> onChange;
-};
-
-// MIDI クリップの差し替え (分割 / 削除 / 作成)。既存クリップ群 (toRemove) を取り除き、
-// 新規クリップ群 (toAdd) を生成する。取り除いたクリップは同一インスタンスで undo 復活させ、
-// 触らないクリップは識別子を保ったまま残す (= そのピアノロールは閉じない)。
-class MidiClipReplaceAction : public juce::UndoableAction
-{
-public:
-    struct NewMidiClip
-    {
-        double       startPos { 0.0 };
-        double       duration { 0.0 };
-        juce::String name;
-        juce::Colour colour  { juce::Colour(0xff7a5aa5) };
-        int          channel { 0 };
-        juce::MidiMessageSequence sequence;
-    };
-
-    MidiClipReplaceAction(Track* tr,
-                          std::vector<MidiClip*>   toRemove,
-                          std::vector<NewMidiClip> toAdd,
-                          std::function<void()>          onChangeCb,
-                          std::function<void(MidiClip*)> willRemoveCb = {})
-        : track(tr), removePtrs(std::move(toRemove)), addParams(std::move(toAdd)),
-          onChange(std::move(onChangeCb)), willRemove(std::move(willRemoveCb)) {}
-
-    bool perform() override
-    {
-        if (track == nullptr) return false;
-        // 既存クリップを取り除く (ピアノロールを閉じてから所有権を退避)
-        removedStored.clear();
-        removedIndex.clear();
-        for (auto* c : removePtrs)
-        {
-            if (willRemove) willRemove(c);
-            const int idx = track->indexOfMidiClip(c);
-            if (auto p = track->extractMidiClip(c))
-            {
-                removedStored.push_back(std::move(p));
-                removedIndex.push_back(idx);
-            }
-        }
-        // 追加クリップ: 初回はパラメータから生成、redo 以降は同一インスタンスを戻す。
-        // インスタンスを作り直さないのは、移動/リサイズの MidiClipPropertyAction が
-        // この追加クリップの生ポインタを掴んでいる場合に、undo/redo を跨いでも
-        // ダングリングしないようにするため (= use-after-free 回避。AudioClip の
-        // ClipAddAction が stored unique_ptr で同一インスタンスを保つのと同じ方針)。
-        addedPtrs.clear();
-        if (! created)
-        {
-            for (const auto& np : addParams)
-            {
-                auto* c = track->addMidiClip(np.startPos, np.duration);
-                if (c == nullptr) continue;
-                c->setName(np.name);
-                c->setColour(np.colour);
-                c->setChannel(np.channel);
-                c->getSequence() = np.sequence;
-                addedPtrs.push_back(c);
-            }
-            created = true;
-        }
-        else
-        {
-            for (auto& p : addedStored)
-            {
-                addedPtrs.push_back(p.get());
-                track->insertMidiClip(std::move(p));
-            }
-            addedStored.clear();
-        }
-        if (onChange) onChange();
-        return true;
-    }
-
-    bool undo() override
-    {
-        if (track == nullptr) return false;
-        // 追加したクリップを退避 (破棄せず保持 = redo で同一インスタンスを戻す)
-        addedStored.clear();
-        for (auto* c : addedPtrs)
-        {
-            if (willRemove) willRemove(c);
-            if (auto p = track->extractMidiClip(c))
-                addedStored.push_back(std::move(p));
-        }
-        addedPtrs.clear();
-        // 退避した元クリップを同一インスタンスで復活し、次回 redo 用にポインタを再特定
-        // (取り出した時と逆の順に戻して、重なりの前後も元のままにする)
-        removePtrs.clear();
-        for (auto& p : removedStored) removePtrs.push_back(p.get());
-        for (size_t i = removedStored.size(); i-- > 0;)
-            track->insertMidiClip(std::move(removedStored[i]), removedIndex[i]);
-        removedStored.clear();
-        if (onChange) onChange();
-        return true;
-    }
-
-private:
-    Track*                   track;
-    std::vector<MidiClip*>   removePtrs;   // 取り除く既存クリップ (undo で再特定される)
-    std::vector<NewMidiClip> addParams;    // 追加するクリップの内容 (初回生成のみ)
-    bool                     created { false };  // 追加クリップを一度生成済みか
-    std::function<void()>          onChange;
-    std::function<void(MidiClip*)> willRemove;
-
-    std::vector<std::unique_ptr<MidiClip>> removedStored;  // 取り除いた元クリップ (undo 復活用)
-    std::vector<int>                       removedIndex;   // 取り除いた時の並び順
-    std::vector<std::unique_ptr<MidiClip>> addedStored;    // undo 中に退避した追加クリップ (redo 復活用)
-    std::vector<MidiClip*>                 addedPtrs;      // 追加したクリップ (現在 track にある間)
-};
-
-// MIDI クリップのシーケンス内容だけを差し替える (タイムラインのクォンタイズ等)。
-// クリップのインスタンスは保つので、開いているピアノロールは onApplied → reload で追従する。
-// MidiClip* の生存は履歴中のインスタンス保存系アクション (MidiClipReplaceAction が
-// extract/insert で同一インスタンスを保つ) が保証する — ピアノロールの MidiNotesAction が
-// MidiClip& を保持するのと同じ前提。
-class MidiSequenceAction : public juce::UndoableAction
-{
-public:
-    MidiSequenceAction(MidiClip* c,
-                       juce::MidiMessageSequence before,
-                       juce::MidiMessageSequence after,
-                       std::function<void(MidiClip*)> onAppliedCb)
-        : clip(c), beforeSeq(std::move(before)), afterSeq(std::move(after)),
-          onApplied(std::move(onAppliedCb)) {}
-
-    bool perform() override { return apply(afterSeq); }
-    bool undo()    override { return apply(beforeSeq); }
-
-private:
-    bool apply(const juce::MidiMessageSequence& src)
-    {
-        if (clip == nullptr) return false;
-        auto& dst = clip->getSequence();
-        dst.clear();
-        dst.addSequence(src, 0.0);
-        dst.updateMatchedPairs();
-        if (onApplied) onApplied(clip);
-        return true;
-    }
-
-    MidiClip* clip;
-    juce::MidiMessageSequence beforeSeq, afterSeq;
-    std::function<void(MidiClip*)> onApplied;
 };
 
 }  // namespace EditActions

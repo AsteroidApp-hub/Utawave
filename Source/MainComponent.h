@@ -442,7 +442,7 @@ private:
                                 double dropTime, int targetTrackIdx);
     // クリップを全トラックより下の空き領域へドロップした時: 新規トラックを作って移す。
     // TrackAdd + ClipDelete + ClipAdd を 1 トランザクションに積み Cmd+Z 1 回で戻す。
-    void moveClipToNewTrack(const EditActions::ClipParams& p, bool stereo,
+    void moveClipToNewTrack(const ClipState& p, bool stereo,
                             Lane* srcLane, AudioClip* srcClip);
     // ファイル単体のラウドネスを測定し、target に合わせる track vol(dB) を outVolDb に返す。
     // 測定不能なら false (autoNormalizeOnImport の判定は呼び出し側)。
@@ -770,10 +770,10 @@ private:
     struct PreRecSnapshot
     {
         Track* track { nullptr };
-        std::vector<EditActions::LaneSnapshotAction::ClipSnap> lane0Snap;
+        std::vector<ClipState> lane0Snap;
         // テイクレーン (lane 1..) の録音前状態。[i] = lane i+1。録音で増えた/変わった
         // レーンを特定し、ループ録音のテイクを Undo で 1 つずつ戻すために使う
-        std::vector<std::vector<EditActions::LaneSnapshotAction::ClipSnap>> takeLaneSnaps;
+        std::vector<std::vector<ClipState>> takeLaneSnaps;
     };
     std::vector<PreRecSnapshot> preRecSnaps;
     // 直近の録音がループ録音だったか (停止時の Undo トランザクション分割方式の選択に使う)

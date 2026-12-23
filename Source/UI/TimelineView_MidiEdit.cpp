@@ -6,16 +6,7 @@
 
 #include "../MIDI/MidiClipCarve.h"
 #include "TimelineView.h"
-#include "../Localisation.h"
-#include "../AppColours.h"
-#include "../Tracks/MidiClip.h"
-#include "../Edit/SilenceDetector.h"
-#include "../Audio/BpmDetector.h"
-#include "../Audio/LufsMeter.h"
 #include "../MIDI/MidiRecorder.h"
-#include "TextImageCache.h"
-#include <set>
-#include <map>
 
 TimelineView::MidiClipHit TimelineView::getMidiClipAt(int x, int y) const
 {
@@ -78,132 +69,21 @@ double TimelineView::gridUnitSecs() const
     return unit > 0.0 ? unit : (60.0 / juce::jmax(1.0, bpm));
 }
 
-void TimelineView::clearMidiSelectionIfStale()
-{
-    if (selectedMidiClip == nullptr && extraMidiSelections.empty()) return;
-    // クリップの持ち主を今のトラックから探し直す (ポインタは比較にだけ使う)。見つかれば
-    // トラック側も今の持ち主へ付け直す (別プロジェクトを開いた後などに古い Track* を残さない)
-    auto ownerOf = [this](MidiClip* c) -> Track*
-    {
-        if (c == nullptr) return nullptr;
-        for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
-        {
-            auto* tr = trackManager.getTrack(ti);
-            if (!tr || !tr->isMidiTrack()) continue;
-            for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
-                if (tr->getMidiClip(ci) == c) return tr;
-        }
-        return nullptr;
-    };
-    // 追加選択のうち破棄されたものを間引く
-    extraMidiSelections.erase(
-        std::remove_if(extraMidiSelections.begin(), extraMidiSelections.end(),
-                       [&](auto& p) { p.second = ownerOf(p.first); return p.second == nullptr; }),
-        extraMidiSelections.end());
-    if (selectedMidiClip != nullptr)
-    {
-        if (auto* owner = ownerOf(selectedMidiClip))
-            selectedMidiTrack = owner;
-        // プライマリが消えたら生存している追加選択を昇格 (無ければ解除)
-        else if (!extraMidiSelections.empty())
-        {
-            selectedMidiClip  = extraMidiSelections.front().first;
-            selectedMidiTrack = extraMidiSelections.front().second;
-            extraMidiSelections.erase(extraMidiSelections.begin());
-        }
-        else
-        {
-            selectedMidiClip  = nullptr;
-            selectedMidiTrack = nullptr;
-        }
-    }
-}
-
-// 範囲選択 (setSelectionRange) のたびに呼ばれ、対象行にある MIDI クリップを
-// MIDI 選択 (primary + extraMidiSelections) へ同期する。範囲と重なるクリップが対象
-// (完全内包は要求しない = 掴み損ねに寛容)。範囲が有効な間は MIDI 選択を毎回置き換えるので、
-// ドラッグで範囲を縮めれば外れたクリップの選択も解除される。範囲が無効なら何もしない
-// (Cmd/Shift+クリックで作った選択を壊さない)
-void TimelineView::syncMidiSelectionToRange()
-{
-    if (!hasSelectionRange()) return;
-
-    // 対象トラック = 範囲選択がハイライトしている行のトラック (フォーカス無効なら全トラック)
-    std::set<int> trackSet;
-    auto rows = getSelectionLaneRows();
-    if (rows.empty())
-        for (int i = 0; i < trackManager.getTrackCount(); ++i) trackSet.insert(i);
-    else
-        for (const auto& r : rows) trackSet.insert(r.first);
-
-    const double t1 = loopStartTV, t2 = loopEndTV;
-    selectedMidiClip  = nullptr;
-    selectedMidiTrack = nullptr;
-    extraMidiSelections.clear();
-    for (int ti : trackSet)
-    {
-        auto* tr = trackManager.getTrack(ti);
-        if (!tr || !tr->isMidiTrack()) continue;
-        for (int ci = 0; ci < tr->getMidiClipCount(); ++ci)
-        {
-            auto* mc = tr->getMidiClip(ci);
-            if (!mc) continue;
-            if (mc->getEndPosition() <= t1 + 1e-6 || mc->getStartPosition() >= t2 - 1e-6)
-                continue;   // 範囲と重ならない
-            if (selectedMidiClip == nullptr)
-            {
-                selectedMidiClip  = mc;
-                selectedMidiTrack = tr;
-            }
-            else
-            {
-                extraMidiSelections.emplace_back(mc, tr);
-            }
-        }
-    }
-}
-
 void TimelineView::pushMidiReplaceAction(Track* track,
                                          std::vector<MidiClip*> toRemove,
                                          std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> toAdd,
                                          bool newTransaction)
 {
-    if (!track) return;
+    if (track == nullptr) return;
     auto onChange = [this]
     {
         clearMidiSelectionIfStale();
         if (editChangeCb) editChangeCb();
         repaint();
     };
-    auto willRemove = [this](MidiClip* c)
-    {
-        if (onMidiClipWillBeRemoved) onMidiClipWillBeRemoved(c);
-    };
-
-    if (undoManager)
-    {
-        if (newTransaction)
-            undoManager->beginNewTransaction();
-        undoManager->perform(new EditActions::MidiClipReplaceAction(
-            track, std::move(toRemove), std::move(toAdd), onChange, willRemove));
-    }
-    else
-    {
-        // Undo マネージャ未設定時のフォールバック (直接適用)
-        for (auto* c : toRemove)
-        {
-            willRemove(c);
-            for (int ci = 0; ci < track->getMidiClipCount(); ++ci)
-                if (track->getMidiClip(ci) == c) { track->removeMidiClip(ci); break; }
-        }
-        for (const auto& np : toAdd)
-            if (auto* c = track->addMidiClip(np.startPos, np.duration))
-            {
-                c->setName(np.name); c->setColour(np.colour); c->setChannel(np.channel);
-                c->getSequence() = np.sequence;
-            }
-        onChange();
-    }
+    auto willRemove = [this](MidiClip* c) { if (onMidiClipWillBeRemoved) onMidiClipWillBeRemoved(c); };
+    if (newTransaction) undoManager->beginNewTransaction();
+    undoManager->perform(new EditActions::MidiClipReplaceAction(track, std::move(toRemove), std::move(toAdd), onChange, willRemove));
 }
 
 void TimelineView::splitMidiClip(Track* track, MidiClip* clip, double absSplitTime)
@@ -281,11 +161,8 @@ void TimelineView::mergeSelectedMidiClips(Track* track)
 {
     if (track == nullptr) return;
     std::vector<MidiClip*> targets;
-    if (selectedMidiTrack == track && selectedMidiClip != nullptr)
-        targets.push_back(selectedMidiClip);
-    for (const auto& p : extraMidiSelections)
-        if (p.second == track && p.first != nullptr)
-            targets.push_back(p.first);
+    for (auto& [c, owner] : liveMidiSelection())
+        if (owner == track) targets.push_back(c);
     if ((int) targets.size() < 2) return;
 
     // 開始順に並べ、範囲と結合シーケンスを組み立てる
@@ -312,155 +189,23 @@ void TimelineView::mergeSelectedMidiClips(Track* track)
     pushMidiReplaceAction(track, std::move(targets), { std::move(merged) });
 }
 
-// ── MIDI 録音の確定配置 ──────────────────────────────────────────────────
-// キャプチャ列 (タイムライン秒タイムスタンプ) を小節単位のクリップにして track へ置く。
-// 重なった既存クリップは置換し、録音範囲の外へはみ出した部分だけを断片として残す
-// (音声のパンチイン trimAndCrossfadeOnLane0 と同じ「上書き」作法・テイクレーンは作らない)。
-// 全体を 1 つの MidiClipReplaceAction で積む = Cmd+Z 1 回で録音前へ戻る
-// クリップ c の [pieceStart, pieceEnd] (タイムライン絶対秒) を切り出した新しいクリップを作る。
-// ノートは境界でクランプ・CC 等は範囲内のものを保全・端を縮めて隠れたノートは運ばない
-EditActions::MidiClipReplaceAction::NewMidiClip
-TimelineView::makeMidiPiece(const MidiClip* c, double pieceStart, double pieceEnd) const
-{
-    return MidiClipCarve::makePiece(*c, pieceStart, pieceEnd);
-}
-
-// 生きている MIDI クリップの選択 (主 + 追加)。消えたクリップは除く
-std::vector<std::pair<MidiClip*, Track*>> TimelineView::liveMidiSelection() const
-{
-    std::vector<std::pair<MidiClip*, Track*>> out;
-    if (selectedMidiClip != nullptr && midiClipStillExists(selectedMidiClip, selectedMidiTrack))
-        out.push_back({ selectedMidiClip, selectedMidiTrack });
-    for (auto& [c, t] : extraMidiSelections)
-        if (c != nullptr && midiClipStillExists(c, t)
-            && std::find_if(out.begin(), out.end(), [c = c](auto& p) { return p.first == c; }) == out.end())
-            out.push_back({ c, t });
-    return out;
-}
-
-// MIDI のコピー: 範囲選択があれば範囲内の MIDI トラックから範囲の部分を、無ければ選択中の
-// MIDI クリップを丸ごとクリップボードへ (音声のコピーと同時に呼ばれる)
-void TimelineView::copySelectedMidiToClipboard()
-{
-    midiClipboard.clear();
-    midiClipboardRangeStart = -1.0;
-    if (hasSelectionRange())
-    {
-        const double t1 = loopStartTV, t2 = loopEndTV;
-        std::vector<Track*> tracks;
-        for (auto& [ti, li] : getSelectionLaneRows())
-            if (auto* t = trackManager.getTrack(ti); t != nullptr && t->isMidiTrack()
-                && std::find(tracks.begin(), tracks.end(), t) == tracks.end())
-                tracks.push_back(t);
-        for (auto* t : tracks)
-            for (int ci = 0; ci < t->getMidiClipCount(); ++ci)
-                if (auto* c = t->getMidiClip(ci))
-                {
-                    const double a = juce::jmax(c->getStartPosition(), t1);
-                    const double b = juce::jmin(c->getEndPosition(),   t2);
-                    if (b - a > 1e-4) midiClipboard.push_back({ makeMidiPiece(c, a, b), t });
-                }
-        if (! midiClipboard.empty()) midiClipboardRangeStart = t1;
-        return;
-    }
-    for (auto& [c, t] : liveMidiSelection())
-        midiClipboard.push_back({ makeMidiPiece(c, c->getStartPosition(), c->getEndPosition()), t });
-}
-
-// MIDI の貼り付け: 再生位置 + (コピー元の位置 - earliest) へ置く。置き先と重なる既存の部分は
-// 置き換える (MIDI は重なるとノートが二重に鳴るため・録音の上書きと同じ)。トランザクションは呼び出し側
-void TimelineView::pasteMidiClipboard(Track* preferredTrack, double earliest)
-{
-    auto isMidiTrackAlive = [this](Track* t)
-    { return t != nullptr && trackManager.indexOf(t) >= 0 && t->isMidiTrack(); };
-    Track* firstMidi = nullptr;
-    for (int i = 0; i < trackManager.getTrackCount() && firstMidi == nullptr; ++i)
-        if (auto* t = trackManager.getTrack(i); t != nullptr && t->isMidiTrack()) firstMidi = t;
-
-    std::vector<std::pair<Track*, std::vector<EditActions::MidiClipReplaceAction::NewMidiClip>>> perTrack;
-    for (const auto& e : midiClipboard)
-    {
-        Track* target = isMidiTrackAlive(preferredTrack) ? preferredTrack
-                      : isMidiTrackAlive(e.sourceTrack)  ? e.sourceTrack
-                      : firstMidi;
-        if (target == nullptr) continue;
-        auto clip = e.clip;
-        clip.startPos = juce::jmax(0.0, playheadSecs + (e.clip.startPos - earliest));
-        auto it = std::find_if(perTrack.begin(), perTrack.end(), [target](auto& p) { return p.first == target; });
-        if (it == perTrack.end()) { perTrack.push_back({ target, {} }); it = perTrack.end() - 1; }
-        it->second.push_back(std::move(clip));
-    }
-    for (auto& [track, clips] : perTrack)
-    {
-        std::vector<MidiClip*> removes;
-        std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
-        std::vector<std::pair<double, double>> ranges;
-        for (const auto& c : clips) ranges.push_back({ c.startPos, c.startPos + c.duration });
-        MidiClipCarve::carveRanges(*track, std::move(ranges), removes, adds);
-        for (auto& c : clips) adds.push_back(std::move(c));
-        pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
-    }
-}
-
-// MIDI の複製: トラックごとに選択クリップ群の幅だけ後ろへ並べる (重なる既存の部分は置き換える)。
-// トランザクションは呼び出し側
-void TimelineView::duplicateSelectedMidiClips()
-{
-    std::vector<std::pair<Track*, std::vector<MidiClip*>>> perTrack;
-    for (auto& [c, t] : liveMidiSelection())
-    {
-        auto it = std::find_if(perTrack.begin(), perTrack.end(), [t = t](auto& p) { return p.first == t; });
-        if (it == perTrack.end()) { perTrack.push_back({ t, {} }); it = perTrack.end() - 1; }
-        it->second.push_back(c);
-    }
-    for (auto& [track, clips] : perTrack)
-    {
-        double minS = std::numeric_limits<double>::max(), maxE = 0.0;
-        for (auto* c : clips) { minS = juce::jmin(minS, c->getStartPosition()); maxE = juce::jmax(maxE, c->getEndPosition()); }
-        const double offset = maxE - minS;
-        if (offset <= 1e-6) continue;
-        std::vector<MidiClip*> removes;
-        std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
-        // 置き換えるのは各複製が実際に置かれる範囲だけ (選択群の端から端までまとめて取ると、
-        // 離れたクリップを複製した時に隙間にある既存のクリップまで消えていた)
-        std::vector<std::pair<double, double>> ranges;
-        for (auto* c : clips)
-            ranges.push_back({ c->getStartPosition() + offset, c->getEndPosition() + offset });
-        MidiClipCarve::carveRanges(*track, std::move(ranges), removes, adds);
-        for (auto* c : clips)
-        {
-            auto piece = makeMidiPiece(c, c->getStartPosition(), c->getEndPosition());
-            piece.startPos += offset;
-            adds.push_back(std::move(piece));
-        }
-        pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
-    }
-}
-
+// 動かした / 作ったクリップの下になった部分を取り除く (今の Undo のまとまりに足す)
 void TimelineView::replaceMidiUnderClip(MidiClip* c)
 {
-    if (c == nullptr) return;
-    Track* track = nullptr;
-    for (int ti = 0; ti < trackManager.getTrackCount() && track == nullptr; ++ti)
-        if (auto* t = trackManager.getTrack(ti))
-            for (int ci = 0; ci < t->getMidiClipCount(); ++ci)
-                if (t->getMidiClip(ci) == c) { track = t; break; }
+    auto* track = ownerOfMidiClip(c);
     if (track == nullptr) return;
     std::vector<MidiClip*> removes { c };   // c 自身は切り抜かない
     std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
     MidiClipCarve::carveRange(*track, c->getStartPosition(), c->getEndPosition(), removes, adds);
     removes.erase(removes.begin());
-    if (! removes.empty())
-        pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
+    if (! removes.empty()) pushMidiReplaceAction(track, std::move(removes), std::move(adds), /*newTransaction*/ false);
 }
 
-void TimelineView::carveMidiRange(Track* track, double a, double b,
-                                  std::vector<MidiClip*>& removes,
-                                  std::vector<EditActions::MidiClipReplaceAction::NewMidiClip>& adds) const
-{
-    if (track != nullptr) MidiClipCarve::carveRange(*track, a, b, removes, adds);
-}
-
+// ── MIDI 録音の確定配置 ──────────────────────────────────────────────────
+// キャプチャ列 (タイムライン秒タイムスタンプ) を小節単位のクリップにして track へ置く。
+// 重なった既存クリップは置換し、録音範囲の外へはみ出した部分だけを断片として残す
+// (音声のパンチイン trimAndCrossfadeOnLane0 と同じ「上書き」作法・テイクレーンは作らない)。
+// 全体を 1 つの MidiClipReplaceAction で積む = Cmd+Z 1 回で録音前へ戻る
 bool TimelineView::placeRecordedMidiClip(Track* track,
                                          const std::vector<juce::MidiMessage>& absEvents,
                                          double stopPos, bool newTransaction)
@@ -488,7 +233,7 @@ bool TimelineView::placeRecordedMidiClip(Track* track,
 
     std::vector<MidiClip*>   removes;
     std::vector<NewMidiClip> adds;
-    carveMidiRange(track, clipStart, clipEnd, removes, adds);
+    MidiClipCarve::carveRange(*track, clipStart, clipEnd, removes, adds);
     adds.push_back(std::move(np));
 
     clearAllSelections();   // 置換で破棄されるクリップを指す選択を先に解除
@@ -555,19 +300,8 @@ void TimelineView::quantizeMidiClip(Track* track, MidiClip* clip)
     juce::MidiMessageSequence before;
     before.addSequence(seq, 0.0);
 
-    if (undoManager)
-    {
-        undoManager->beginNewTransaction();
-        undoManager->perform(new EditActions::MidiSequenceAction(
-            clip, std::move(before), std::move(after), onApplied));
-    }
-    else
-    {
-        seq.clear();
-        seq.addSequence(after, 0.0);
-        seq.updateMatchedPairs();
-        onApplied(clip);
-    }
+    undoManager->beginNewTransaction();
+    undoManager->perform(new EditActions::MidiSequenceAction(clip, std::move(before), std::move(after), onApplied));
 }
 
 void TimelineView::mouseDoubleClick(const juce::MouseEvent& e)
@@ -658,27 +392,9 @@ void TimelineView::finishNameEditing(bool commit)
 {
     if (!nameEditor) return;
     // 編集中にクリップが消えていることがある (別プロジェクトを開いた等)。生ポインタを触る前に確かめる
-    if (commit && editingNameClip && clipStillExists(editingNameClip))
-    {
-        juce::String newName = nameEditor->getText().trim();
-        if (newName.isNotEmpty() && newName != editingNameClip->getName())
-        {
-            // 名前変更を Undo 対応で記録 (name は ClipState に含まれる)
-            EditActions::ClipState oldS; oldS.capture(editingNameClip);
-            editingNameClip->setName(newName);
-            EditActions::ClipState newS; newS.capture(editingNameClip);
-            if (undoManager)
-            {
-                undoManager->beginNewTransaction();
-                undoManager->perform(new EditActions::ClipsPropertyAction(
-                    std::vector<EditActions::ClipState>{ oldS },
-                    std::vector<EditActions::ClipState>{ newS },
-                    [this] { if (editChangeCb) editChangeCb(); repaint(); },
-                    clipResolver()));
-            }
-            else if (editChangeCb) editChangeCb();
-        }
-    }
+    if (commit && clipStillExists(editingNameClip))
+        if (const auto name = nameEditor->getText().trim(); name.isNotEmpty())
+            editClips({ editingNameClip }, [&name](AudioClip& c) { c.setName(name); });
     removeChildComponent(nameEditor.get());
     nameEditor.reset();
     editingNameClip = nullptr;

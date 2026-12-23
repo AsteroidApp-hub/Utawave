@@ -78,7 +78,7 @@ struct MouseScene
         tv.onSelectionChanged = [this] { calls << "c"; };
         tv.onMidiClipWillBeRemoved  = [this](MidiClip*) { calls << "m"; };
         tv.onMidiClipContentChanged = [this](MidiClip*) { calls << "n"; };
-        tv.onMoveClipToNewTrack = [this](const EditActions::ClipParams& p, bool stereo, Lane*, AudioClip*)
+        tv.onMoveClipToNewTrack = [this](const ClipState& p, bool stereo, Lane*, AudioClip*)
         { calls << "t" << juce::String(p.startPos, 9) << "/" << juce::String(p.fadeIn, 9) << "/" << juce::String(p.fadeOut, 9) << (stereo ? "S" : "M"); };
         tv.refresh();
     }

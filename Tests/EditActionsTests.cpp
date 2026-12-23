@@ -95,9 +95,9 @@ public:
             auto* c = src.addClip(juce::File("/tmp/curveA.wav"), 0.0, 4.0, f, tc);
             c->setFadeOutCurve(FadeCurve::SCurve);
             c->getGainPointsRW() = { { 0.0, -6.0f }, { 4.0, 6.0f } };
-            EditActions::ClipParams p;
-            p.file = c->getFile(); p.startPos = 10.0; p.duration = 3.0; p.fileOffset = 1.0;
-            p.copyCurvesFrom(*c, 1.0);
+            auto p = ClipState::of(c);
+            p.trimStart(1.0);
+            p.startPos = 10.0;
             EditActions::ClipAddAction add(&dst, p, f, tc, nullptr);
             expect(add.perform(), "added");
             auto* n = add.getAddedClip();
@@ -133,8 +133,8 @@ public:
                 um.perform(new EditActions::ClipDeleteAction(&lane, clip, nullptr));
                 continue;
             }
-            EditActions::ClipState before; before.capture(clip);
-            EditActions::ClipState after = before;
+            auto before = ClipState::of(clip);
+            ClipState after = before;
             if (plan.kind == OverlapKind::LeftCut)
             {
                 after.duration = plan.leftDuration;
@@ -189,12 +189,12 @@ public:
         expect(plan.kind == OverlapKind::Split, "range inside clip -> Split");
 
         um.beginNewTransaction();
-        EditActions::ClipState before; before.capture(d);
-        EditActions::ClipState after = before;
+        auto before = ClipState::of(d);
+        ClipState after = before;
         after.duration = plan.leftDuration;
         after.fadeOut  = juce::jmin(0.010, plan.leftDuration * 0.5);
         um.perform(new EditActions::ClipsPropertyAction({ before }, { after }, nullptr, nullptr));
-        EditActions::ClipParams rp;
+        ClipState rp;
         rp.file       = d->getFile();
         rp.startPos   = plan.rightStart;
         rp.duration   = plan.rightDuration;
@@ -229,10 +229,10 @@ public:
         juce::AudioThumbnailCache cache(4);
         Lane lane;
         auto* c = lane.addClip(juce::File("/tmp/colour.wav"), 0.0, 2.0, fmt, cache);
-        EditActions::ClipState plain, red, blue;
-        plain.capture(c);
-        c->setColour(juce::Colours::red);  red.capture(c);
-        c->setColour(juce::Colours::blue); blue.capture(c);
+        ClipState plain, red, blue;
+        plain = ClipState::of(c);
+        c->setColour(juce::Colours::red);  red = ClipState::of(c);
+        c->setColour(juce::Colours::blue); blue = ClipState::of(c);
         expect(red.differsFrom(plain) && blue.differsFrom(red) && ! red.differsFrom(red));
         red.restoreTo(c);   expect(c->hasCustomColour() && c->getColour() == juce::Colours::red);
         plain.restoreTo(c); expect(! c->hasCustomColour(), "follows the track again");
@@ -250,9 +250,9 @@ public:
         Lane lane;
         auto* c = lane.addClip(juce::File("/tmp/name.wav"), 0.0, 2.0, fmt, cache);
         c->setName("Before");
-        EditActions::ClipState oldS; oldS.capture(c);
+        auto oldS = ClipState::of(c);
         c->setName("After");
-        EditActions::ClipState newS; newS.capture(c);
+        auto newS = ClipState::of(c);
         expect(oldS.differsFrom(newS), "name-only change -> differsFrom true");
 
         EditActions::ClipsPropertyAction act({ oldS }, { newS }, nullptr, nullptr);
@@ -296,14 +296,14 @@ public:
         c->setFileOffset(0.5); c->setFadeInSecs(0.1); c->setFadeOutSecs(0.2);
         c->setGain(0.5f); c->setFadeInCurve(FadeCurve::EqualPower);
         c->getGainPointsRW() = { { 0.0, 0.0f }, { 2.0, -6.0f } };
-        EditActions::ClipState oldS; oldS.capture(c);
+        auto oldS = ClipState::of(c);
 
         // new へ変更
         c->setStartPosition(2.0); c->setDuration(3.0); c->setFileOffset(1.0);
         c->setFadeInSecs(0.3); c->setFadeOutSecs(0.4); c->setGain(0.8f);
         c->setFadeOutCurve(FadeCurve::SCurve);
         c->getGainPointsRW() = { { 0.0, -3.0f } };
-        EditActions::ClipState newS; newS.capture(c);
+        auto newS = ClipState::of(c);
 
         int changes = 0;
         EditActions::ClipsPropertyAction act({ oldS }, { newS }, [&] { ++changes; }, nullptr);
@@ -339,13 +339,13 @@ public:
         Lane lane;
         auto* c = lane.addClip(juce::File("/tmp/orig.wav"), 10.0, 2.0, fmt, cache);
         c->setFileOffset(3.0);
-        EditActions::ClipState oldS; oldS.capture(c);
+        auto oldS = ClipState::of(c);
 
         ClipStretch st; st.ratio = 1.5; st.source = juce::File("/tmp/orig.wav"); st.srcStart = 1.0;
         c->setFile(juce::File("/tmp/orig_st15000_48000_288000.wav"));
         c->setStretch(st);
         c->setDuration(3.0); c->setFileOffset(3.0);
-        EditActions::ClipState newS; newS.capture(c);
+        auto newS = ClipState::of(c);
         expect(newS.differsFrom(oldS), "file/stretch change is a difference");
 
         EditActions::ClipsPropertyAction act({ oldS }, { newS }, {}, nullptr);
@@ -357,7 +357,7 @@ public:
         expect(c->getFile() == juce::File("/tmp/orig_st15000_48000_288000.wav"), "redo -> rendered file");
         expect(c->getStretch() == st, "redo -> stretch info");
 
-        EditActions::ClipState keyOnly = oldS;
+        ClipState keyOnly = oldS;
         keyOnly.file = juce::File("/tmp/orig_pitch+2.wav");
         expect(keyOnly.differsFrom(oldS), "file-only change (key change) is a difference");
 
@@ -384,8 +384,8 @@ public:
         for (auto& p : lane.clips) both = both && p->getStretch() == st;
         expect(both, "both split pieces keep the stretch info");
 
-        std::vector<EditActions::LaneSnapshotAction::ClipSnap> before, after;
-        for (auto& p : lane.clips) before.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(p.get()));
+        std::vector<ClipState> before, after;
+        for (auto& p : lane.clips) before.push_back(ClipState::of(p.get()));
         EditActions::LaneSnapshotAction snap(&lane, before, after, fmt, cache, {});
         snap.perform();
         expect(lane.clips.empty(), "snapshot perform -> after (empty)");
@@ -394,7 +394,7 @@ public:
         for (auto& p : lane.clips) restored = restored && p->getStretch() == st;
         expect(restored, "lane snapshot undo recreates clips with stretch info");
 
-        EditActions::ClipParams prm;
+        ClipState prm;
         prm.file = juce::File("/tmp/r.wav"); prm.startPos = 8.0; prm.duration = 1.0; prm.stretch = st;
         EditActions::ClipAddAction add(&lane, prm, fmt, cache, {});
         add.perform();
@@ -409,7 +409,7 @@ public:
     // Undo / Redo で途切れない (以前は移動が戻らず、貼り付けの Undo は失敗して履歴ごと消えた)
     void testHistoryAcrossLaneSnapshot()
     {
-        using Snap = EditActions::LaneSnapshotAction::ClipSnap;
+        using Snap = ClipState;
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
         juce::AudioThumbnailCache cache(8);
         Lane lane;
@@ -418,7 +418,7 @@ public:
         auto capture = [&lane]
         {
             std::vector<Snap> s;
-            for (auto& c : lane.clips) s.push_back(Snap::capture(c.get()));
+            for (auto& c : lane.clips) s.push_back(Snap::of(c.get()));
             return s;
         };
         auto find = [&lane](const juce::String& name) -> AudioClip*
@@ -436,7 +436,7 @@ public:
         };
         auto move = [&](AudioClip* c, double to)
         {
-            EditActions::ClipState b; b.capture(c);
+            auto b = ClipState::of(c);
             auto a = b; a.startPos = to;
             um.beginNewTransaction();
             um.perform(new EditActions::ClipsPropertyAction({ b }, { a }, nullptr, resolver));
@@ -454,7 +454,7 @@ public:
         expect(find("take") != nullptr, "recording redone");
 
         beginTest("Undo history: paste / delete around a recording keep the whole history");
-        EditActions::ClipParams p;
+        ClipState p;
         p.file = juce::File("/tmp/h_p.wav"); p.startPos = 20.0; p.duration = 1.0; p.name = "P";
         um.beginNewTransaction();
         um.perform(new EditActions::ClipAddAction(&lane, p, fmt, cache, nullptr));
@@ -531,7 +531,7 @@ public:
         strip.undo();
         expectEquals(order(), juce::String("ABC"), "strip silence undo");
 
-        EditActions::ClipParams p; p.file = juce::File("/tmp/z_D.wav"); p.duration = 1.0; p.name = "D";
+        ClipState p; p.file = juce::File("/tmp/z_D.wav"); p.duration = 1.0; p.name = "D";
         EditActions::ClipAddAction addAct(&lane, p, fmt, cache, nullptr);
         addAct.perform(); addAct.undo(); addAct.perform();
         expectEquals(order(), juce::String("ABCD"), "add redo");
@@ -547,12 +547,12 @@ public:
         auto* b = lane.addClip(juce::File("/tmp/val_b.wav"), 3.0, 2.0, fmt, cache);
 
         a->setName("A-old"); b->setName("B-old");
-        EditActions::ClipState oldA; oldA.capture(a);
-        EditActions::ClipState oldB; oldB.capture(b);
+        auto oldA = ClipState::of(a);
+        auto oldB = ClipState::of(b);
         a->setName("A-new"); a->setGain(0.7f);
         b->setName("B-new"); b->setGain(0.6f);
-        EditActions::ClipState newA; newA.capture(a);
-        EditActions::ClipState newB; newB.capture(b);
+        auto newA = ClipState::of(a);
+        auto newB = ClipState::of(b);
 
         // clipStillExists と同じ作法のレーン走査バリデータ (呼ばれた回数も数える)
         int queries = 0;
@@ -591,12 +591,12 @@ public:
 
         // old: duration 4.0, fadeIn 1.8 (valid: <= 2.0)
         c->setFadeInSecs(1.8);
-        EditActions::ClipState oldS; oldS.capture(c);
+        auto oldS = ClipState::of(c);
         expect(approxEq(oldS.fadeIn, 1.8, 1e-9), "captured old fadeIn = 1.8");
 
         // new: duration 1.0 -> 既存 fadeIn は setDuration で 0.5 に再クランプされる
         c->setDuration(1.0);
-        EditActions::ClipState newS; newS.capture(c);
+        auto newS = ClipState::of(c);
 
         EditActions::ClipsPropertyAction act({ oldS }, { newS }, nullptr, nullptr);
         act.perform();   // new (dur 1.0, fadeIn 0.5)
@@ -616,7 +616,7 @@ public:
         juce::AudioFormatManager fmt; fmt.registerBasicFormats();
         juce::AudioThumbnailCache cache(8);
         Lane lane;
-        EditActions::ClipParams p;
+        ClipState p;
         p.file = juce::File("/tmp/add.wav"); p.startPos = 2.0; p.duration = 3.0;
         p.fileOffset = 0.5; p.fadeIn = 0.05; p.fadeOut = 0.06; p.gain = 0.6f;
         p.name = "Added"; p.colour = juce::Colour(0xff778899); p.customColour = true;
@@ -651,7 +651,7 @@ public:
         // 既定 (customColour=false) はトラック色追従のまま。旧実装は colour を無条件に
         // 焼き付けていたため、トラック色追従クリップの移動/コピーで既定の青に変わっていた
         // (「移動すると色が変わる」回帰テスト)。
-        EditActions::ClipParams p2;
+        ClipState p2;
         p2.file = juce::File("/tmp/add2.wav"); p2.startPos = 6.0; p2.duration = 1.0;
         EditActions::ClipAddAction act2(&lane, p2, fmt, cache, nullptr);
         act2.perform();
@@ -828,13 +828,13 @@ public:
         a->getGainPointsRW() = { { 0.0, -3.0f }, { 1.0, 0.0f } };
         lane.addClip(juce::File("/tmp/b.wav"), 3.0, 1.0, fmt, cache)->setGain(1.2f);
 
-        std::vector<EditActions::LaneSnapshotAction::ClipSnap> before;
+        std::vector<ClipState> before;
         for (auto& c : lane.clips)
-            before.push_back(EditActions::LaneSnapshotAction::ClipSnap::capture(c.get()));
+            before.push_back(ClipState::of(c.get()));
 
-        std::vector<EditActions::LaneSnapshotAction::ClipSnap> after;
+        std::vector<ClipState> after;
         {
-            EditActions::LaneSnapshotAction::ClipSnap s;
+            ClipState s;
             s.file = juce::File("/tmp/c.wav"); s.startPos = 5.0; s.duration = 2.0; s.gain = 0.4f;
             after.push_back(s);
         }

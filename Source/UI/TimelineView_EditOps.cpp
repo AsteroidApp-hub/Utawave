@@ -17,9 +17,7 @@
 void TimelineView::consolidateSelectedClips()
 {
     pruneStaleClipSelections();
-    std::vector<ClipRef> all;
-    if (selectedClip.valid()) all.push_back(selectedClip);
-    for (auto& r : extraSelections) all.push_back(r);
+    auto all = selectedClips();
     if (all.size() < 2) return;
 
     // 同一トラック / 同一レーン内のクリップのみを対象とする
@@ -112,27 +110,15 @@ void TimelineView::consolidateSelectedClips()
     }
 
     // 元クリップを削除して、新クリップを追加（Undo 1 トランザクション）
-    if (undoManager) undoManager->beginNewTransaction();
-    for (auto& r : all)
-    {
-        if (undoManager)
-            undoManager->perform(new EditActions::ClipDeleteAction(r.lane, r.clip, editChangeCb));
-    }
-    if (undoManager)
-    {
-        EditActions::ClipParams p;
-        p.file       = outFile;
-        p.startPos   = minStart;
-        p.duration   = durationSecs;
-        p.fileOffset = 0.0;
-        p.fadeIn     = 0.010;
-        p.fadeOut    = 0.010;
-        p.gain       = 1.0f;
-        p.name       = "Consolidated";
-        p.colour     = track->getColour();
-        undoManager->perform(new EditActions::ClipAddAction(
-            lane, p, track->getFormatManager(), track->getThumbnailCache(), editChangeCb));
-    }
+    undoManager->beginNewTransaction();
+    for (auto& r : all) deleteClip(*r.lane, r.clip);
+    ClipState joined;
+    joined.file     = outFile;
+    joined.startPos = minStart;
+    joined.duration = durationSecs;
+    joined.name     = "Consolidated";
+    joined.colour   = track->getColour();
+    undoManager->perform(new EditActions::ClipAddAction(lane, joined, track->getFormatManager(), track->getThumbnailCache(), editChangeCb));
     clearAllSelections();
     repaint();
 }
@@ -228,27 +214,9 @@ void TimelineView::showStripSilenceDialog(const ClipRef& ref)
     dlg->onApply = [this, origRef = ref](float thrDb, double minMs,
                                           double padBeforeMs, double padAfterMs, double fadeMs)
     {
-        ClipRef ref = origRef;
-        if (!ref.valid()) return;
-        // ダイアログを開いている間もグローバルキー (R の録音 = パンチインのトリム等) や
-        // 自動処理でクリップが消える/別のレーンへ移ることがある。今の所在を引き直し、
-        // 無ければ何もしない (消えたクリップを触らない)
-        {
-            ClipRef now;
-            for (int ti = 0; ti < trackManager.getTrackCount() && ! now.valid(); ++ti)
-                if (auto* t = trackManager.getTrack(ti))
-                    for (int li = 0; li < t->getLaneCount() && ! now.valid(); ++li)
-                        if (auto* l = t->getLane(li))
-                            for (auto& cp : l->clips)
-                                if (cp.get() == ref.clip)
-                                {
-                                    now.track = t; now.lane = l; now.clip = ref.clip;
-                                    now.trackIdx = ti; now.laneIdx = li;
-                                    break;
-                                }
-            if (! now.valid()) return;
-            ref = now;
-        }
+        // 画面を開いている間に、録音などでクリップが消えたり別の行へ移ったりすることがある
+        const auto ref = locate(origRef.clip);
+        if (! ref.valid()) return;
         const double padBefore = padBeforeMs / 1000.0;
         const double padAfter  = padAfterMs  / 1000.0;
         const double fadeSecs  = fadeMs      / 1000.0;
@@ -285,22 +253,12 @@ void TimelineView::showStripSilenceDialog(const ClipRef& ref)
         segs.reserve(keep.size());
         for (auto& r : keep) segs.push_back({ r.start, r.end });
 
-        auto runAction = [this, ref, segs = std::move(segs), fadeSecs]() mutable
-        {
-            if (undoManager)
-            {
-                undoManager->beginNewTransaction();
-                undoManager->perform(new EditActions::StripSilenceAction(
-                    ref.lane, ref.clip, std::move(segs), fadeSecs,
-                    ref.track->getFormatManager(),
-                    ref.track->getThumbnailCache(),
-                    editChangeCb, editBeforeChangeCb));
-            }
-            clearAllSelections();
-            repaint();
-        };
-
-        runAction();
+        undoManager->beginNewTransaction();
+        undoManager->perform(new EditActions::StripSilenceAction(ref.lane, ref.clip, std::move(segs), fadeSecs,
+                                                                 ref.track->getFormatManager(), ref.track->getThumbnailCache(),
+                                                                 editChangeCb, editBeforeChangeCb));
+        clearAllSelections();
+        repaint();
     };
 
     juce::DialogWindow::LaunchOptions opts;

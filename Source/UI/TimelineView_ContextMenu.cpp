@@ -226,27 +226,10 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                 };
                 juce::Colour newCol = palette2[result - 100];
                 // 選択中のクリップ全てに適用 (Undo 対応)
-                std::vector<ClipRef> all;
-                if (selectedClip.valid()) all.push_back(selectedClip);
-                for (auto& r : extraSelections) all.push_back(r);
-                if (all.empty()) all.push_back(rcRef);
-                std::vector<EditActions::ClipState> oldS, newS;
-                for (auto& r : all)
-                {
-                    EditActions::ClipState s, ns;
-                    s.capture(r.clip);
-                    r.clip->setColour(newCol);
-                    ns.capture(r.clip);
-                    if (! ns.differsFrom(s)) continue;   // 既にその色
-                    oldS.push_back(s); newS.push_back(ns);
-                }
-                if (undoManager && ! newS.empty())
-                {
-                    undoManager->beginNewTransaction();
-                    undoManager->perform(new EditActions::ClipsPropertyAction(
-                        std::move(oldS), std::move(newS), editChangeCb, clipResolver()));
-                }
-                repaint();
+                std::vector<AudioClip*> clips;
+                for (auto& r : selectedClips()) clips.push_back(r.clip);
+                if (clips.empty()) clips.push_back(rcRef.clip);
+                editClips(clips, [newCol](AudioClip& c) { c.setColour(newCol); });
                 return;
             }
             if (result == 300)
@@ -391,18 +374,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                             if (r != 1) return;
                             auto* tv = safe.getComponent();
                             if (!tv || ! tv->clipStillExists(rcRef.clip)) return;
-                            EditActions::ClipState oldS, newS;
-                            oldS.capture(rcRef.clip);
-                            rcRef.clip->setGain(newGain);
-                            newS.capture(rcRef.clip);
-                            if (tv->undoManager)
-                            {
-                                tv->undoManager->beginNewTransaction();
-                                tv->undoManager->perform(new EditActions::ClipsPropertyAction(
-                                    { oldS }, { newS }, tv->editChangeCb,
-                                    tv->clipResolver()));
-                            }
-                            tv->repaint();
+                            tv->editClips({ rcRef.clip }, [newGain](AudioClip& c) { c.setGain(newGain); });
                         });
                 }
                 return;
@@ -543,8 +515,7 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
     std::vector<ClipRef> targets;
     if (isClipInSelection(rcRef.clip))
     {
-        if (selectedClip.valid()) targets.push_back(selectedClip);
-        for (auto& r : extraSelections) targets.push_back(r);
+        targets = selectedClips();
     }
     if (targets.empty()) targets.push_back(rcRef);
 
@@ -573,8 +544,7 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         return false;
     };
 
-    std::vector<EditActions::ClipState> before, after;
-    bool skippedOther = false;
+    bool changed = false, skippedOther = false;
     ClipRef appliedRef;   // 適用したクリップ (右クリックしたものを優先) → 適用後に編集画面を開く
     for (auto& r : targets)
     {
@@ -599,9 +569,8 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
         }
         if (ara == r.clip->getAra()) continue;
 
-        EditActions::ClipState b; b.capture(r.clip); before.push_back(b);
         r.clip->setAra(ara);
-        EditActions::ClipState a; a.capture(r.clip); after.push_back(a);
+        changed = true;
         if (result >= 610 && (! appliedRef.valid() || r.clip == rcRef.clip))
             appliedRef = r;
     }
@@ -609,9 +578,7 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
     // 適用/バイパス/解除は Undo に積まない (ARA は Undo の対象外: 元に戻すで ARA が外れて
     // プラグイン側の編集が消えたように見えるのを防ぐ・ユーザー決定 2026-12)。
     // 解除しても同じトラック/ファイルに掛け直せばプラグイン側の編集は戻る
-    juce::ignoreUnused(after);
-    if (! before.empty() && editChangeCb)
-        editChangeCb();
+    if (changed && editChangeCb) editChangeCb();
     repaint();
 
     // プラグインを選んだらそのまま編集画面を開く (ダブルクリックしなくても読み込みが始まる)
@@ -632,42 +599,26 @@ void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
 void TimelineView::renderAraClips(const std::vector<ClipRef>& targets)
 {
     if (renderAraClip == nullptr) return;
-    std::vector<EditActions::ClipState> before, after;
+    // 書き出している間は画面が動き、クリップが作り直されることがある。全部書き出してから差し替える
+    std::map<AudioClip*, juce::File> rendered;
     juce::String firstError;
     int failed = 0;
     for (auto& r : targets)
     {
         if (! clipStillExists(r.clip) || ! r.clip->getAra().isRendered()) continue;
-        juce::String err;
-        const auto f = renderAraClip(r.track, r.clip, err);
-        if (f == juce::File())
-        {
-            ++failed;
-            if (firstError.isEmpty()) firstError = err;
-            continue;
-        }
-        EditActions::ClipState b; b.capture(r.clip); before.push_back(b);
-        r.clip->setFile(f);
-        r.clip->setFileOffset(0.0);
-        r.clip->setStretch({});
-        r.clip->setAra({});
-        r.clip->invalidateWaveformCache();
-        r.clip->refreshThumbnail();
-        EditActions::ClipState a; a.capture(r.clip); after.push_back(a);
+        juce::String error;
+        if (const auto f = renderAraClip(r.track, r.clip, error); f != juce::File()) rendered[r.clip] = f;
+        else if (++failed == 1) firstError = error;
     }
-
-    if (! before.empty() && undoManager)
+    std::vector<AudioClip*> clips;
+    for (auto& [clip, file] : rendered) if (clipStillExists(clip)) clips.push_back(clip);
+    editClips(clips, [&](AudioClip& c)
     {
-        undoManager->beginNewTransaction("ARA render");
-        undoManager->perform(new EditActions::ClipsPropertyAction(
-            std::move(before), std::move(after), editChangeCb, clipResolver()));
-    }
-    else if (! before.empty() && editChangeCb)
-    {
-        editChangeCb();
-    }
-    if (onWaveformRefreshNeeded) onWaveformRefreshNeeded();
-    repaint();
+        c.replaceFile(rendered[&c]);
+        c.setFileOffset(0.0);
+        c.setStretch({});
+        c.setAra({});
+    }, "ARA render");
 
     if (failed > 0)
         juce::AlertWindow::showAsync(juce::MessageBoxOptions()

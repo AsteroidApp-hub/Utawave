@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Localisation.h"
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <limits>
@@ -308,7 +309,7 @@ public:
                                double stopPos, bool newTransaction = true);
     // クリップを全トラックより下の空き領域へドロップした時: 新規トラックを作って移す。
     // MainComponent が Undo (TrackAdd + ClipDelete + ClipAdd) を 1 トランザクションで配線する。
-    std::function<void(const EditActions::ClipParams& /*p*/, bool /*stereo*/,
+    std::function<void(const ClipState& /*p*/, bool /*stereo*/,
                        Lane* /*srcLane*/, AudioClip* /*srcClip*/)> onMoveClipToNewTrack;
     // 波形ファイルが差し替わった時 (キー変更等) に MainComponent 側で
     // 完了までポーリングして波形を再描画させるためのコールバック
@@ -388,7 +389,7 @@ public:
     bool hasSelectedMidiClip()   const { return selectedMidiClip != nullptr; }
     bool hasClipboardClip()      const { return !clipboard.empty() || !midiClipboard.empty(); }
     // 別プロジェクトへ切り替える時に呼ぶ (旧プロジェクトのトラック/音声/ARA 状態を指すため)
-    void clearClipboard() { clipboard.clear(); clipboardSelectionStart = -1.0; midiClipboard.clear(); midiClipboardRangeStart = -1.0; }
+    void clearClipboard() { clipboard.clear(); midiClipboard.clear(); clipboardRangeStart = -1.0; }
     void deleteSelectedClips();
     void deleteSelectedMidiClip();   // 選択中の MIDI クリップを削除
     void deleteSelectedAudioAndMidi();   // 音声と MIDI の選択をまとめて削除 (1 Undo)
@@ -411,8 +412,8 @@ public:
         juce::Array<juce::File> out;
         for (const auto& e : clipboard)
         {
-            out.add(e.params.file);
-            if (e.params.stretch.source != juce::File()) out.add(e.params.stretch.source);
+            out.add(e.clip.file);
+            if (e.clip.stretch.source != juce::File()) out.add(e.clip.stretch.source);
         }
         return out;
     }
@@ -501,8 +502,8 @@ public:
     // 渡すと現在のキー変更量を保つ。失敗/キャンセルで false
     bool applyClipStretch(Track* track, AudioClip* clip, double ratio, bool anchorEnd,
                           double semitones = std::numeric_limits<double>::quiet_NaN());
-    // クリップのファイルを Undo 対応で差し替える (キー変更の非ストレッチ経路)
-    void setClipFileUndoable(AudioClip* clip, const juce::File& f);
+    // クリップの音声ファイルを差し替える (キー変更)
+    void setClipFileUndoable(AudioClip* clip, const juce::File& f) { editClips({ clip }, [&f](AudioClip& c) { if (c.getFile() != f) c.replaceFile(f); }, "Change key"); }
     // 参照ファイル (再生ファイル / 伸縮の元ファイル) を対応表どおりに一括で差し替え、1 つの
     // Undo にまとめる (サンプリングレート変換用)。キーは getFullPathName()。差し替えた数を返す
     int replaceClipFilesUndoable(const std::map<juce::String, juce::File>& fileMap,
@@ -543,7 +544,7 @@ public:
         ruler.setBpmChanges(s.bpmChanges);
         repaint();  // GRID / 拍子 / BPM 変更を背景グリッド等へ即反映
     }
-    void setUndoManager(juce::UndoManager* um)        { undoManager = um; }
+    void setUndoManager(juce::UndoManager* um)        { undoManager = um != nullptr ? um : &ownUndo; }
     void setEditChangeCallback(std::function<void()> cb) { editChangeCb = std::move(cb); }
     // 破棄系の Undo Action (Snapshot/Split/StripSilence) が取り除いた AudioClip の所有権を受け取る
     // 遅延破棄シンク。MainComponent 側で audioEngine.deferClipDestruction() を割り当てる。即破棄せず
@@ -680,15 +681,9 @@ private:
     void   pruneStaleClipSelections();
     // 範囲選択の対象行にある MIDI クリップを選択へ同期する (範囲ドラッグで MIDI も選ばれる)
     void   syncMidiSelectionToRange();
-    // MIDI クリップの差し替え (分割/削除/作成) を Undo 対応で実行する。
-    // toRemove を取り除き toAdd を生成。undo/redo で同一インスタンス復元 + ピアノロール整合。
-    // newTransaction=false で直前のトランザクションへ合流 (複数トラックの一括削除を 1 Undo に)
-    EditActions::MidiClipReplaceAction::NewMidiClip makeMidiPiece(const MidiClip* c, double pieceStart,
-                                                                  double pieceEnd) const;
-    // c と重なる同じトラックの他の MIDI クリップの重なった部分を取り除く (直前のトランザクションへ合流)
+    // c と重なる同じトラックの他の MIDI クリップの重なった部分を取り除く (今の Undo のまとまりに足す)
     void   replaceMidiUnderClip(MidiClip* c);
-    void   carveMidiRange(Track* track, double a, double b, std::vector<MidiClip*>& removes,
-                          std::vector<EditActions::MidiClipReplaceAction::NewMidiClip>& adds) const;
+    // MIDI クリップを取り除いて置き換える (分割 / 削除 / 作成)。元に戻すと同じクリップそのものが戻る
     void   pushMidiReplaceAction(Track* track,
                                  std::vector<MidiClip*> toRemove,
                                  std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> toAdd,
@@ -714,10 +709,20 @@ private:
     juce::TextButton vZoomOutBtn { tr(u8"−") };
     juce::TextButton vZoomInBtn  { "+" };
     juce::TextButton vZoomResetBtn { tr(u8"↺") };  // 波形振幅を既定 (1.0) に戻す
-    void applyHorizontalZoomStep(double deltaY);  // deltaY > 0 で拡大
-    void applyVerticalZoomStep(double deltaY);    // deltaY > 0 で拡大 (波形振幅)
-    void resetVerticalZoom();                     // 波形振幅を既定値へリセット
-    void scrollByTracks(int steps);               // steps>0 = 下(後ろ) / <0 = 上(前)へ N トラック
+    // 拡大・縮小とスクロール (TimelineView_Zoom.cpp)
+    void showAt(double newPixelsPerBeat, double newScrollX);
+    void zoomAround(double newPixelsPerBeat, double secs, double x);
+    void deferWavesWhileZooming();
+    void applyHorizontalZoomStep(double steps);   // steps > 0 で拡大
+    void applyVerticalZoomStep(double steps);     // 同上 (波形の振幅)
+    void resetVerticalZoom();
+    void scrollByTracks(int steps);               // steps > 0 で下へ
+    int  scrollableHeight() const;
+    int  maxScrollY() const;
+    void scrollVerticallyTo(int y);
+    void wheelZoom(int mouseX, double delta);
+    void wheelSideways(double delta);
+    void wheelRows(double delta);
 
     // 画面上の行の位置 (この部品の座標)。見えない行 (閉じたフォルダの中) は高さ 0 = どの y も含まない
     struct RowSpan
@@ -736,24 +741,23 @@ private:
     // 最終可視レーン)。トラックが 1 本も無ければ false。範囲選択の縦ドラッグで使う。
     bool laneRowAtY(int relY, int& trackIdx, int& laneIdx) const;
 
-    // 差し込みで内包クリップを分割した「右側末尾」を作る共通ヘルパ (ドラッグ別トラック /
-    // ペースト / 同一レーンドラッグで共用)。undoManager があれば ClipAddAction、無ければ
-    // 直接 addClip。色 (トラック色追従の維持) / フェードカーブ / ゲインエンベロープの右シフトを
-    // 一括適用する。srcGainPoints は元クリップの全ポイント、splitLocalSecs は右側の開始 (元
-    // クリップローカル秒)、dbAtSplit はそこのエンベロープ値。source = 分割した元クリップ
-    // (並びの前後関係を引き継ぐ)。
-    AudioClip* makeSplitTail(Lane* lane, const EditActions::ClipParams& params,
-                             FadeCurve srcFadeOutCurve, bool srcHasCustomColour,
-                             const std::vector<GainPoint>& srcGainPoints,
-                             double splitLocalSecs, float dbAtSplit,
-                             juce::AudioFormatManager& fmt, juce::AudioThumbnailCache& cache,
-                             const AudioClip* source);
-
-    // クロスフェードの途中や近くを切って残りが短くなった時、短いクロスフェードでつなぎ直す
-    // (CrossfadeKeeper)。beforeCut は編集前の重なり、added は今回置いたクリップ (見ない)。
-    // 開いている Undo のまとまりに積む
-    void keepCrossfades(Lane* lane, const CrossfadeKeeper::Snapshot& beforeCut,
-                        const std::vector<AudioClip*>& added = {});
+    // ── クリップを変える操作の共通部品 (TimelineView_ClipEdits.cpp) ──
+    enum class UndoStep { New, Same };             // 新しい 1 回にする / 今のまとまりに足す
+    enum class CutEdge  { KeepFade, ShortFade };   // 切り口のフェード: 元のまま / 短いフェード
+    struct JoinFades { double left { 0.0 }, right { 0.0 }; };
+    struct Placement { Track* track; Lane* lane; ClipState clip; };
+    ClipRef locate(const AudioClip* clip) const;   // 今の場所。もう無ければ valid() が false
+    // clips を change で変え、変わった分を Undo に積む。返り値は変わった数
+    int  editClips(const std::vector<AudioClip*>& clips, const std::function<void(AudioClip&)>& change,
+                   const juce::String& name = {}, UndoStep step = UndoStep::New);
+    // もう変えてある時に使う。touched = 変える前に控えたもの
+    int  recordClipEdits(const std::vector<ClipState>& touched, const juce::String& name = {}, UndoStep step = UndoStep::New);
+    void deleteClip(Lane& lane, AudioClip* clip);
+    JoinFades clearSpace(Track& track, Lane& lane, double from, double to, double crossfade,
+                         const std::vector<AudioClip*>& keep, CutEdge edge = CutEdge::KeepFade);
+    std::vector<AudioClip*> placeClips(const std::vector<Placement>& list);
+    void keepCrossfades(Lane& lane, const CrossfadeKeeper::Snapshot& beforeCut, const std::vector<AudioClip*>& added = {});
+    static ClipState withoutCrossfades(AudioClip& clip, const Lane& lane);
     void restorePreDragOrder();
 
     // ── マウス操作。mouseDown / mouseDrag / mouseUp (TimelineView_Mouse.cpp) が振り分け、下の 1 つずつが受け持つ ──
@@ -774,7 +778,6 @@ private:
     bool pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref);
     void rememberBeforeDrag(const ClipRef& ref);
     void splitPressedClip(const ClipRef& ref);
-    void commitClipEdit(AudioClip* clip);
     static void bringToFront(Lane* lane, AudioClip* clip);
 
     // 動かしている間 (TimelineView_MouseDrag.cpp)
@@ -800,26 +803,20 @@ private:
 
     // 離した時 (TimelineView_MouseRelease.cpp)
     struct GroupMove;
-    struct SplitTail;
-    struct DropEdit;
+    struct BeforeDrag
+    {
+        std::vector<AudioClip*>         dragged;   // 掴んだクリップ
+        std::map<AudioClip*, ClipState> clips;     // 影響するレーンの全クリップの、動かす前の状態
+        bool isDragged(const AudioClip* c) const { return std::find(dragged.begin(), dragged.end(), c) != dragged.end(); }
+    };
     bool dropOnOtherRow(int mouseY);
     bool dropBelowAllTracks(int mouseY);
     std::vector<GroupMove> planMoveToRow(int destTrackIdx, int destLaneIdx);
     void moveClipsToRows(std::vector<GroupMove>& moves);
-    void makeRoomFor(const GroupMove& g, const std::vector<AudioClip*>& allMoved);
     void finishClipDrag();
-    void collectAffectedClips(DropEdit& d);
-    void syncMovedCrossfades(DropEdit& d, Lane& lane);
-    void releaseResizedCrossfade();
-    void cutClipsUnder(DropEdit& d, Lane* lane, AudioClip* dragged);
-    void recordDrop(DropEdit& d);
-    void deselectCoveredClips(const DropEdit& d);
-    void addSplitTail(Lane* lane, const SplitTail& t, Track& track);
-    static EditActions::ClipParams movedClipParams(AudioClip* clip, Lane* srcLane);
-    // クリップの端に別クリップが重なっている (= その端のフェードはクロスフェード由来) か
-    static bool clipEdgeOverlapsNeighbor(Lane* lane, AudioClip* self, double edgeTime);
-    Lane*  laneOf(AudioClip* c) const;
-    Track* trackOf(const Lane* ln) const;
+    void syncMovedCrossfades(Lane& lane, const BeforeDrag& before);
+    void releaseResizedCrossfade(const ClipRef& ref);
+    void cutClipsUnder(const ClipRef& ref, const BeforeDrag& before);
 
     double pixelsPerBeat  { 80.0 };
     double scrollX        { 0.0 };
@@ -867,16 +864,16 @@ private:
     std::vector<std::pair<MidiClip*, Track*>> extraMidiSelections;
     bool isMidiClipSelected(const MidiClip* c) const
     {
-        if (c == nullptr) return false;
-        if (c == selectedMidiClip) return true;
-        for (const auto& p : extraMidiSelections)
-            if (p.first == c) return true;
-        return false;
+        return c != nullptr && (c == selectedMidiClip
+            || std::any_of(extraMidiSelections.begin(), extraMidiSelections.end(), [c](auto& p) { return p.first == c; }));
     }
-    int selectedMidiClipCount() const
-    {
-        return (selectedMidiClip != nullptr ? 1 : 0) + (int) extraMidiSelections.size();
-    }
+    int selectedMidiClipCount() const { return (selectedMidiClip != nullptr ? 1 : 0) + (int) extraMidiSelections.size(); }
+    void setMidiSelection(std::vector<std::pair<MidiClip*, Track*>> clips);   // 先頭が主の選択
+    std::vector<std::pair<MidiClip*, Track*>> liveMidiSelection() const;
+    std::vector<std::pair<Track*, std::vector<MidiClip*>>> selectedMidiByTrack() const;
+    Track* ownerOfMidiClip(const MidiClip* clip) const;
+    std::vector<ClipRef> selectedClips() const;             // 主の選択 + 追加の選択
+    std::vector<Track*>  selectionTargetTracks() const;     // 範囲選択の対象のトラック
     // 選択中の MIDI クリップのうち track 上のものを結合して 1 クリップにする (右クリックメニュー)
     void mergeSelectedMidiClips(Track* track);
     DragMode   dragMode        { DragMode::None };
@@ -936,7 +933,7 @@ private:
     juce::Point<int> rubberBandStart;
     juce::Point<int> rubberBandEnd;
     bool isClipInSelection(const AudioClip* clip) const;
-    bool clipStillExists(AudioClip* clip) const;  // 全レーンを走査して生存確認 (UAF 防止)
+    bool clipStillExists(const AudioClip* clip) const { return locate(clip).valid(); }
     // ClipsPropertyAction 用: 通し番号から今レーンにあるクリップを探す (無ければ nullptr)。
     // ClipsPropertyAction を生成する全経路で必ず渡すこと (v0.5.6 redo UAF クラッシュの再発防止)
     EditActions::ClipResolver clipResolver()
@@ -946,7 +943,7 @@ private:
     AudioClip* findClipByUid(juce::int64 uid) const;
     // 波形クリップの右クリックメニュー (構築 + 結果ハンドラ。mouseDown から抽出)
     void showAudioClipContextMenu(const ClipRef& rcRef, const juce::MouseEvent& e);
-    bool midiClipStillExists(MidiClip* clip, Track* owner) const;  // track と clip の両方を生存確認
+    bool midiClipStillExists(const MidiClip* clip, const Track* owner) const { return owner != nullptr && ownerOfMidiClip(clip) == owner; }
     void clearAllSelections();
     // 選択変化を owner へ通知 (callback only。各サイトの repaint() は据え置き)
     void notifySelectionChanged() { if (onSelectionChanged) onSelectionChanged(); }
@@ -973,15 +970,16 @@ private:
     void finishMarkerNameEdit(bool commit);
 
     // Undo/Redo
-    juce::UndoManager*                  undoManager { nullptr };
+    juce::UndoManager                   ownUndo;                       // 渡されていない時に使う (undoManager は常に有効)
+    juce::UndoManager*                  undoManager { &ownUndo };
     std::function<void()>               editChangeCb;
     std::function<void(std::vector<std::unique_ptr<AudioClip>>&&)> editBeforeChangeCb;  // 破棄系: 取り除いたクリップの遅延破棄
-    std::vector<EditActions::ClipState> preDragStates;
+    std::vector<ClipState> preDragStates;
 
     // クリップボード（コピー＆ペースト用）
     struct ClipboardEntry
     {
-        EditActions::ClipParams params;
+        ClipState clip;
         Track* sourceTrack { nullptr };   // 比較にだけ使う (参照外ししない)
         int    sourceLaneIdx { 0 };       // レーンは index で持つ (貼り付け時に今のトラックから引き直す)
     };
@@ -993,12 +991,14 @@ private:
         Track* sourceTrack { nullptr };   // 比較にだけ使う (参照外ししない)
     };
     std::vector<MidiClipboardEntry> midiClipboard;
-    double midiClipboardRangeStart { -1.0 };   // 範囲コピー時のアンカー (負値 = 範囲コピーではない)
-    void copySelectedMidiToClipboard();
-    void pasteMidiClipboard(Track* preferredTrack, double earliest);
-    void duplicateSelectedMidiClips();
-    std::vector<std::pair<MidiClip*, Track*>> liveMidiSelection() const;
-    double clipboardSelectionStart { -1.0 };  // 範囲コピー時のアンカー（負値=範囲コピーではない）
+    double clipboardRangeStart { -1.0 };   // 範囲をコピーした時の、範囲の始まり (負 = クリップを丸ごとコピー)
+    void copyWholeClips();
+    void copyRange();
+    void copyRangeOfLane(Track& track, int laneIdx);
+    void copyRangeOfMidi(Track& track);
+    std::pair<Track*, Lane*> pasteTarget(const ClipboardEntry& e, Track* preferred) const;
+    void pasteMidiClipboard(Track* preferred, double shift);
+    void placeMidiClips(Track& track, std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> clips);
 
     // カット操作プレビュー
     bool showCutLine { false };

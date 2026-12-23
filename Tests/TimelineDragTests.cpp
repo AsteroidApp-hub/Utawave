@@ -104,9 +104,59 @@ public:
         testDoubleClickMakesBarClip();
         testPrimaryAfterClick();
         testClosedFolderIsNotHit();
+        testHiddenRowsAreNotEdited();
+        testMissingTakeRow();
         testGainPointKeepsLevel();
         testTempoChangeMovesRulerPlayhead();
         testEqNodeClick();
+    }
+
+    // 範囲を選んだ後にフォルダを閉じた・閉じたフォルダに MIDI がある時、見えない所や関係のない行を消さない
+    void testHiddenRowsAreNotEdited()
+    {
+        beginTest("closed folder: range delete, copy and select-all leave hidden and other rows alone");
+        Scene s(4);
+        s.tm.getTrack(0)->setFolderTrack(true);
+        for (int i : { 1, 2 }) s.tm.getTrack(i)->setFolderParent(s.tm.getTrack(0));
+        s.tm.getTrack(2)->setMidiTrack(true);
+        s.tm.getTrack(2)->addMidiClip(1.0, 2.0);
+        s.add(1, 1.0, 2.0);
+        s.add(3, 1.0, 2.0);
+        s.tv.refresh();
+        s.tv.setSelectionFocus(1, 0);
+        s.tv.setSelectionRange(0.5, 3.5, true);
+        s.tm.getTrack(0)->setFolderOpen(false);
+        s.tv.refresh();
+
+        s.tv.copySelectedClips();
+        expect(! s.tv.hasClipboardClip(), "nothing visible to copy");
+        s.tv.deleteSelectionRange();
+        expectEquals((int) s.clips(1).size(), 1, "hidden clip stays");
+        expectEquals((int) s.clips(3).size(), 1, "clip in another track stays");
+        expectEquals(s.tm.getTrack(2)->getMidiClipCount(), 1, "hidden MIDI clip stays");
+
+        s.tv.setSelectionRange(0.0, 0.0, false);
+        s.tv.selectAllClips();
+        s.tv.deleteSelectedAudioAndMidi();
+        expectEquals((int) s.clips(3).size(), 0, "visible clip deleted");
+        expectEquals((int) s.clips(1).size(), 1, "hidden clip was not selected");
+        expectEquals(s.tm.getTrack(2)->getMidiClipCount(), 1, "hidden MIDI clip was not selected");
+        s.undo.undo();
+        expectEquals((int) s.clips(3).size(), 1, "undo");
+    }
+
+    // 選んでいたテイクの行が、元に戻すなどで無くなった後に操作しても落ちない
+    void testMissingTakeRow()
+    {
+        beginTest("focus on a take row that no longer exists");
+        Scene s(1);
+        s.add(0, 1.0, 2.0);
+        s.tv.setSelectionFocus(0, 5);
+        s.tv.setSelectionRange(1.5, 2.0, true);
+        expect(! s.tv.toggleFocusLaneSolo(), "no take to solo");
+        expect(! s.tv.copySelectionRangeToRecLane(), "no take to use");
+        s.tv.copySelectedClips();
+        expect(s.tm.getTrack(0)->getLane(5) == nullptr && s.tm.getTrack(0)->getLane(-1) == nullptr, "missing rows are null");
     }
 
     // 閉じたフォルダの中 (見えない行) のクリップは、下のトラックの位置で掴めたり選ばれたりしない

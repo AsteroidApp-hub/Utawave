@@ -740,7 +740,7 @@ public:
         srcClip->setStartPosition(0.5);
 
         // 新トラックへ置くクリップはドロップ位置 (0.5) のまま取得
-        EditActions::ClipParams p;
+        ClipState p;
         p.file = srcClip->getFile();   p.startPos   = srcClip->getStartPosition();   // 0.5
         p.duration = srcClip->getDuration(); p.fileOffset = srcClip->getFileOffset();
         p.gain = srcClip->getGain();   p.name = srcClip->getName();

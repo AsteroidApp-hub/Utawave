@@ -112,20 +112,16 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
     }
     else
     {
-        if (selectedClip.valid()) findOverlapsWith(*selectedClip.clip, *selectedClip.lane, jobs);
-        for (auto& r : extraSelections)
-            if (r.valid()) findOverlapsWith(*r.clip, *r.lane, jobs);
+        for (auto& r : selectedClips()) findOverlapsWith(*r.clip, *r.lane, jobs);
     }
     if (jobs.empty()) return;
 
     // 続いたクロスフェードでは真ん中のクリップを 2 回変えるので、変える前の状態は最初の 1 回だけ控える
-    using EditActions::ClipState;
     std::vector<ClipState> touched;
     auto remember = [&touched](AudioClip* c)
     {
-        if (c == nullptr || std::any_of(touched.begin(), touched.end(), [c](const ClipState& s) { return s.clip == c; })) return;
-        touched.emplace_back();
-        touched.back().capture(c);
+        if (c != nullptr && std::none_of(touched.begin(), touched.end(), [c](const ClipState& s) { return s.clip == c; }))
+            touched.push_back(ClipState::of(c));
     };
     for (auto& j : jobs)
     {
@@ -136,23 +132,5 @@ void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
         else                         crossfade(*j.left, *j.right, kMinCrossfadeSecs, appSettings.zeroCrossingFade);
     }
 
-    // 何も変わらなければ「元に戻す」に積まない
-    std::vector<ClipState> before, after;
-    for (auto& old : touched)
-    {
-        ClipState now;
-        now.capture(old.clip);
-        if (! old.differsFrom(now, ClipState::kRounding)) { old.restore(); continue; }
-        before.push_back(old);
-        after.push_back(now);
-    }
-    if (after.empty()) return;
-
-    if (undoManager)
-    {
-        undoManager->beginNewTransaction();
-        undoManager->perform(new EditActions::ClipsPropertyAction(std::move(before), std::move(after), editChangeCb, clipResolver()));
-    }
-    else if (editChangeCb) editChangeCb();
-    repaint();
+    recordClipEdits(touched);
 }
