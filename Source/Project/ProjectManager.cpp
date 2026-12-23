@@ -714,7 +714,8 @@ bool ProjectManager::load(const juce::File& projectFile, State& s)
                         for (auto* eEl : mEl->getChildIterator())
                         {
                             if (!eEl->hasTagName("Ev")) continue;
-                            const double t = timeAttr(eEl, "t", 0.0);
+                            // 左端を縮めて隠した音符はクリップの先頭より前 (負の時刻) に残っている
+                            const double t = num(eEl, "t", 0.0, -kMaxTimeSecs, kMaxTimeSecs);
                             const auto b64 = eEl->getStringAttribute("d");
                             juce::MemoryBlock mb;
                             if (mb.fromBase64Encoding(b64) && mb.getSize() > 0)

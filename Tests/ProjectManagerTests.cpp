@@ -94,7 +94,8 @@ public:
     {
         beginTest("save/load: random songs come back the same, and saving again writes the same file");
         const auto projDir = dir.getChildFile("Random");
-        const auto wav = writeWav(projDir.getChildFile("Audio").getChildFile(juce::String::fromUTF8(u8"歌 & <サビ> '1'.wav")), 48000.0, 1.0);
+        const auto wav = writeWav(projDir.getChildFile("Audio").getChildFile(juce::String::fromUTF8(u8"歌 & (サビ) '1'.wav")), 48000.0, 1.0);   // < > は Windows でファイル名に使えない
+        expect(wav.existsAsFile(), "setup: wav");
         int folders = 0, midi = 0, audio = 0;
         for (int seed = 1; seed <= 60; ++seed)
         {
@@ -132,6 +133,11 @@ public:
                         }
                         mc->getSequence().addEvent(juce::MidiMessage::controllerEvent(1, 64, r.nextInt(128)), rnd(0.0, len));
                         mc->getSequence().addEvent(juce::MidiMessage::pitchWheel(1, r.nextInt(16384)), 0.0);
+                        for (const double t0 : { -0.6, -0.2 })   // 左端を縮めて隠した音符 (全部 / 途中まで)
+                        {
+                            mc->getSequence().addEvent(juce::MidiMessage::noteOn (1, t0 < -0.5 ? 40 : 41, (juce::uint8) 80), t0);
+                            mc->getSequence().addEvent(juce::MidiMessage::noteOff(1, t0 < -0.5 ? 40 : 41), t0 + 0.3);
+                        }
                         mc->getSequence().updateMatchedPairs();
                         pos += len + (r.nextBool() ? rnd(0.0, 2.0) : 0.0);
                     }
@@ -191,6 +197,7 @@ public:
                         auto* c = t->getMidiClip(k);
                         c->appendPlayableEvents(ev, c->getStartPosition());
                         o << " M [" << c->getName() << "] ch" << c->getChannel();
+                        for (auto* e : c->getSequence()) o << " " << juce::String(e->message.getTimeStamp(), 7);   // 隠れた分も
                         for (auto& e : ev) o << " " << juce::String::toHexString(e.getRawData(), e.getRawDataSize(), 0) << "@" << juce::String(e.getTimeStamp(), 7);
                         o << "\n";
                     }
