@@ -64,9 +64,73 @@ public:
         go->onClick();
         expect(got == std::vector<int> { 0, 2, 3 }, "2-mix uses every track");
         expectEquals(calls, 2);
+        testTrackList();
         testAiffDepth();
         testFileNames();
         testJobs();
+    }
+
+    // トラックの一覧: チェックをなぞる・すべて選択・トラックごとの設定
+    void testTrackList()
+    {
+        beginTest("track list: sweeping over the ticks changes every row passed");
+        std::vector<ExportTrackList::TrackInfo> tracks;
+        for (int i = 0; i < 6; ++i)
+        {
+            ExportTrackList::TrackInfo t;
+            t.index = 10 + i;
+            t.name  = "T" + juce::String(i);
+            t.isStereoByDefault = i == 5;
+            tracks.push_back(t);
+        }
+        ExportTrackList list(tracks);
+        list.setSize(500, 6 * 30 + 18);
+        int changes = 0;
+        list.onTicksChanged = [&] { ++changes; };
+        const auto ticks = [&]
+        {
+            juce::String s;
+            for (int i = 0; i < list.getNumRows(); ++i) s << (list.getRow(i).tick.getToggleState() ? "x" : "-");
+            return s;
+        };
+        // 行 from のチェックボックスを押し、行 to の高さまで 1 回で動かす
+        const auto event = [&](int from, int to)
+        {
+            auto& tick = list.getRow(from).tick;
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), { 20.0f, 10.0f + 30.0f * (float) (to - from) },
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    &tick, &tick, now, { 20.0f, 10.0f }, now, 1, from != to);
+        };
+        const auto sweep = [&](int from, std::initializer_list<int> stops)
+        {
+            list.mouseDown(event(from, from));
+            for (int to : stops) list.mouseDrag(event(from, to));
+            list.mouseUp(event(from, from));
+        };
+        expect(list.isAllTicked());
+        sweep(1, {});          expectEquals(ticks(), juce::String("x-xxxx"), "a click changes one row");
+        expect(! list.isAllTicked() && changes == 1);
+        sweep(1, {});          expectEquals(ticks(), juce::String("xxxxxx"));
+        sweep(1, { 4 });       expectEquals(ticks(), juce::String("x----x"), "rows skipped by a quick move are changed too");
+        sweep(3, { 2, 20 });   expectEquals(ticks(), juce::String("x-xxxx"), "past the end stops at the last row");
+        list.mouseDrag(event(0, 5)); expectEquals(ticks(), juce::String("x-xxxx"), "nothing after the button is released");
+
+        beginTest("track list: each track keeps its own choices");
+        list.tickAll(false);
+        ExportEngine::Options none;
+        list.writeTo(none);
+        expect(ticks() == "------" && none.selectedTrackIndices.empty());
+        list.tickAll(true);
+        expect(list.isAllTicked());
+        list.getRow(0).tick.setToggleState(false, juce::dontSendNotification);
+        list.getRow(1).stereo.setToggleState(true, juce::sendNotificationSync);
+        list.getRow(2).post  .setToggleState(true, juce::sendNotificationSync);
+        ExportEngine::Options o;
+        list.writeTo(o);
+        expect(o.selectedTrackIndices == std::vector<int> { 11, 12, 13, 14, 15 });
+        expect(o.trackChannelsMap == std::map<int, int>  { { 11, 2 }, { 12, 1 }, { 13, 1 }, { 14, 1 }, { 15, 2 } }, "mono unless the track is stereo or was changed");
+        expect(o.trackPreFaderMap == std::map<int, bool> { { 11, true }, { 12, false }, { 13, true }, { 14, true }, { 15, true } }, "Pre unless changed");
     }
 
     // 画面で選んだ内容 → 作るファイルの一覧

@@ -195,6 +195,7 @@ target_sources(Utawave PRIVATE
     Source/Project/TextDecode.cpp
     Source/Export/ExportEngine.cpp
     Source/Export/ExportDialog.cpp
+    Source/Export/ExportTrackList.cpp
     Source/Export/Mp3EncoderWriter.cpp
     Source/VST/PluginManager.cpp
     Source/VST/PluginScannerProcess.cpp
@@ -567,6 +568,7 @@ if(UTAWAVE_BUILD_TESTS)
         $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
         Tests/ExportDialogTests.cpp
         Source/Export/ExportDialog.cpp
+        Source/Export/ExportTrackList.cpp
         Tests/ToolbarTests.cpp
         Source/UI/Toolbar.cpp
         Source/UI/TapTempoDialog.cpp

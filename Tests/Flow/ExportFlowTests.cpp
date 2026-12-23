@@ -32,11 +32,7 @@ namespace peek
     EXPORT_EXPOSE(nameEditor,      juce::TextEditor)
     EXPORT_EXPOSE(mixMonoBtn,      juce::TextButton)
     EXPORT_EXPOSE(mixStereoBtn,    juce::TextButton)
-    EXPORT_EXPOSE(trackToggles,    juce::OwnedArray<juce::ToggleButton>)
-    EXPORT_EXPOSE(trackMonoBtns,   juce::OwnedArray<juce::TextButton>)
-    EXPORT_EXPOSE(trackStereoBtns, juce::OwnedArray<juce::TextButton>)
-    EXPORT_EXPOSE(trackPreBtns,    juce::OwnedArray<juce::TextButton>)
-    EXPORT_EXPOSE(trackPostBtns,   juce::OwnedArray<juce::TextButton>)
+    EXPORT_EXPOSE(trackList,       ExportTrackList)
     EXPORT_EXPOSE(folderEditor,    juce::TextEditor)
     EXPORT_EXPOSE(exportBtn,       juce::TextButton)
     EXPORT_EXPOSE(cancelBtn,       juce::TextButton)
@@ -430,9 +426,10 @@ struct ExportFlow : FlowTest
             {
                 const auto v = voices[(size_t) i];
                 const bool on = chance(75), mono = chance(50), pre = chance(50);
-                EXPORT_GET(*d, trackToggles)[i]->setToggleState(on, juce::dontSendNotification);
-                press(*(mono ? EXPORT_GET(*d, trackMonoBtns) : EXPORT_GET(*d, trackStereoBtns))[i]);
-                press(*(pre ? EXPORT_GET(*d, trackPreBtns) : EXPORT_GET(*d, trackPostBtns))[i]);
+                auto& row = EXPORT_GET(*d, trackList).getRow(i);
+                row.tick.setToggleState(on, juce::dontSendNotification);
+                press(mono ? row.mono : row.stereo);
+                press(pre ? row.pre : row.post);
                 if (! on) continue;
                 auto base = juce::File::createLegalFileName(v.track->getName());
                 if (base.isEmpty()) base = "Track" + juce::String(a.tracks().indexOf(v.track) + 1);
