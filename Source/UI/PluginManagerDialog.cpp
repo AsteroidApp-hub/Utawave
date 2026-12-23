@@ -36,7 +36,7 @@ PluginManagerDialog::PluginManagerDialog(PluginManager& mgr)
     styleBtn(removeSelBtn);
     styleBtn(pathsBtn);
     rescanAllBtn.setTooltip(tr(
-        u8"既知のプラグインも含めて全て再スキャンします (バージョンアップ後の認識更新用)"));
+        u8"既知のプラグインも、前に読み込めなかったプラグインも含めて全て再スキャンします (バージョンアップ後の認識更新用)"));
 
     cancelBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffc44a4a));
     cancelBtn.setVisible(false);
@@ -134,6 +134,8 @@ void PluginManagerDialog::startScan(juce::AudioPluginFormat& fmt, bool forceResc
     // 前回の停止/破棄で abort されたままだと全プラグインが空結果になるため必ず戻す
     // (PluginManager::startScan と同じ作法)
     pm.resetOutOfProcessScanAbortFlag();
+    if (forceRescan) pm.prepareFullRescan();
+    statusLabel.setTooltip({});
     auto paths = pm.getSearchPathsForFormat(fmt.getName());
     scanThread = std::make_unique<ScanThread>(*this, fmt, paths,
                                               PluginManager::getDeadMansPedalFile(),
@@ -249,7 +251,13 @@ void PluginManagerDialog::timerCallback()
             removeSelBtn.setEnabled(true);
             pathsBtn    .setEnabled(true);
             cancelBtn   .setVisible(false);
-            statusLabel.setText(tr(u8"スキャン完了"), juce::dontSendNotification);
+            const auto skipped = pm.getSkippedPluginNames();
+            statusLabel.setText(skipped.isEmpty() ? tr(u8"スキャン完了")
+                                                  : tr(u8"読み込めなかったプラグイン: ") + skipped.joinIntoString(", "),
+                                juce::dontSendNotification);
+            if (! skipped.isEmpty())
+                statusLabel.setTooltip(skipped.joinIntoString("\n") + "\n\n" + tr(
+                    u8"スキャン中に落ちたか応答が無かったため、一覧に入れていません。プラグインを更新した後などは「全て再スキャン」でもう一度試せます。"));
             progressValue = 0.0;
             refreshTable();
         }
@@ -354,5 +362,5 @@ void PluginManagerDialog::paintCell(juce::Graphics& g, int rowNumber, int column
 
 void PluginManagerDialog::deleteKeyPressed(int /*lastRowSelected*/)
 {
-    removeSelBtn.onClick();
+    if (removeSelBtn.isEnabled()) removeSelBtn.onClick();   // スキャン中は消せない
 }

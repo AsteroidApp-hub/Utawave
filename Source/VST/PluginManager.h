@@ -54,6 +54,12 @@ public:
 
     juce::AudioPluginFormatManager& getFormatManager() { return formatManager; }
 
+    // 「全て再スキャン」の前準備: 前に落ちた・応答が無かったプラグインの除外を解いて、もう一度試す
+    // (除外は保存されるので、解かないとプラグインを更新しても二度と使えない)。無くなったものは一覧から外す
+    void prepareFullRescan();
+    // スキャン中に落ちた・応答が無かったため、一覧に入れていないプラグインの名前 (今もあるものだけ)
+    juce::StringArray getSkippedPluginNames() const;
+
     // 永続化
     void save();
     void load();

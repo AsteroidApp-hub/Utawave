@@ -209,6 +209,24 @@ void PluginManager::resetOutOfProcessScanAbortFlag()
     if (oopScanner) oopScanner->resetAbortFlag();
 }
 
+void PluginManager::prepareFullRescan()
+{
+    knownList.clearBlacklistedFiles();
+    getDeadMansPedalFile().deleteFile();   // 残っていると、スキャンの始めにまた除外へ入る
+    for (const auto& d : knownList.getTypes())
+        if (juce::File::isAbsolutePath(d.fileOrIdentifier) && ! juce::File(d.fileOrIdentifier).exists())
+            knownList.removeType(d);
+}
+
+juce::StringArray PluginManager::getSkippedPluginNames() const
+{
+    juce::StringArray names;
+    for (const auto& id : knownList.getBlacklistedFiles())
+        if (juce::File::isAbsolutePath(id) && juce::File(id).exists())
+            names.add(juce::File(id).getFileNameWithoutExtension());
+    return names;
+}
+
 void PluginManager::save()
 {
     auto xml = knownList.createXml();
@@ -303,8 +321,5 @@ juce::File PluginManager::getStoreFile()
 
 juce::File PluginManager::getDeadMansPedalFile()
 {
-    auto root = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                    .getChildFile("Utawave");
-    root.createDirectory();
-    return root.getChildFile("plugin_crash.txt");
+    return getStoreFile().getSiblingFile("plugin_crash.txt");
 }

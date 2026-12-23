@@ -87,6 +87,23 @@ public:
         return keys;
     }
 
+    static juce::String marks(const juce::String& s)
+    {
+        juce::StringArray found;
+        for (int i = 0; (i = s.indexOfChar(i, '{')) >= 0; ++i) found.add(s.substring(i).upToFirstOccurrenceOf("}", true, false));
+        for (int i = 0; (i = s.indexOfChar(i, '%')) >= 0; ++i) if (juce::CharacterFunctions::isLetter(s[i + 1])) found.add(s.substring(i, i + 2));
+        found.sort(false);
+        return found.joinIntoString(" ");
+    }
+    static juce::String edges(const juce::String& s)
+    {
+        auto space = [](juce::juce_wchar c) { return c == '\n'; };   // 空白は言語で違ってよい (全角の括弧の前など)
+        int a = 0, b = s.length();
+        while (a < b && space(s[a])) ++a;
+        while (b > a && space(s[b - 1])) --b;
+        return s.substring(0, a) + "|" + s.substring(b);
+    }
+
     void testEverySourceStringTranslated()
     {
         beginTest("every Japanese tr() string in the source has a translation in every language");
@@ -108,6 +125,16 @@ public:
                     if (++missing <= 10) logMessage("  untranslated: " + k);
                     }
             expectEquals(missing, 0, "untranslated strings in language " + juce::String((int) lang));
+
+            // 差し込む所 ({TARGET} 等) や前後の改行が訳で変わると、値が入らない / 文がくっつく
+            int broken = 0;
+            for (const auto& k : keys)
+            {
+                const auto t = juce::translate(k);
+                if ((marks(k) != marks(t) || edges(k) != edges(t)) && ++broken <= 20)
+                    logMessage("  placeholder or spacing differs: [" + k + "] -> [" + t + "]");
+            }
+            expectEquals(broken, 0, "broken translations in language " + juce::String((int) lang));
         }
         Localisation::install(L::Japanese);
        #endif

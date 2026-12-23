@@ -180,6 +180,7 @@ public:
         testRealPluginOptIn();
         testArchiveFile();
         testScanFolderSettings();
+        testSkippedPluginsCanBeRetried();
         testRealPluginArchiveOptIn();
         testRealPluginKeepsEditsOptIn();
         testAraRecheckOptIn();
@@ -790,6 +791,42 @@ private:
         settingsFile.deleteFile();
         expectEquals(saved(), folders.toString(), "folders stored by an older version are taken over");
         expect(settingsFile.existsAsFile(), "in their own file");
+    }
+
+    // スキャン中に落ちた・応答が無かったプラグインは一覧に入れず、保存もされる。「全て再スキャン」で
+    // もう一度試せる (以前は除外を解く方法が無く、更新しても二度と使えなかった)
+    void testSkippedPluginsCanBeRetried()
+    {
+        beginTest("plug-ins that failed to scan are named, and a full rescan tries them again");
+        auto dir = tempDir.getChildFile("plugin_retry"); dir.createDirectory();
+        PluginManager::setStoreFileOverrideForTests(dir.getChildFile("plugin_list.xml"));
+        struct Restore { ~Restore() { PluginManager::setStoreFileOverrideForTests({}); } } restore;
+        const auto bad = dir.getChildFile("Slow Licence.vst3"), good = dir.getChildFile("Good.vst3"), gone = dir.getChildFile("Gone.vst3");
+        bad.create(); good.create();
+        auto describe = [](const juce::File& f, int id)
+        {
+            juce::PluginDescription d;
+            d.name = f.getFileNameWithoutExtension(); d.pluginFormatName = "VST3"; d.fileOrIdentifier = f.getFullPathName(); d.uniqueId = id;
+            return d;
+        };
+        {
+            PluginManager pm;
+            pm.getKnownPluginListRW().addType(describe(good, 1));
+            pm.getKnownPluginListRW().addType(describe(gone, 2));
+            pm.getKnownPluginListRW().addToBlacklist(bad.getFullPathName());
+            pm.getKnownPluginListRW().addToBlacklist(gone.getFullPathName());
+            pm.save();
+        }
+        PluginManager pm;
+        pm.load();
+        expectEquals(pm.getSkippedPluginNames().joinIntoString(","), juce::String("Slow Licence"), "named (only what is still installed)");
+        // スキャン中にアプリごと終了した時の記録。次のスキャンの始めに除外へ入る
+        PluginManager::getDeadMansPedalFile().replaceWithText(good.getFullPathName());
+        pm.prepareFullRescan();
+        expect(pm.getKnownPluginList().getBlacklistedFiles().isEmpty(), "nothing is excluded any more");
+        expect(! PluginManager::getDeadMansPedalFile().existsAsFile(), "and nothing goes back in when the scan starts");
+        expectEquals(pm.getKnownPluginList().getNumTypes(), 1, "uninstalled plug-ins leave the list");
+        expect(pm.getSkippedPluginNames().isEmpty());
     }
 
     void testArchiveFile()
