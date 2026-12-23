@@ -216,6 +216,8 @@ target_sources(Utawave PRIVATE
     Source/UI/TimelineView_MidiEdit.cpp
     Source/UI/TimelineView_Edit.cpp
     Source/UI/TimelineView_EditOps.cpp
+    Source/UI/TimelineView_Takes.cpp
+    Source/UI/TimelineView_Fades.cpp
     Source/UI/TimelineView_Markers.cpp
     Source/UI/TimelineView_Stretch.cpp
     Source/UI/MasterPanel.cpp
@@ -516,6 +518,8 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/TimelineView_MidiEdit.cpp
         Source/UI/TimelineView_Edit.cpp
         Source/UI/TimelineView_EditOps.cpp
+        Source/UI/TimelineView_Takes.cpp
+        Source/UI/TimelineView_Fades.cpp
         Source/UI/TimelineView_Markers.cpp
         Source/UI/TimelineView_Stretch.cpp
     )
@@ -575,6 +579,8 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/FileStreamVoiceTests.cpp
         Tests/AudioWorkerPoolTests.cpp
         Tests/StreamMirrorTests.cpp
+        Tests/RealPluginStateTests.cpp
+        Tests/StreamMirrorDeviceTests.cpp
         Tests/PianoRollLaneTests.cpp
         Tests/EffectEditorTests.cpp
         Tests/TimelineDragTests.cpp
@@ -668,6 +674,9 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/KeyMatrixTests.cpp
         Tests/Flow/DragDropTests.cpp
         Tests/Flow/PluginLoadTests.cpp
+        Tests/Flow/SoakTests.cpp
+        Tests/Flow/RealPluginTests.cpp
+        Tests/Flow/AraFlowTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)

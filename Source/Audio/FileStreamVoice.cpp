@@ -42,15 +42,14 @@ void FileStreamVoice::read(juce::AudioBuffer<float>& dest, int destOffset, int n
     // いま欲しい位置を producer へ通知 (先読みの追従先)。
     wantFrom.store(startSample, std::memory_order_release);
 
-    const juce::int64 re = residentEnd.load(std::memory_order_acquire);
-    const juce::int64 rs = residentStart.load(std::memory_order_acquire);
-
     const int destCh = dest.getNumChannels();
     const int nCopy  = juce::jmin(destCh, chans);
 
-    if (startSample >= rs && startSample + num <= re)
+    // 控えの範囲を書き換えている最中なら待たずに、ファイルから直接読む
+    if (const juce::SpinLock::ScopedTryLockType sl(windowLock);
+        sl.isLocked() && startSample >= residentStart && startSample + num <= residentEnd)
     {
-        // ── リングヒット: ロックフリーにコピー (producer は [re, …) しか書かないので競合無し) ──
+        // ── リングヒット。コピーが終わるまで範囲は動かず、producer が書くのは範囲の外だけ ──
         const int idx   = (int) (startSample % capacity);
         const int first = juce::jmin(num, capacity - idx);
         for (int c = 0; c < nCopy; ++c)
@@ -78,20 +77,14 @@ int FileStreamVoice::useTimeSlice()
     const juce::int64 want = wantFrom.load(std::memory_order_acquire);
     if (want < 0 || want >= fileLen) return 20;   // 未開始 / EOF: のんびり
 
-    juce::int64 rs = residentStart.load(std::memory_order_relaxed);
-    juce::int64 re = residentEnd.load(std::memory_order_relaxed);
-
-    if (want < rs || want > re)
+    juce::int64 re = 0;
     {
-        // シーク: まず有効域を want へ畳む (consumer は acquire で見てフォールバックへ落ちる)。
-        rs = re = want;
-        residentStart.store(rs, std::memory_order_release);
-        residentEnd.store(re, std::memory_order_release);
-    }
-    else if (want > rs)
-    {
-        rs = want;                                         // 消費済みを捨てる
-        residentStart.store(rs, std::memory_order_release);
+        // 始まりと終わりは必ず一緒に変える。片方だけ変わった所を読まれると、まだ用意していない場所を
+        // 「ある」と思われて違う音が出る。ここを抜けた後は、手放した場所を読んでいる途中の read() も無い
+        const juce::SpinLock::ScopedLockType sl(windowLock);
+        if (want < residentStart || want > residentEnd) residentEnd = want;   // シーク: 空にして want から読み直す
+        residentStart = want;                                                 // 消費済みを捨てる
+        re = residentEnd;
     }
 
     const juce::int64 target = std::min<juce::int64>(want + lookahead, fileLen);
@@ -113,7 +106,10 @@ int FileStreamVoice::useTimeSlice()
             juce::FloatVectorOperations::copy(ringPtr[c], src + first, chunk - first);
     }
     re += chunk;
-    residentEnd.store(re, std::memory_order_release);      // データ書込後に公開
+    {
+        const juce::SpinLock::ScopedLockType sl(windowLock);   // データを書いた後に公開
+        residentEnd = re;
+    }
 
     return (re < target) ? 1 : 10;                         // まだ余地があれば即再呼び出し
 }

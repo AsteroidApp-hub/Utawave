@@ -17,6 +17,7 @@
 
 #include <JuceHeader.h>
 #include "TestCrash.h"
+#include "TestHome.h"
 #include <iostream>
 #include <cmath>
 #include <set>
@@ -1700,6 +1701,8 @@ struct ConsoleLogger : juce::Logger
 };
 }
 
+static int runTests();
+
 int main(int argc, char** argv)
 {
     // 別プロセスのプラグインスキャナとして起動された場合 (PluginManager::initialise 後の
@@ -1710,6 +1713,16 @@ int main(int argc, char** argv)
         if (juce::String(argv[i]).contains("utawavePluginScanner"))
             return 0;
 
+   #if JUCE_MAC
+    // 本物のプラグインで確かめる時だけは、利用者のライセンスが要るので普通のホームで動かす
+    if (getenv("UTAWAVE_ARA_PLUGIN") == nullptr && getenv("UTAWAVE_REAL_PLUGIN") == nullptr)
+        return runInTemporaryHome(argv, runTests);
+   #endif
+    return runTests();
+}
+
+static int runTests()
+{
     juce::ScopedJuceInitialiser_GUI gui;   // MessageManager / SharedResourcePointer を起動
 
     exitQuicklyWhenCrashed();

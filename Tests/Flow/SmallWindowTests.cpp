@@ -150,10 +150,12 @@ private:
         TapTempoDialog* d = nullptr;
         const auto show = [&] { open->triggerClick(); settle(); d = findInWindows<TapTempoDialog>(); expect(d != nullptr, "opens"); return d != nullptr; };
         const auto text = [&](int n) { return findPart<juce::Label>(*d, n)->getText(); };   // 0 = 説明 / 1 = BPM / 2 = 回数
+        std::vector<double> at;   // 実際に押した時刻。遅いパソコンでは、待つ時間が頼んだより長くなる
         const auto tap = [&](int times, int gapMs)
         {
-            for (int i = 0; i < times; ++i) { if (i > 0) juce::Thread::sleep(gapMs); findButton(*d, "TAP")->onClick(); }
+            for (int i = 0; i < times; ++i) { if (i > 0) juce::Thread::sleep(gapMs); at.push_back(juce::Time::getMillisecondCounterHiRes()); findButton(*d, "TAP")->onClick(); }
         };
+        const auto pressed = [&](int taps) { return 60000.0 * (taps - 1) / (at.back() - at[at.size() - (size_t) taps]); };   // 最後の taps 回の BPM
         const auto button = [&](const char* b) { findButton(*d, b)->triggerClick(); settle(); };
         const auto closed = [&] { expect(findInWindows<TapTempoDialog>() == nullptr, "closes"); };
         const auto tempo = [&] { return a.settings().initialBpm; };
@@ -164,7 +166,7 @@ private:
         tap(1, 0); expect(text(1) == "--- BPM" && text(2).endsWith("1"), "one tap is not a tempo");
         juce::Thread::sleep(400); tap(4, 400);
         const double shown = text(1).getDoubleValue();
-        expect(shown > 120.0 && shown <= 151.0, "about 150: " + text(1)); expect(text(2).endsWith("5"));
+        expect(std::abs(shown - pressed(5)) < 3.0 && shown <= 151.0, "tapped at " + juce::String(pressed(5), 1) + ": " + text(1)); expect(text(2).endsWith("5"));
         button("OK"); closed();
         expectEquals(tempo(), shown); expect(shows(a, shown), "the display follows");
         expect(a.dirty());
@@ -183,7 +185,7 @@ private:
         if (! show()) return;
         tap(12, 20); expectEquals(text(1), juce::String("300 BPM"), "too fast is limited"); expect(text(2).endsWith("8"), "the last 8 taps count");
         juce::Thread::sleep(2100); tap(1, 0); expect(text(1) == "--- BPM" && text(2).endsWith("1"), "after a rest it starts over");
-        juce::Thread::sleep(600); tap(1, 0); const double slow = text(1).getDoubleValue(); expect(slow > 80.0 && slow <= 101.0, text(1));
+        juce::Thread::sleep(600); tap(1, 0); const double slow = text(1).getDoubleValue(); expect(std::abs(slow - pressed(2)) < 3.0 && slow <= 101.0, "tapped at " + juce::String(pressed(2), 1) + ": " + text(1));
         d->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)); settle(); closed(); expectEquals(tempo(), slow, "return means OK");
 
         beginTest("tap tempo: while recording the tempo stays");

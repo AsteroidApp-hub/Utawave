@@ -16,6 +16,7 @@
 namespace peek
 {
     FLOW_EXPOSE(midiKeyboardInput,    std::unique_ptr<juce::MidiInput> MainComponent::*)
+    FLOW_EXPOSE(stepInputWanted,      std::atomic<bool> MainComponent::*)
     FLOW_EXPOSE(applyMidiInputFromPrefs, void (MainComponent::*)(bool))
     FLOW_EXPOSE(openPianoRollFor,     void (MainComponent::*)(MidiClip*, Track*))
     FLOW_EXPOSE(addMidiTrack,         void (MainComponent::*)())
@@ -337,7 +338,8 @@ struct KeyboardFlow : FlowTest
         strike({ 60 }); expectEquals((int) notesOf(*c).size(), 0);
 
         beginTest("step input: each key goes one step further, keys together make a chord");
-        ed->setStepModeForTests(true); pump(120);   // 1 秒に 20 回の処理が「渡してよい」に切り替える
+        ed->setStepModeForTests(true);
+        waitFor([&] { return FLOW_GET(a.mc, stepInputWanted).load(); });   // 1 秒に 20 回の処理が「渡してよい」に切り替える
         const double step = 0.5;                    // 1/4 音符・120 BPM
         ed->setTiming(a.settings());
         const double startStep = ed->getStepPosForTests();

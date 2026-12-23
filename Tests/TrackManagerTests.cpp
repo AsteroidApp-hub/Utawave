@@ -113,6 +113,27 @@ public:
             expectEquals(loadedNow, files.size(), "every waveform comes straight from the saved cache");
         }
 
+        // 消した録音の波形は書かない (録音するたびにファイルが大きくならない)。残っている分は次回も一瞬で揃う
+        {
+            const auto fullSize = cacheFile.getSize();
+            TrackManager tm(fmt);
+            for (auto& f : files) tm.addTrack()->addClip(f, 0.0, 1.0);
+            tm.getTrack(0)->ensureLane(1)->addClip(files[1], 0.0, 1.0, fmt, tm.getThumbnailCache());   // テイクも使っている分に入る
+            expect(waitAll(tm, 20000));
+            while (tm.getTrackCount() > 1) tm.removeTrack(1);
+            auto smaller = cacheFile.getSiblingFile("smaller.bin");
+            tm.saveThumbnailCache(smaller, dir, true);
+            juce::MemoryBlock data;
+            expect(smaller.loadFileAsData(data) && TrackManager::isThumbnailCacheDataValid(data), "valid without the removed ones");
+            expectWithinAbsoluteError((double) data.getSize(), (double) fullSize * 2 / files.size(), 200.0, "only the two files in use are written");
+
+            TrackManager again(fmt);
+            again.loadThumbnailCache(smaller, dir);
+            for (int i : { 0, 1 }) expect(again.addTrack()->addClip(files[i], 0.0, 1.0)->getThumbnail().isFullyLoaded(), "still instant");
+            expect(! again.addTrack()->addClip(files[5], 0.0, 1.0)->getThumbnail().isFullyLoaded(), "the removed one is not kept");
+            expect(waitAll(again, 20000));
+        }
+
         // 壊れたキャッシュは使わない (見出しの波形の数を巨大な値に壊すと、JUCE はそれを信じて確保する)
         {
             juce::MemoryBlock good;

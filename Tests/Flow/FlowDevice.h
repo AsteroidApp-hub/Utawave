@@ -63,6 +63,7 @@ public:
     // ── 機器側から呼ぶ ──
     struct Block { juce::int64 index; double pos; int num; double sampleRate; };
     void addBlock(const Block& b) { const juce::ScopedLock sl(lock); blocks.push_back(b); }
+    void forgetBlocks() { const juce::ScopedLock sl(lock); std::vector<Block>().swap(blocks); }
     void addOutputPeak(float p) { if (p > outPeak.load()) outPeak = p; }
 
 private:

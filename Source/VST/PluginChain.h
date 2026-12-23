@@ -57,6 +57,7 @@ public:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         bool         bypassed { false };
         juce::String lastState;
+        bool         knobsWaiting { false };   // 動かしたつまみが、まだ音の処理側へ届いていない
     };
     Held take(int index);
     void put(int slotIdx, Held held);   // held.plugin が空なら何もしない
@@ -156,7 +157,14 @@ private:
         if (details.latencyChanged)
             triggerAsyncUpdate();
     }
-    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override
+    {
+        // 音の処理の中からの知らせ (メーターなど) は、プラグイン自身が出した値なので届ける必要がない
+        if (processingThread.load() != juce::Thread::getCurrentThreadId()) ++knobChanges;
+    }
+    std::atomic<juce::uint32> knobChanges { 0 };              // つまみの値が変わった回数 (どのスレッドからでも)
+    std::atomic<juce::Thread::ThreadID> processingThread { nullptr };
+    std::atomic<juce::uint32> lastProcessed { 0 };            // 最後に音を処理した時刻 (ミリ秒)
     void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override
     {
         userGesture.store(true, std::memory_order_relaxed);   // どのスレッドから来てもよい
@@ -190,6 +198,8 @@ private:
         bool         stateFailed { false };        // 最後の readState が失敗した
         bool         audioTold { false }, stateTold { false }, seenTrouble { false };   // 知らせ済み (メッセージスレッド)
         juce::String lastState;                    // 最後に受け取れた設定 (メッセージスレッド)
+        juce::AudioBuffer<float> wide;             // 2ch より多く要るプラグインに渡すバッファ (準備の時に確保)
+        std::atomic<juce::uint32> seenKnobs { 0 }; // 最後に音を処理した時の knobChanges
 
         bool usable() const noexcept { return plugin != nullptr && trouble == Trouble::none; }
     };
@@ -200,6 +210,7 @@ private:
     // setOfflineRenderMode の両方がこれを使い、順序がドリフトしないようにする。
     static void prepareSlot(Slot* s, double sampleRate, int blockSize);
     static void setTrouble(Slot& s, Slot::Trouble t) noexcept;
+    void deliverKnobs(Slot& slot);
     // 挿す前の準備 (chainLock の外で行う)
     std::unique_ptr<Slot> makeSlot(std::unique_ptr<juce::AudioPluginInstance> plugin);
 

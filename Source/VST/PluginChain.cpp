@@ -40,18 +40,41 @@ PluginChain::~PluginChain()
     releaseResources();
 }
 
+// 入出力を 2ch に合わせる。サイドチェインなどの余分な入力は切る (切らないと、メイン以外のバッファを期待して
+// 落ちるプラグインがある。bx_console 等)。音源の 2 番目以降の出力は切らない — 切った出力にも書き込んで
+// 落ちる音源がある (HALion Sonic / Groove Agent SE)。広いバッファを渡し、メインの 2ch だけを使う
+static void setTwoChannels(juce::AudioPluginInstance& p, double sampleRate, int blockSize)
+{
+    if (! p.getPluginDescription().isInstrument)
+    {
+        p.disableNonMainBuses();
+        p.setPlayConfigDetails(2, 2, sampleRate, blockSize);
+        return;
+    }
+    auto layout = p.getBusesLayout();
+    for (int i = 1; i < layout.inputBuses.size(); ++i) layout.inputBuses.getReference(i) = juce::AudioChannelSet::disabled();
+    if (layout != p.getBusesLayout()) p.setBusesLayout(layout);
+    for (const bool isInput : { true, false })
+        if (p.getBusCount(isInput) > 0 && p.getChannelCountOfBus(isInput, 0) != 2)
+            p.setChannelLayoutOfBus(isInput, 0, juce::AudioChannelSet::stereo());
+    p.setRateAndBufferSizeDetails(sampleRate, blockSize);
+}
+
 // 1 つ分の準備。createPluginInstance の中で既に準備されていることがあるので、先に解放してから
-// 準備し直す (Nectar 4 等で必須)。サイドチェイン等の余分なバスは切ってから 2ch に固定する
-// (切らないと、メイン以外のバッファを期待して落ちるプラグインがある。bx_console 等)
+// 準備し直す (Nectar 4 等で必須)
 static bool preparePlugin(juce::AudioPluginInstance& p, double sampleRate, int blockSize, bool alsoPrepare)
 {
     PluginGuard::call([&] { p.releaseResources(); });
     return PluginGuard::call([&]
     {
-        p.disableNonMainBuses();
-        p.setPlayConfigDetails(2, 2, sampleRate, blockSize);
+        setTwoChannels(p, sampleRate, blockSize);
         if (alsoPrepare) p.prepareToPlay(sampleRate, blockSize);
     });
+}
+
+static int channelsNeeded(const juce::AudioProcessor& p)
+{
+    return juce::jmax(2, p.getTotalNumInputChannels(), p.getTotalNumOutputChannels());
 }
 
 void PluginChain::setTrouble(Slot& s, Slot::Trouble t) noexcept
@@ -70,6 +93,8 @@ std::unique_ptr<PluginChain::Slot> PluginChain::makeSlot(std::unique_ptr<juce::A
         setTrouble(*slot, Slot::Trouble::prepare);
     plugin->addListener(this);   // レイテンシ変更 (latencyChanged) を購読
     if (auto* b = dynamic_cast<BuiltInEffect*>(plugin.get())) slot->seenEdits = b->getEditCount();
+    slot->seenKnobs = knobChanges.load();
+    if (const int ch = channelsNeeded(*plugin); ch > 2 && ready) slot->wide.setSize(ch, pbs);
     slot->plugin = std::move(plugin);
     return slot;
 }
@@ -116,7 +141,11 @@ PluginChain::Held PluginChain::take(int index)
 {
     Held h;
     h.bypassed = isBypassed(index);
-    if (index >= 0 && index < slots.size()) h.lastState = slots[index]->lastState;
+    if (index >= 0 && index < slots.size())
+    {
+        h.lastState    = slots[index]->lastState;
+        h.knobsWaiting = slots[index]->seenKnobs.load() != knobChanges.load();
+    }
     h.plugin = extractPlugin(index);
     return h;
 }
@@ -126,6 +155,7 @@ void PluginChain::put(int slotIdx, Held held)
     if (held.plugin == nullptr) return;
     insertPluginAt(slotIdx, std::move(held.plugin));
     rememberState(slotIdx, held.lastState);
+    if (held.knobsWaiting && slotIdx >= 0 && slotIdx < slots.size()) slots[slotIdx]->seenKnobs = knobChanges.load() - 1;
     if (! held.bypassed) return;
     setBypassed(slotIdx, true);
     if (onChainChanged) onChainChanged();   // 挿した時の知らせはバイパスの前なので、表示をもう一度合わせる
@@ -154,9 +184,37 @@ PluginChain::Failures PluginChain::takeFailures()
     return out;
 }
 
+// 動かしたつまみの値がプラグインの中まで届くのは、次に音を処理する時。バイパス中や、停止中に音を通さない
+// 場所 (マスター・フォルダ・ミュートしたトラック) では届かないまま残り、保存しても古い値になる。
+// 届いていない時だけ、無音を 1 ブロック通して届ける
+void PluginChain::deliverKnobs(Slot& slot)
+{
+    auto waiting = [&] { return slot.seenKnobs.load() != knobChanges.load(); };
+    // 鳴っている途中なら、次のブロックですぐ届く。余分なブロックを挟むと音が途切れるので少し待つ
+    const bool playing = ! slot.bypassed && juce::Time::getMillisecondCounter() - lastProcessed.load() < 200;
+    for (int i = 0; playing && i < 10 && waiting(); ++i) juce::Thread::sleep(5);
+
+    const juce::ScopedLock sl(chainLock);
+    if (! waiting() || ! slot.usable()) return;
+    auto& p = *slot.plugin;
+    const auto [sr, bs] = getPrepared();
+    const bool ready = sr > 0.0 && bs > 0;
+    if (! ready && ! preparePlugin(p, 48000.0, 512, true)) return;
+    const auto now = knobChanges.load();
+    juce::AudioBuffer<float> silence(channelsNeeded(p), ready ? bs : 512);
+    silence.clear();
+    juce::MidiBuffer noMidi;
+    p.setPlayHead(nullptr);   // 再生位置は音の処理のスレッドが書き換えるので、ここでは読ませない
+    processingThread = juce::Thread::getCurrentThreadId();
+    if (PluginGuard::call([&] { p.processBlock(silence, noMidi); })) slot.seenKnobs = now;
+    processingThread = nullptr;
+    if (! ready) PluginGuard::call([&] { p.releaseResources(); });
+}
+
 juce::String PluginChain::readState(int index)
 {
     if (index < 0 || index >= slots.size() || slots[index]->plugin == nullptr) return {};
+    deliverKnobs(*slots[index]);
     auto* plugin = slots[index]->plugin.get();
     juce::MemoryBlock block;
     const bool ok = PluginGuard::call([&] { plugin->getStateInformation(block); });
@@ -365,6 +423,7 @@ void PluginChain::prepareSlot(Slot* s, double sampleRate, int blockSize)
 {
     if (s == nullptr || s->plugin == nullptr || s->trouble == Slot::Trouble::process) return;
     setTrouble(*s, preparePlugin(*s->plugin, sampleRate, blockSize, true) ? Slot::Trouble::none : Slot::Trouble::prepare);
+    if (const int ch = channelsNeeded(*s->plugin); ch > 2) s->wide.setSize(ch, blockSize);
 }
 
 void PluginChain::prepareToPlay(double sampleRate, int blockSize)
@@ -405,6 +464,7 @@ void PluginChain::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
 {
     const juce::ScopedLock sl(chainLock);
     if (slots.isEmpty()) return;
+    lastProcessed = juce::Time::getMillisecondCounter();
 
     for (auto* s : slots)
     {
@@ -414,30 +474,34 @@ void PluginChain::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
         // 毎ブロック設定するのは再生中にプラグインが追加されても確実に行き渡らせるため。
         s->plugin->setPlayHead(playHead);
 
-        // プラグインが要求するチャンネル数を確認 (disableNonMainBuses + setPlayConfigDetails で
-        // 通常は 2ch だが、念のため安全策として最大値で確保)
-        const int needed = juce::jmax(2, s->plugin->getTotalNumInputChannels(),
-                                          s->plugin->getTotalNumOutputChannels());
-        if (buffer.getNumChannels() < needed)
+        // 2ch より多く要るもの (出力の多い音源など) には専用の広いバッファを渡し、先頭の 2ch だけを戻す
+        const int n = buffer.getNumSamples();
+        auto* io = &buffer;
+        if (const int needed = channelsNeeded(*s->plugin); needed > buffer.getNumChannels())
         {
-            // ※ audio thread での setSize はアロケーションが起きうる。
-            //   通常 needed == 2 で発生しない想定だが、保険として残す。
-            const int oldCh = buffer.getNumChannels();
-            buffer.setSize(needed, buffer.getNumSamples(), true, false, true);
-            for (int c = oldCh; c < needed; ++c)
-                buffer.clear(c, 0, buffer.getNumSamples());
+            io = &s->wide;
+            io->setSize(needed, n, false, false, true);   // 準備の時に確保してあるので、ここでは確保しない
+            for (int ch = 0; ch < needed; ++ch)
+                if (ch < buffer.getNumChannels()) io->copyFrom(ch, 0, buffer, ch, 0, n);
+                else                              io->clear(ch, 0, n);
         }
-        if (! PluginGuard::call([&] { s->plugin->processBlock(buffer, midi); }))
+        const auto knobs = knobChanges.load();
+        processingThread = juce::Thread::getCurrentThreadId();
+        const bool ok = PluginGuard::call([&] { s->plugin->processBlock(*io, midi); });
+        processingThread = nullptr;
+        s->seenKnobs = knobs;
+        if (! ok)
         {
             // 途中まで書かれた音は使わない。次のブロックからは、このプラグインを飛ばす
             buffer.clear();
             setTrouble(*s, Slot::Trouble::process);
             continue;
         }
+        if (io != &buffer)
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch) buffer.copyFrom(ch, 0, *io, ch, 0, n);
 
         // 出力ガード: プラグインが内部再構成中 (UI のモード切替等) に吐く未初期化バッファ由来の
         // 巨大値 / NaN / Inf を修復し、爆音の出力直行と後段の状態汚染を防ぐ。正常時は検出のみ。
-        const int n = buffer.getNumSamples();
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
             float* d = buffer.getWritePointer(ch);

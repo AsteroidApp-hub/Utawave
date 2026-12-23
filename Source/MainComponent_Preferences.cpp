@@ -320,6 +320,10 @@ void MainComponent::showPreferences()
 // 開始に失敗した場合は設定を OFF に戻さない (デバイスを繋ぎ直して再起動すれば復帰する)
 void MainComponent::applyStreamMirrorFromPrefs(bool showErrors)
 {
+    // 配信中に黙って止まったままにならないように知らせる。作業を止めない所に出す
+    streamMirror.onLost    = [this] { statusBar.setMessage(tr(u8"配信ミラー出力の機器が止まりました。つなぎ直すと自動で再開します"), 15000); };
+    streamMirror.onResumed = [this] { statusBar.setMessage(tr(u8"配信ミラー出力を再開しました"), 5000); };
+
     // 出力先が未選択の間は開始しない (「既定の出力デバイス」廃止後の未選択状態。エラーにはしない
     // — 旧設定の「既定」(空) が残っているユーザーも起動時に黙って停止し、設定画面で選び直させる)
     if (!appPrefs.streamMirrorEnabled || appPrefs.streamMirrorDevice.isEmpty())

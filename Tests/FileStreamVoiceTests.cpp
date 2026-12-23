@@ -131,6 +131,54 @@ public:
             file.deleteFile();
         }
 
+        // 手前へ戻ったすぐ後に、先読み側が控えの範囲を書き換えている途中で読んでも、違う場所の音が出ない
+        beginTest("jumping back while the ring is being moved never gives sound from another place");
+        {
+            constexpr int kFile = 200000, kBlock = 64;
+            // 値 = ファイルの何サンプル目か。読んだ場所がすぐ分かる
+            struct Counting : juce::AudioFormatReader
+            {
+                Counting() : juce::AudioFormatReader(nullptr, "counting")
+                { sampleRate = 48000.0; bitsPerSample = 32; usesFloatingPointData = true; lengthInSamples = kFile; numChannels = 1; }
+                bool readSamples(int* const* dest, int n, int offset, juce::int64 start, int num) override
+                {
+                    for (int c = 0; c < n; ++c)
+                        if (dest[c] != nullptr)
+                            for (int i = 0; i < num; ++i) reinterpret_cast<float*>(dest[c])[offset + i] = start + i < kFile ? (float) (start + i) : 0.0f;
+                    return true;
+                }
+            };
+            juce::OwnedArray<juce::TimeSliceThread> threads;
+            juce::OwnedArray<FileStreamVoice> voices;
+            for (int i = 0; i < 6; ++i) threads.add(new juce::TimeSliceThread("ring " + juce::String(i)))->startThread();
+            for (int i = 0; i < 240; ++i)
+                voices.add(new FileStreamVoice(std::make_unique<Counting>(), std::make_unique<Counting>(), *threads[i % threads.size()], 1 << 16, 1 << 15));
+            juce::Random r(5);
+            std::vector<int> at((size_t) voices.size(), 100000);
+            juce::AudioBuffer<float> b(1, kBlock);
+            int bad = 0; juce::int64 hits = 0; juce::String first;
+            const auto until = juce::Time::getMillisecondCounter() + 2500;
+            while (juce::Time::getMillisecondCounter() < until)
+                for (int v = 0; v < voices.size(); ++v)
+                {
+                    int& pos = at[(size_t) v];
+                    pos = r.nextInt(6) == 0 ? 40000 + r.nextInt(80000) : pos + kBlock;
+                    voices[v]->read(b, 0, kBlock, pos);
+                    for (int i = 0; i < kBlock; ++i)
+                        if (b.getSample(0, i) != (float) (pos + i))
+                        {
+                            if (bad++ == 0) first = "asked for " + juce::String(pos + i) + ", got " + juce::String(b.getSample(0, i), 0);
+                            break;
+                        }
+                }
+            for (auto* v : voices) hits += v->getRingHits();
+            logMessage("  ring hits " + juce::String(hits));
+            expect(hits > 1000, "the ring is used");
+            expect(bad == 0, juce::String(bad) + " wrong blocks, first: " + first);
+            voices.clear();
+            threads.clear();
+        }
+
         beginTest("Mono file matches direct reader");
         {
             const juce::int64 n = 40000;

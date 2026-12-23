@@ -4,6 +4,7 @@
 #include "TrackManager.h"
 #include "../Localisation.h"
 #include <algorithm>
+#include <set>
 
 TrackManager::TrackManager(juce::AudioFormatManager& fmt)
     : formatManager(fmt)
@@ -25,6 +26,36 @@ TrackManager::TrackManager(juce::AudioFormatManager& fmt)
 TrackManager::~TrackManager()
 {
     AudioClip::unregisterThumbnailShards(thumbnailCache);
+}
+
+juce::MemoryBlock TrackManager::usedThumbnailData()
+{
+    std::set<juce::String> files;
+    forEachAudioClip([&](AudioClip& c) { files.insert(c.getFile().getFullPathName()); return true; });
+    std::set<juce::int64> used;
+    for (auto& f : files) used.insert(contentHashForFile(juce::File(f)));
+
+    juce::MemoryBlock all;
+    { juce::MemoryOutputStream out(all, false); thumbnailCache.writeToStream(out); }
+    // 形式は isThumbnailCacheDataValid を参照: 見出し(4) 件数(4) { hash(8) 長さ(8) 波形データ }
+    juce::MemoryInputStream in(all, false);
+    juce::MemoryOutputStream kept;
+    const int magic = in.readInt(), count = in.readInt();
+    int n = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto start = in.getPosition();
+        const auto hash = in.readInt64(), length = in.readInt64();
+        in.skipNextBytes(length);
+        if (used.count(hash) == 0) continue;
+        kept.write(static_cast<const char*>(all.getData()) + start, (size_t) (in.getPosition() - start));
+        ++n;
+    }
+    juce::MemoryOutputStream out;
+    out.preallocate(kept.getDataSize() + 8);
+    out.writeInt(magic); out.writeInt(n);
+    out.write(kept.getData(), kept.getDataSize());
+    return out.getMemoryBlock();
 }
 
 // 新しいトラックを入れる位置。insertAfter の直後 (範囲外は末尾)。フォルダの子の間には割り込ませず、

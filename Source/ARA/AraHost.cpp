@@ -54,9 +54,13 @@ public:
 
     bool renderBlockOffline(AudioBuffer<float>& out, int numSamples, AudioPlayHead* playHead) override
     {
+        // 鳴らすクリップが 1 つも無い (全部バイパス中 / 音声が見つからない) 時は呼ばない。
+        // Melodyne はこの状態で書き出しの処理を頼まれると、戻ってこなくなる
+        if (clipsToPlay.load() == 0) return true;
         const SpinLock::ScopedLockType l(lock);
         return renderLocked(out, numSamples, playHead);
     }
+    void setClipsToPlay(int n) noexcept { clipsToPlay.store(n); }
 
     void setOfflineRenderMode(bool offline, double sampleRate, int maxBlockSize) override
     {
@@ -168,6 +172,7 @@ private:
     std::atomic<bool> failed { false };
     bool   told        { false };
     std::atomic<int> latency { 0 };
+    std::atomic<int> clipsToPlay { 0 };
 };
 
 //==============================================================================
@@ -952,6 +957,9 @@ struct AraHost::Impl
 
         // 生成直後は停止状態で作るので、変更の有無に関わらず再開させる (停止中でなければ何もしない)
         juce::ignoreUnused(deactivated);
+        int playing = 0;
+        for (auto& [c, re] : ta.regions) playing += re->inPlayback ? 1 : 0;
+        ta.renderer->setClipsToPlay(playing);
         ta.renderer->reactivate();
     }
 

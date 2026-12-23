@@ -16,11 +16,11 @@
       - 通常の順次再生は audio スレッドのディスク I/O がゼロになる (先読みヒット)
       - ミス時も「今までと同じ同期読み」= プチノイズ無し・出力は常にビット正確
 
-    スレッドモデル (SPSC):
-      - producer = bg スレッド (useTimeSlice): ring へ書き込み、residentStart/End を release 公開
-      - consumer = audio スレッド (read): residentStart/End を acquire 読み、wantFrom を release 公開
-    producer は consumer が読む領域 [wantFrom, wantFrom+block) のスロットを書かない (lookahead < capacity
-    を保証し、再利用は capacity 先のスロットだけ) ため、ロック無しで安全。所有 reader は bg 専用、
+    スレッドモデル (書く側 1 つ・読む側 1 つ):
+      - producer = bg スレッド (useTimeSlice): ring へ書き込み、控えの範囲 [residentStart, residentEnd) を動かす
+      - consumer = audio スレッド (read): 範囲の中ならコピーし、wantFrom (いま欲しい位置) を知らせる
+    範囲は windowLock の下でだけ読み書きする。audio 側は取れなければ待たずにフォールバックするので止まらない。
+    ring へ書くのはロックの外だが、書く場所は必ず範囲の外 (lookahead + 1 回分 < capacity)。所有 reader は bg 専用、
     フォールバック reader は audio 専用 (互いに別インスタンス) なので reader の seek 競合も無い。
 */
 class FileStreamVoice : private juce::TimeSliceClient
@@ -69,9 +69,9 @@ private:
     juce::AudioBuffer<float> fillTmp;   // bg の read 用一時 (chans × fillChunk)
     static constexpr int kFillChunk = 1 << 14;  // 16384
 
-    // SPSC で共有する位置 (file sample 単位)。
-    std::atomic<juce::int64> residentStart { 0 };  // producer 公開: リング有効域の先頭
-    std::atomic<juce::int64> residentEnd   { 0 };  // producer 公開: リング有効域の末尾 (排他)
+    // リングに入っている範囲 (file sample 単位・windowLock の下でだけ触る)
+    juce::SpinLock windowLock;
+    juce::int64    residentStart { 0 }, residentEnd { 0 };
     std::atomic<juce::int64> wantFrom      { -1 }; // consumer 公開: いま欲しい先頭位置
 
     std::atomic<juce::int64> ringHits  { 0 };

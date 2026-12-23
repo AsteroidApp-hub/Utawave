@@ -114,6 +114,96 @@ public:
     { m.append("half", 4); check(inState); m.replaceAll(state.toRawUTF8(), state.getNumBytesAsUTF8()); }
 };
 
+// 画面側のつまみと、音の処理側の値を別に持つプラグイン (VST3 の多くがこの作り)。
+// つまみの値は processBlock で初めて音の処理側へ届き、保存されるのは音の処理側の値
+class SplitFakePlugin : public ChainFakePluginBase
+{
+public:
+    SplitFakePlugin()
+    {
+        addHostedParameter(std::make_unique<Knob>());
+        addHostedParameter(std::make_unique<Knob>());
+    }
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        ++blocks; prepared = lastPrepared; samples = b.getNumSamples();
+        if (failing) throw std::runtime_error("no");
+        inside = getParameters()[0]->getValue();
+        if (meter) getParameters()[1]->setValueNotifyingHost(blocks % 2 == 0 ? 0.2f : 0.8f);
+        b.applyGain(0.5f);
+    }
+    void prepareToPlay(double, int) override { lastPrepared = true; }
+    void releaseResources() override         { lastPrepared = false; }
+    void getStateInformation(juce::MemoryBlock& m) override { m.replaceAll(&inside, sizeof(inside)); }
+    void turn(float v) { getParameters()[0]->setValueNotifyingHost(v); }
+    static float saved(PluginChain& c, int slot = 0)
+    {
+        juce::MemoryBlock m; float v = -1.0f;
+        if (m.fromBase64Encoding(c.readState(slot)) && m.getSize() == sizeof(v)) m.copyTo(&v, 0, sizeof(v));
+        return v;
+    }
+    int blocks { 0 }, samples { 0 };
+    bool prepared { false }, lastPrepared { false }, meter { false }, failing { false };
+    float inside { 0.0f };
+
+private:
+    struct Knob : juce::AudioPluginInstance::HostedParameter
+    {
+        std::atomic<float> v { 0.0f };
+        float getValue() const override { return v; }
+        void setValue(float x) override { v = x; }
+        float getDefaultValue() const override { return 0.0f; }
+        juce::String getName(int) const override { return "Knob"; }
+        juce::String getLabel() const override { return {}; }
+        float getValueForText(const juce::String&) const override { return 0.0f; }
+        juce::String getParameterID() const override { return "knob"; }
+    };
+};
+
+// 出力の多い音源。2 番目以降の出力を切られても、すべての出力へ書き込む (切られていれば本物は落ちる)
+class ManyOutputsFakePlugin : public juce::AudioPluginInstance
+{
+public:
+    explicit ManyOutputsFakePlugin(bool instrumentIn, int outs) : juce::AudioPluginInstance(buses(outs)), instrument(instrumentIn) {}
+    static BusesProperties buses(int outs)
+    {
+        BusesProperties b;
+        b.addBus(true, "In", juce::AudioChannelSet::stereo(), true);
+        b.addBus(true, "Side", juce::AudioChannelSet::stereo(), true);
+        for (int i = 0; i < outs; ++i) b.addBus(false, "Out" + juce::String(i), juce::AudioChannelSet::stereo(), true);
+        return b;
+    }
+    bool isBusesLayoutSupported(const BusesLayout&) const override { return true; }
+    const juce::String getName() const override { return "Many"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        channels = b.getNumChannels(); data = b.getReadPointer(0);
+        sideIn = getChannelCountOfBus(true, 1); auxOut = getChannelCountOfBus(false, 1);
+        for (int ch = 0; ch < channels; ++ch)
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample(ch, i, b.getSample(ch, i) + (float) (ch + 1) * 0.1f);
+    }
+    using juce::AudioProcessor::processBlock;
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {}
+    void setStateInformation(const void*, int) override {}
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = getName(); d.isInstrument = instrument; }
+
+    const bool instrument;
+    int channels { 0 }, sideIn { -1 }, auxOut { -1 };
+    const float* data { nullptr };
+};
+
 class PluginChainTests : public juce::UnitTest
 {
 public:
@@ -152,6 +242,8 @@ public:
         testBypassSkipsProcessing();
         testThrowWhileProcessing();
         testThrowWhilePreparing();
+        testManyOutputs();
+        testKnobsReachTheSavedState();
         testThrowWhileSaving();
         testTroubleTravelsWithUndo();
     }
@@ -217,6 +309,123 @@ private:
             chain.insertPluginAt(0, std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inRelease)); expectEquals(levelAfter(chain), 0.5f);
             auto out = chain.extractPlugin(0); expect(out != nullptr); chain.addPlugin(std::move(out)); chain.removePlugin(0);
             chain.addPlugin(std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inRelease));
+        }
+    }
+
+    void testManyOutputs()
+    {
+        for (const bool instrument : { true, false })
+            for (const int outs : { 2, 16 })
+                for (const bool preparedFirst : { true, false })
+                {
+                    beginTest(juce::String(instrument ? "an instrument" : "an effect") + " with " + juce::String(outs) + " stereo outputs, " + (preparedFirst ? "added while ready" : "prepared later"));
+                    PluginChain c;
+                    if (preparedFirst) c.prepareToPlay(48000.0, 128);
+                    auto p = std::make_unique<ManyOutputsFakePlugin>(instrument, outs);
+                    auto* raw = p.get();
+                    c.insertPluginAt(0, std::move(p));
+                    c.insertPluginAt(1, std::make_unique<ChainFakePluginBase>());
+                    if (! preparedFirst) c.prepareToPlay(48000.0, 128);
+                    juce::AudioBuffer<float> b(2, 128); juce::MidiBuffer m;
+                    const float* before = nullptr;
+                    for (const int n : { 128, 37, 128 })
+                    {
+                        b.setSize(2, n, false, true, true); b.clear(); b.setSample(1, 5, 0.25f);
+                        c.processBlock(b, m);
+                        expectEquals(b.getNumChannels(), 2, "the caller's buffer keeps two channels");
+                        expectWithinAbsoluteError(b.getSample(0, n - 1), 0.1f, 1.0e-6f);
+                        expectWithinAbsoluteError(b.getSample(1, 5), 0.45f, 1.0e-6f, "the input goes in and the main output comes back");
+                        expect(before == nullptr || ! instrument || raw->data == before, "no new buffer while playing");
+                        before = raw->data;
+                    }
+                    expectEquals(raw->sideIn, 0, "side inputs are off");
+                    expectEquals(raw->auxOut, instrument ? 2 : 0, "extra outputs stay on only for instruments");
+                    expectEquals(raw->channels, instrument ? outs * 2 : 2);
+                }
+    }
+
+    void testKnobsReachTheSavedState()
+    {
+        auto put = [](PluginChain& c, int slot) { auto p = std::make_unique<SplitFakePlugin>(); auto* raw = p.get(); c.insertPluginAt(slot, std::move(p)); return raw; };
+        auto play = [](PluginChain& c, int n) { juce::AudioBuffer<float> b(2, 256); juce::MidiBuffer m; for (int i = 0; i < n; ++i) { b.clear(); c.processBlock(b, m); } };
+
+        beginTest("a knob turned while no sound is processed is saved");
+        for (const bool ready : { true, false })
+            for (const bool bypassed : { false, true })
+            {
+                PluginChain c;
+                if (ready) c.prepareToPlay(44100.0, 256);
+                auto* p = put(c, 0);
+                c.setBypassed(0, bypassed);
+                expectEquals(SplitFakePlugin::saved(c), 0.0f);
+                expectEquals(p->blocks, 0, "nothing was turned, so nothing is processed");
+                p->turn(0.7f);
+                expectEquals(SplitFakePlugin::saved(c), 0.7f);
+                expectEquals(p->blocks, 1);
+                expect(p->prepared, "prepared before it is processed");
+                expectEquals(p->samples, ready ? 256 : 512);
+                expect(p->lastPrepared == ready, "left as it was");
+                expect(c.isBypassed(0) == bypassed);
+                SplitFakePlugin::saved(c);
+                expectEquals(p->blocks, 1, "only once per change");
+            }
+
+        beginTest("no extra block for a knob that was already heard");
+        {
+            PluginChain c; c.prepareToPlay(44100.0, 256);
+            auto* p = put(c, 0); auto* q = put(c, 1);
+            c.setBypassed(1, true);
+            p->turn(0.4f); q->turn(0.6f);
+            play(c, 3);
+            expectEquals(SplitFakePlugin::saved(c, 0), 0.4f);
+            expectEquals(p->blocks, 3);
+            expectEquals(SplitFakePlugin::saved(c, 1), 0.6f, "the bypassed one was not heard");
+            expectEquals(q->blocks, 1);
+        }
+
+        beginTest("a meter that moves while playing does not count as a knob");
+        {
+            PluginChain c; c.prepareToPlay(44100.0, 256);
+            auto* p = put(c, 0); p->meter = true;
+            play(c, 4);
+            SplitFakePlugin::saved(c); SplitFakePlugin::saved(c);
+            expectEquals(p->blocks, 4);
+        }
+
+        beginTest("while playing on another thread, saving waits for the next block instead of adding one");
+        {
+            PluginChain c; c.prepareToPlay(44100.0, 256);
+            auto* p = put(c, 0);
+            std::atomic<bool> stop { false }; std::atomic<int> played { 0 };
+            std::thread t([&] { while (! stop) { play(c, 1); ++played; std::this_thread::sleep_for(std::chrono::milliseconds(1)); } });
+            while (played.load() == 0) std::this_thread::yield();
+            int wrong = 0;
+            for (int i = 1; i <= 40; ++i) { const float v = (float) i / 50.0f; p->turn(v); wrong += juce::exactlyEqual(SplitFakePlugin::saved(c), v) ? 0 : 1; }
+            stop = true; t.join();
+            expectEquals(wrong, 0);
+            expect(p->blocks - played.load() <= 2, "extra blocks " + juce::String(p->blocks - played.load()));
+        }
+
+        beginTest("a plugin that throws while the knob is delivered still saves what it has");
+        {
+            PluginChain c; c.prepareToPlay(44100.0, 256);
+            auto* p = put(c, 0);
+            p->turn(0.3f); play(c, 1);
+            p->failing = true; p->turn(0.9f);
+            expectEquals(SplitFakePlugin::saved(c), 0.3f);
+            expect(! c.isFailed(0), "saving does not stop the plugin");
+            p->failing = false;
+            expectEquals(SplitFakePlugin::saved(c), 0.9f, "tried again at the next save");
+        }
+
+        beginTest("a knob turned just before the plugin moves to another track is saved there");
+        {
+            PluginChain c, d; c.prepareToPlay(44100.0, 256); d.prepareToPlay(44100.0, 256);
+            auto* p = put(c, 0);
+            for (int i = 0; i < 3; ++i) put(d, 1 + i)->turn(0.1f);
+            p->turn(0.55f);
+            d.put(0, c.take(0));
+            expectEquals(SplitFakePlugin::saved(d), 0.55f);
         }
     }
 

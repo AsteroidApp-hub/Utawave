@@ -304,14 +304,14 @@ public:
     }
     void expectNear(double a, double b, const juce::String& what) { expectWithinAbsoluteError(a, b, 1.0e-6, what); }
 
-    juce::File dir, fileA, fileB, shortFile;
+    juce::File dir, fileA, fileB, shortFile, waveFile;
 
-    juce::File makeWav(const juce::String& name, double secs, float base, float slope, double sr = 48000.0)
+    juce::File makeWav(const juce::String& name, double secs, float base, float slope, double sr = 48000.0, double hz = 0.0)
     {
         auto f = dir.getChildFile(name + ".wav");
         const int n = (int) (secs * sr);
         juce::AudioBuffer<float> b(1, n);
-        for (int i = 0; i < n; ++i) b.setSample(0, i, base + slope * (float) ((double) i / sr));
+        for (int i = 0; i < n; ++i) b.setSample(0, i, base + slope * (float) ((double) i / sr) + (hz > 0.0 ? 0.4f * (float) std::sin(juce::MathConstants<double>::twoPi * hz * i / sr) : 0.0f));
         std::unique_ptr<juce::OutputStream> os = f.createOutputStream();
         auto w = juce::WavAudioFormat().createWriterFor(os, juce::AudioFormatWriterOptions{}
             .withSampleRate(sr).withNumChannels(1).withBitsPerSample(32)
@@ -328,6 +328,7 @@ public:
         fileA = makeWav("A", 20.0, 0.10f, 0.010f);
         fileB = makeWav("B", 20.0, -0.15f, -0.010f);
         shortFile = makeWav("Short", 2.0, 0.3f, 0.0f);
+        waveFile  = makeWav("Wave", 20.0, 0.0f, 0.0f, 48000.0, 97.0);
 
         testCopyWholeClips();
         testPasteOverExisting();
@@ -349,6 +350,7 @@ public:
         testCrossfadeChain();
         testDragCrossfade();
         testRandomEdits();
+        testTakesAndFadesEverywhere();
 
         dir.deleteRecursively();
     }
@@ -1041,6 +1043,121 @@ public:
         // UTAWAVE_EDIT_SEEDS="開始,個数" で試す組を変えられる
         const auto seeds = juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("UTAWAVE_EDIT_SEEDS", "1,12"), ",", "");
         for (int i = 0; i < seeds[1].getIntValue(); ++i) randomRun(seeds[0].getIntValue() + i);
+    }
+
+    // テイク採用とクロスフェード / フェードのキーを、でたらめな並び・範囲・選び方で動かす。
+    // UTAWAVE_RANGE_SEEDS="開始,個数"、UTAWAVE_RANGE_TRACE=ファイル で結果を全部書き出す
+    // (処理を整理する時は、前と後のファイルが完全に同じになることを確かめる)
+    void testTakesAndFadesEverywhere()
+    {
+        beginTest("takes, crossfades and fades on any arrangement stay inside their files and can be undone");
+        const auto seeds = juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("UTAWAVE_RANGE_SEEDS", "1,60"), ",", "");
+        juce::String trace;
+        for (int i = 0; i < seeds[1].getIntValue(); ++i) rangeRun(seeds[0].getIntValue() + i, trace);
+        const auto out = juce::SystemStats::getEnvironmentVariable("UTAWAVE_RANGE_TRACE", {});
+        if (out.isNotEmpty()) juce::File(out).replaceWithText(trace);
+    }
+    static juce::String everything(const Lane& lane)
+    {
+        juce::String s;
+        auto n = [] (double v) { return juce::String(v, 12) + " "; };
+        for (auto& c : lane.clips)
+        {
+            s << "  " << c->getFile().getFileNameWithoutExtension() << " " << c->getName() << " " << n(c->getStartPosition())
+              << n(c->getDuration()) << n(c->getFileOffset()) << n(c->getFadeInSecs()) << n(c->getFadeOutSecs())
+              << (int) c->getFadeInCurve() << (int) c->getFadeOutCurve() << " " << n(c->getGain())
+              << (c->hasCustomColour() ? c->getColour().toString() : "-") << " x" << c->getStretch().ratio << " " << c->getAra().pluginId;
+            for (auto& p : c->getGainPoints()) s << " (" << n(p.time) << n(p.dB) << ")";
+            s << "\n";
+        }
+        return s;
+    }
+    void rangeRun(int seed, juce::String& trace)
+    {
+        juce::Random r(seed);
+        Scene s(2);
+        auto rnd = [&r] (double a, double b) { return a + (b - a) * r.nextDouble(); };
+        AppSettings settings;
+        settings.snapMode = SnapMode::Off;
+        settings.playheadFollowsSelection = false;
+        settings.zeroCrossingFade = r.nextInt(3) == 0;
+        s.tv.setAppSettings(settings);
+        const juce::File files[] = { fileA, fileB, shortFile, waveFile };
+        for (int row = 0; row < 4; ++row)   // トラック 1 の本体とテイク 2 つ、トラック 2 の本体
+        {
+            double pos = rnd(0.0, 1.0);
+            while (pos < 8.0)
+            {
+                const auto   f    = files[r.nextInt(4)];
+                const double full = f == shortFile ? 2.0 : 20.0;
+                const double len  = juce::jmin(full, r.nextInt(5) == 0 ? rnd(0.02, 0.2) : rnd(0.3, 2.5));
+                auto* c = s.add(row / 3, row % 3, f, pos, len, r.nextInt(3) == 0 ? 0.0 : r.nextInt(4) == 0 ? full - len : rnd(0.0, full - len));
+                if (r.nextInt(3) == 0) { c->setFadeInSecs(rnd(0.0, len)); c->setFadeOutSecs(rnd(0.0, len)); }
+                if (r.nextInt(4) == 0) { c->setFadeInCurve((FadeCurve) r.nextInt(4)); c->setFadeOutCurve((FadeCurve) r.nextInt(4)); }
+                if (r.nextInt(4) == 0) c->setGain((float) rnd(0.2, 1.5));
+                if (r.nextInt(4) == 0) c->setName("n" + juce::String(r.nextInt(100)));
+                if (r.nextInt(5) == 0) c->setColour(juce::Colour((juce::uint32) (0xff000000u + (juce::uint32) r.nextInt(0xffffff))));
+                if (r.nextInt(6) == 0) { ClipStretch x; x.ratio = 1.5; x.source = f; c->setStretch(x); }
+                if (r.nextInt(3) == 0) c->getGainPointsRW() = { { rnd(0.0, len * 0.4), (float) rnd(-12.0, 0.0) }, { rnd(len * 0.5, len), (float) rnd(-12.0, 6.0) } };
+                if (len > 0.3 && r.nextInt(4) == 0)   // 同じ録音を分けたもの (続けて鳴る)
+                {
+                    const double cut = rnd(0.1, len - 0.1), lap = r.nextBool() ? 0.03 : 0.0;
+                    c->setDuration(cut + lap);
+                    s.add(row / 3, row % 3, f, pos + cut, len - cut, c->getFileOffset() + cut);
+                }
+                const int next = r.nextInt(6);
+                pos += len + (next < 2 ? rnd(0.001, 0.6) : next == 2 ? -rnd(0.005, len * 0.9) : next == 3 ? -0.03 : 0.0);
+            }
+        }
+        const Song first = s.song();
+        for (int step = 0; step < 14; ++step)
+        {
+            const Song before = s.song();
+            const int  stepsBefore = s.undo.getUndoDescriptions().size(), row = r.nextInt(4), op = r.nextInt(6);
+            double a = rnd(0.0, 8.0), b = a + (r.nextInt(5) == 0 ? rnd(0.0005, 0.08) : rnd(0.1, 4.0));
+            // 半分は、どれかのクリップの端に合わせた範囲
+            if (const auto l = s.lane(row / 3, row % 3); r.nextBool() && ! l.empty())
+            {
+                const auto& c = l[(size_t) r.nextInt((int) l.size())];
+                a = c.start; if (r.nextBool()) b = c.end();
+                if (b <= a) b = a + 0.5;
+            }
+            const auto what = "seed " + juce::String(seed) + " step " + juce::String(step) + " op " + juce::String(op) + " row " + juce::String(row);
+            s.tv.clearSelectionsAfterExternalEdit();
+            s.noRange();
+            if (op < 2)
+            {
+                const int take = 1 + r.nextInt(2);
+                if (op == 0) { s.range(0, take, a, b); s.tv.promoteTakeLane(0, take); }
+                else         { s.select(0, take, rnd(0.0, 9.0)); s.tv.copySelectionRangeToRecLane(); }
+            }
+            else
+            {
+                const auto mode = op == 5 ? TimelineView::FadeOpMode::FadesOnly : TimelineView::FadeOpMode::CrossfadeOnly;
+                if (op == 4) for (int i = 0; i < 4; ++i) s.select(row / 3, row % 3, rnd(0.0, 9.0));
+                else         s.range(row / 3, row % 3, a, b);
+                s.tv.applyCrossfadeToSelection(mode);
+            }
+            const Song after = s.song();
+            trace << what << " undo " << s.undo.getUndoDescriptions().size() << " calls " << s.changes << " kept " << (int) s.deferred.size() << "\n";
+            for (int t = 0; t < 2; ++t) for (int l = 0; l < s.tm.getTrack(t)->getLaneCount(); ++l) trace << " " << t << "/" << l << "\n" << everything(*s.tm.getTrack(t)->getLane(l));
+            for (size_t t = 0; t < after.size(); ++t)
+                for (size_t l = 0; l < after[t].size(); ++l)
+                {
+                    if ((op < 2 && (t != 0 || l != 0)) || (op >= 2 && (int) t != row / 3)) expect(after[t][l] == before[t][l], what + ": another row changed");
+                    for (auto& c : after[t][l])
+                        expect(c.start >= -1.0e-9 && c.dur > 0.0 && c.offset >= -1.0e-9 && c.fadeIn + c.fadeOut <= c.dur + 1.0e-9
+                               && c.offset + c.dur <= (c.file == shortFile ? 2.0 : 20.0) + 1.0e-6,
+                               what + ": inside its file: " + describe({ c }));
+                }
+            const int added = s.undo.getUndoDescriptions().size() - stepsBefore;
+            expect(added == (after == before ? 0 : 1), what + ": undo steps " + juce::String(added));
+            if (added == 0) continue;
+            s.undoOnce(); expect(same(s.song(), before), what + ": undo");
+            s.redoOnce(); expect(same(s.song(), after),  what + ": redo");
+        }
+        while (s.undo.canUndo()) s.undoOnce();
+        expect(same(s.song(), first), "undoing everything restores the start, seed " + juce::String(seed));
     }
 
     int failures { 0 };

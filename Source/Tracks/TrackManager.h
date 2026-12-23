@@ -159,13 +159,14 @@ public:
         if (!force && cacheFile.existsAsFile() && sigFile.loadFileAsString().trim() == sig)
             return;
 
+        const auto data = usedThumbnailData();
         cacheFile.getParentDirectory().createDirectory();
         juce::TemporaryFile tmp(cacheFile);   // アトミック書き込み
         {
             juce::FileOutputStream out(tmp.getFile());
-            if (out.openedOk()) { out.setPosition(0); out.truncate();
-                                  thumbnailCache.writeToStream(out); }
-            else return;
+            if (! out.openedOk()) return;
+            out.setPosition(0); out.truncate();
+            if (! out.write(data.getData(), data.getSize())) return;   // 書けなければ前のファイルを残す
         }
         tmp.overwriteTargetFileWithTemporary();
         // 署名を更新 (次回読み込み時の stale 判定用)
@@ -191,6 +192,9 @@ public:
     std::function<void()> onChanged;
 
 private:
+    // 今あるクリップの波形だけを、保存する形にまとめる。メモリ上の控えには録り直して消したテイクの分も残っていて、
+    // そのまま書くと、録音するたびにファイルが大きくなり、毎回の書き込みと次に開く時の読み込みも重くなる
+    juce::MemoryBlock usedThumbnailData();
     int newTrackIndex(int insertAfter) const;
     juce::AudioFormatManager&  formatManager;
     // 保持上限はトラック/クリップ数をカバーする大きさに。64 だと 200+ トラックで

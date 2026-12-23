@@ -21,10 +21,16 @@ class AudioEngine;
 //    同期オフセット設定で吸収できる
 // 所有/操作は message thread のみ。エンジンへの登録は AudioEngine::setMirrorRing (shared_ptr
 // 公開 + 解除時 drain) 経由なので、audio thread とのライフタイム競合は無い。
-class StreamMirrorOutput : private juce::AudioIODeviceCallback
+//
+// 機器が途中で無くなったら (抜けた / 応答しなくなった) 閉じて onLost で知らせ、同じ名前の機器が
+// 戻ったら自動で開き直して onResumed で知らせる。配信中に黙って音が止まったままにしない。
+class StreamMirrorOutput : private juce::AudioIODeviceCallback,
+                           private juce::AudioIODeviceType::Listener,
+                           private juce::Timer
 {
 public:
-    StreamMirrorOutput() = default;
+    // watchMs = 機器がまだ音を受け取っているかを見る間隔
+    explicit StreamMirrorOutput(int watchMs = 1000) : watchInterval(watchMs) {}
     // 注意: エンジンからの登録解除は stop(engine) が行う。dtor はデバイスを閉じるだけなので、
     // 呼び出し側 (MainComponent) は破棄前に stop() を呼ぶこと (エンジン側の shared_ptr が
     // リングを延命するため呼び忘れても UAF にはならないが、無駄な push が続く)。
@@ -36,7 +42,7 @@ public:
     // 開始 (既に動いていれば止めてから)。deviceName は必須 (空 / 不在はエラー)。
     // 「OS 既定へのフォールバック」はしない — 既定 = メイン出力と同じ I/O の環境が多く、
     // 黙って同じデバイスへミラーすると二重聞こえ事故になるため。
-    // 戻り値はエラーメッセージ (成功なら空文字)。
+    // 戻り値はエラーメッセージ (成功なら空文字)。失敗しても選んだ機器は覚えていて、使えるようになったら始める。
     juce::String start(const juce::String& deviceName, AudioEngine& engine);
     // 停止 + エンジンから登録解除。リングは shared_ptr 所有 + エンジン側退役リスト保持なので
     // ここで手放しても安全 (解放は message thread の回収時)。
@@ -45,8 +51,19 @@ public:
     bool isRunning() const { return device != nullptr; }
     juce::String getActiveDeviceName() const { return device != nullptr ? device->getName() : juce::String(); }
 
+    std::function<void()> onLost, onResumed;   // message thread で呼ぶ
+
+    // テスト用: 本物の機器の代わりに使う種類を作る関数 (空なら本物)
+    static std::function<std::unique_ptr<juce::AudioIODeviceType>()>& deviceTypeForTests();
+
 private:
     static std::unique_ptr<juce::AudioIODeviceType> createDeviceType();
+    juce::String open();
+    void close();
+    void lost();
+    void tryAgain();
+    void audioDeviceListChanged() override;
+    void timerCallback() override;
 
     void audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels,
                                           float* const* outputChannelData, int numOutputChannels,
@@ -63,6 +80,14 @@ private:
     std::shared_ptr<StreamMirrorRing>    ring;
     StreamMirrorReader                   reader;             // ミラーデバイススレッド専用
     double                               dstRate { 0.0 };    // aboutToStart で確定
+
+    juce::String      wanted;                      // 選ばれている機器 (空 = 使わない)
+    AudioEngine*      source { nullptr };
+    const int         watchInterval;
+    std::atomic<int>  blocksPlayed { 0 };          // 機器が音を取りに来た回数
+    int               blocksSeen { 0 }, quietTicks { 0 }, retriesLeft { 0 };
+    static constexpr int kQuietTicks = 3;          // この回数続けて取りに来なければ、無くなったとみなす
+    static constexpr int kRetries = 15;            // つないだ直後は、一覧にあってもまだ開けないことがある
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StreamMirrorOutput)
 };

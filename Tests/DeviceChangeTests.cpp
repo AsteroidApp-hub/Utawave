@@ -198,16 +198,26 @@ public:
                 expect(s.advances(), label + "playback after a buffer change");
             }
 
-            // 3) 配信ミラーの機器が無くなる
+            // 3) 配信ミラーの機器が無くなる → つなぎ直すと、選び直さなくても再開する
             {
                 auto m = std::make_unique<TemporaryDevice>(mirrorName, base);
                 pump(100);
                 StreamMirrorOutput mirror;
                 expectEquals(mirror.start(mirrorName, s.engine), juce::String(), label + "mirror starts");
+                int lost = 0, resumed = 0;
+                mirror.onLost = [&] { ++lost; }; mirror.onResumed = [&] { ++resumed; };
                 pump(100);
-                m.reset();
-                pump(200);
-                expect(s.advances(), label + "playback goes on without the mirror device");
+                for (int i = 1; i <= 2; ++i)
+                {
+                    m.reset();
+                    expect(waitFor([&] { return ! mirror.isRunning(); }), label + "the mirror notices the missing device");
+                    expect(s.advances(), label + "playback goes on without the mirror device");
+                    m = std::make_unique<TemporaryDevice>(mirrorName, base);
+                    expect(waitFor([&] { return mirror.isRunning(); }), label + "the mirror comes back by itself");
+                    expect(lost == i && resumed == i, label + "told once each: " + juce::String(lost) + " / " + juce::String(resumed));
+                    expectEquals(mirror.getActiveDeviceName(), mirrorName);
+                    expect(s.advances(), label + "playback goes on with the mirror back");
+                }
                 mirror.stop(s.engine);
             }
 

@@ -12,11 +12,8 @@
 // Windows は差し替えられないので、使い捨ての環境 (CI) でだけ動かす: UTAWAVE_FLOW_REAL_HOME=1
 
 #include "../TestCrash.h"
+#include "../TestHome.h"
 #include "../../Source/VST/PluginScannerProcess.h"
-#if JUCE_MAC
- #include <mach-o/dyld.h>
- #include <unistd.h>
-#endif
 
 namespace
 {
@@ -25,29 +22,6 @@ struct ConsoleLogger : public juce::Logger
 {
     void logMessage(const juce::String& m) override { std::cout << m << std::endl; }
 };
-
-#if JUCE_MAC
-constexpr const char* kHomeEnv = "UTAWAVE_FLOW_HOME";
-
-// 一時フォルダをホームにして自分を起動し直す (成功すれば戻らない)
-int relaunchWithTemporaryHome(char** argv)
-{
-    const char* tmp = getenv("TMPDIR");
-    std::string dir = tmp != nullptr ? tmp : "/tmp";
-    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-    dir += "/UtawaveFlowHome-XXXXXX";
-    if (mkdtemp(dir.data()) == nullptr) { std::cerr << "cannot create a temporary home\n"; return 2; }
-    setenv(kHomeEnv, dir.c_str(), 1);
-    setenv("CFFIXED_USER_HOME", dir.c_str(), 1);   // NSHomeDirectory() の戻り値を変える
-    setenv("HOME", dir.c_str(), 1);
-    char path[4096];
-    uint32_t size = sizeof(path);
-    if (_NSGetExecutablePath(path, &size) != 0) { std::cerr << "executable path too long\n"; return 2; }
-    execv(path, argv);
-    std::cerr << "cannot relaunch\n";
-    return 2;
-}
-#endif
 
 // プラグインを調べる子プロセスの代わり。本物のプラグインは開かず、名前どおりにふるまう:
 //   Good… = 見つかる (Ara と付けば ARA 対応) / Multi… = 1 つのファイルに 3 種類 / Slow… = 時間がかかる
@@ -135,25 +109,7 @@ int main(int argc, char** argv)
         if (juce::String(argv[i]).contains("utawavePluginScanner")) return runAsScanner(argv[i]);
 
    #if JUCE_MAC
-    const char* homeEnv = getenv(kHomeEnv);
-    if (homeEnv == nullptr) return relaunchWithTemporaryHome(argv);
-
-    // 本当に差し替わっているか確かめてから動かす。違っていれば何もせずに終わる
-    const auto home  = juce::File(juce::String::fromUTF8(homeEnv));
-    const auto same  = [&home](juce::File f) { return f.getLinkedTarget() == home.getLinkedTarget()
-                                                      || f.isAChildOf(home); };
-    using F = juce::File;
-    if (! home.getFileName().startsWith("UtawaveFlowHome-")
-        || ! same(F::getSpecialLocation(F::userHomeDirectory))
-        || ! same(F::getSpecialLocation(F::userDocumentsDirectory))
-        || ! same(F::getSpecialLocation(F::userApplicationDataDirectory)))
-    {
-        std::cerr << "the home folder was not redirected - refusing to run\n";
-        return 2;
-    }
-    const int result = runTests();
-    home.deleteRecursively();
-    return result;
+    return runInTemporaryHome(argv, runTests);
    #else
     if (juce::SystemStats::getEnvironmentVariable("UTAWAVE_FLOW_REAL_HOME", {}) != "1")
     {
