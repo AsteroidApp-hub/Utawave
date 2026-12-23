@@ -22,8 +22,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 75
     env:
+      # strict_string_checks は付けない (macOS がカーソルの PDF を読む処理に反応して止まる)。
       # macOS の LSan は非対応。UBSan はスタックトレース付きで即停止 (-fno-sanitize-recover)
-      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
       UTAWAVE_RENDER_OUT: ${{ github.workspace }}/render-out
     steps:
