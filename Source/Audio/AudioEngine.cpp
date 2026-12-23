@@ -4,7 +4,7 @@
 #include "AudioEngine.h"
 #include "ClipCover.h"
 #include "ClipFades.h"
-#include "PanLaw.h"
+#include "EngineParts.h"
 #include "../Tracks/TrackManager.h"
 #include "../Tracks/MidiClip.h"
 #include "../VST/PluginChain.h"
@@ -15,27 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-// 簡易リバーブのプレート風キャラクタ。再生用バスとモニター返し用バスで同一設定にして、
-// モニターで聞こえる残響と書き出し時の残響を一致させる。
-static inline juce::Reverb::Parameters makePlateReverbParams()
-{
-    juce::Reverb::Parameters p;
-    p.roomSize   = 0.82f;   // 長めの残響
-    p.damping    = 0.22f;   // 高域を残す
-    p.wetLevel   = 1.0f;    // ウェットだけ返す (ドライは送り元で確保済み)
-    p.dryLevel   = 0.0f;
-    p.width      = 1.0f;
-    p.freezeMode = 0.0f;
-    return p;
-}
-
-// 設定を先に渡す (setSampleRate が今の設定値で始める)。逆の順だと鳴り始めの 10ms だけ
-// 初期値から移っていき、原音が余計に混ざる
-static inline void prepareReverb(juce::Reverb& r, double sampleRate)
-{
-    r.setParameters(makePlateReverbParams());
-    r.setSampleRate(sampleRate);
-}
+using namespace EngineParts;
 
 // VU 時定数 (IEC 268-17 準拠 ~300ms 積分)。
 // 1次 LPF を「ブロック単位」で適用するため、係数は SR とブロック長から都度算出する。
@@ -46,13 +26,6 @@ static inline float computeVuCoef(double sampleRate, int numSamples)
     if (sampleRate <= 0.0 || numSamples <= 0) return 0.97f;
     const double blockSec = (double) numSamples / sampleRate;
     return (float) std::exp(-blockSec / kVuTauSec);
-}
-
-// トラックのフェーダーとパンを合わせた左右のゲイン (再生 / 書き出し / 停止中の試聴で共通)
-static inline PanGains trackGains(const Track* track)
-{
-    return track != nullptr ? balancePan(track->getPan(), juce::Decibels::decibelsToGain(track->getVolume()))
-                            : PanGains{};
 }
 
 // トラック出力メータ計測（plugin 通過後のステレオ trackBuf を読む）。
@@ -1537,6 +1510,63 @@ void AudioEngine::renderClip(PlaybackClip& pc, juce::AudioBuffer<float>& output,
     }
 }
 
+std::shared_ptr<AudioEngine::PlaybackSnapshot> AudioEngine::grabSnapshot()
+{
+    const juce::SpinLock::ScopedLockType l(snapshotLock);
+    return activeSnapshot;
+}
+
+std::shared_ptr<const AppSettings> AudioEngine::grabAppSettings()
+{
+    const juce::SpinLock::ScopedLockType l(appSettingsLock);
+    return activeAppSettings;
+}
+
+Track* AudioEngine::PlaybackSnapshot::folderOf(int trackIdx) const noexcept
+{
+    return trackIdx >= 0 && trackIdx < (int) folderOfTrack.size() ? folderOfTrack[(size_t) trackIdx] : nullptr;
+}
+
+ExternalClipRenderer* AudioEngine::PlaybackSnapshot::rendererOf(int trackIdx) const noexcept
+{
+    return trackIdx >= 0 && trackIdx < (int) clipRenderers.size() ? clipRenderers[(size_t) trackIdx].get() : nullptr;
+}
+
+// 音声 / MIDI / CLICK / フォルダのどれかがソロか。CLICK とフォルダは clipTracks に出ないので別に見る
+bool AudioEngine::PlaybackSnapshot::anySoloed() const noexcept
+{
+    const auto soloed = [](const Track* t) { return t != nullptr && t->isSoloed(); };
+    for (const auto& tp : clipTracks)  if (soloed(tp.second)) return true;
+    for (const auto& mp : midi)        if (soloed(mp.track))  return true;
+    for (const auto& fb : folderBuses) if (soloed(fb.track))  return true;
+    return soloed(clickTrack);
+}
+
+// クリップが無く、シンセも INS も使っていない MIDI トラック (処理しても何も鳴らない)
+bool AudioEngine::MidiPlayback::isSilent() const
+{
+    return events.empty() && ! track->isSynthEnabled() && track->getPluginChain().getActivePluginCountAtomic() == 0;
+}
+
+// トラックのクリップの音を buf へ足す。ARA が鳴らすクリップは再生役 (rendererOf) が描くので飛ばす
+void AudioEngine::renderTrackClips(PlaybackSnapshot& snap, int trackIdx, juce::AudioBuffer<float>& buf,
+                                   juce::AudioBuffer<float>& scratch, double posStart, int numSamples, bool allowStreaming)
+{
+    if (trackIdx < 0 || trackIdx >= (int) snap.clipsByTrack.size()) return;
+    for (const int ci : snap.clipsByTrack[(size_t) trackIdx])
+        if (auto& clip = snap.clips[(size_t) ci]; ! clip.externallyRendered)
+            renderClip(clip, buf, scratch, posStart, numSamples, /*preFader*/ true, allowStreaming);
+}
+
+// 合成したクリック (左だけに入っている) を両 ch に広げ、CLICK トラックの INS と遅延補正を通す
+void AudioEngine::finishClick(Track* click, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi,
+                              EnginePlayHead* head, TrackDelay& delay, int numSamples)
+{
+    buf.copyFrom(1, 0, buf, 0, 0, numSamples);
+    if (click != nullptr) runInserts(click->getPluginChain(), buf, midi, head);
+    applyDelayLine(delay, buf, numSamples);
+}
+
 void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
     currentSampleRate = device->getCurrentSampleRate();
@@ -1703,104 +1733,6 @@ void AudioEngine::fillPlayHead(EnginePlayHead& ph, double posSecs, double sr,
               looping, loopStartPpq, loopEndPpq);
 }
 
-// posStart より前にあった Program Change / Control Change / Pitch Bend /
-// Channel Pressure の「最後の値」をブロック先頭 (sample 0) へ再送する。
-// シーク直後の再生 (needsStateRefresh) と書き出しの開始ブロックで共用する。
-// CC 全部 → PC → PB → CP の順 (PC で音色が変わってから CC が効く事故を避ける)。
-// events はタイムスタンプ昇順前提 (MidiPlayback::events)。確保はスタックのみ (audio 安全)
-// 鳴っているかもしれない音を全て止める (停止/シーク/ループの折り返し用)。all-notes-off に
-// 反応しない音源もあるので、クリップに出てくるノートの note-off も個別に送る。
-// キーボードの演奏先 (all=false) では、押さえている鍵の音まで切らないようクリップのノートだけ止める
-static void appendNotesOff(juce::MidiBuffer& mb, const std::vector<juce::MidiMessage>& events, int transpose, bool all)
-{
-    std::array<bool, 16 * 128> seen {};
-    for (const auto& m : events)
-        if (m.isNoteOn() && m.getChannel() >= 1)
-            seen[(size_t) ((m.getChannel() - 1) * 128 + juce::jlimit(0, 127, m.getNoteNumber() + transpose))] = true;
-    for (int ch = 0; ch < 16; ++ch)
-    {
-        for (int note = 0; note < 128; ++note)
-            if (seen[(size_t) (ch * 128 + note)])
-                mb.addEvent(juce::MidiMessage::noteOff(ch + 1, note), 0);
-        if (! all) continue;
-        mb.addEvent(juce::MidiMessage::controllerEvent(ch + 1, 64, 0), 0);   // サスティーンを離す
-        mb.addEvent(juce::MidiMessage::allNotesOff(ch + 1), 0);
-    }
-}
-
-static void appendMidiStateResend(juce::MidiBuffer& mb,
-                                  const std::vector<juce::MidiMessage>& events,
-                                  double posStart)
-{
-    // channel ごとに: 最後の PC、各 CC の最終値、最後の Pitch Bend、最後の Channel Pressure
-    std::array<int, 16> lastPC;            lastPC.fill(-1);
-    std::array<int, 16> lastPitchBend;    lastPitchBend.fill(-1);
-    std::array<int, 16> lastChanPressure; lastChanPressure.fill(-1);
-    // CC は (channel * 128 + ccNum) でキー化
-    std::array<int, 16 * 128> lastCC;     lastCC.fill(-1);
-
-    // 位置より前に指定が無い分は初期値に戻す。これが無いと、曲の途中で上げたベンドやペダルが
-    // 頭から再生し直しても (書き出しでも) 音源に残ったまま鳴る。戻すのはこのトラックが使っている
-    // チャンネルのベンドと、トラックのどこかで使っている操作だけ (音源側の設定を勝手に変えない)
-    for (const auto& m : events)
-    {
-        const int ch = m.getChannel() - 1;
-        if (ch < 0 || ch >= 16) continue;
-        lastPitchBend[(size_t)ch] = 8192;
-        if (m.isChannelPressure()) lastChanPressure[(size_t)ch] = 0;
-        if (! m.isController()) continue;
-        const int cc = m.getControllerNumber();
-        const int def = (cc == 1 || (cc >= 64 && cc <= 69)) ? 0     // モジュレーション / ペダル類
-                      : cc == 11 ? 127                               // エクスプレッション
-                      : cc == 10 ? 64 : -1;                          // パン
-        if (def >= 0) lastCC[(size_t)(ch * 128 + cc)] = def;
-    }
-
-    for (const auto& m : events)
-    {
-        if (m.getTimeStamp() >= posStart) break;
-        const int ch = m.getChannel() - 1;
-        if (ch < 0 || ch >= 16) continue;
-        if (m.isProgramChange())
-            lastPC[(size_t)ch] = m.getProgramChangeNumber();
-        else if (m.isController())
-            lastCC[(size_t)(ch * 128 + m.getControllerNumber())] = m.getControllerValue();
-        else if (m.isPitchWheel())
-            lastPitchBend[(size_t)ch] = m.getPitchWheelValue();
-        else if (m.isChannelPressure())
-            lastChanPressure[(size_t)ch] = m.getChannelPressureValue();
-    }
-
-    for (int ch = 0; ch < 16; ++ch)
-        for (int cc = 0; cc < 128; ++cc)
-            if (lastCC[(size_t)(ch * 128 + cc)] >= 0)
-                mb.addEvent(juce::MidiMessage::controllerEvent(ch + 1, cc,
-                                lastCC[(size_t)(ch * 128 + cc)]), 0);
-    for (int ch = 0; ch < 16; ++ch)
-        if (lastPC[(size_t)ch] >= 0)
-            mb.addEvent(juce::MidiMessage::programChange(ch + 1, lastPC[(size_t)ch]), 0);
-    for (int ch = 0; ch < 16; ++ch)
-        if (lastPitchBend[(size_t)ch] >= 0)
-            mb.addEvent(juce::MidiMessage::pitchWheel(ch + 1, lastPitchBend[(size_t)ch]), 0);
-    for (int ch = 0; ch < 16; ++ch)
-        if (lastChanPressure[(size_t)ch] >= 0)
-            mb.addEvent(juce::MidiMessage::channelPressureChange(ch + 1,
-                            lastChanPressure[(size_t)ch]), 0);
-}
-
-// 書き出しで「このトラックをミックスに含めるか」の共通規則 (明示選択なら選択集合、無ければ
-// Mute/Solo)。PDC セットアップと per-block 収集の両方から呼び、規則の二重定義 (ドリフト) を防ぐ。
-static bool exportTrackActive(int ti, const Track* trk, bool explicitFilter,
-                              const std::unordered_set<int>& includeSet, bool anySolo,
-                              const Track* folder = nullptr)
-{
-    if (trk == nullptr) return false;
-    if (explicitFilter) return includeSet.find(ti) != includeSet.end();
-    if (trk->isMuted() || (folder != nullptr && folder->isMuted())) return false;
-    if (anySolo && !trk->isSoloed() && !(folder != nullptr && folder->isSoloed())) return false;
-    return true;
-}
-
 ClickSynth::Block AudioEngine::clickBlockAt(double posSecs, const AppSettings* cfg) const
 {
     // テンポはブロック単位で評価する。途中のテンポ変更があれば拍数を積分、無ければ単純な積
@@ -1815,644 +1747,6 @@ ClickSynth::Block AudioEngine::clickBlockAt(double posSecs, const AppSettings* c
     b.accent      = metronomeAccent.load();
     b.settings    = cfg;
     return b;
-}
-
-void AudioEngine::renderOfflineRange(double startSec, double endSec,
-                                      juce::AudioBuffer<float>& outBuffer,
-                                      std::function<void(double)> progress,
-                                      const std::vector<int>& includeTracks,
-                                      bool preFader, bool includeClick,
-                                      std::function<bool()> shouldCancel)
-{
-    // 書き出しはバックグラウンドスレッドで走るため、デバイスコールバック側の
-    // ScopedNoDenormals は効かない (FTZ/DAZ はスレッドごと)。denormal を出すプラグインで
-    // 書き出しが不必要に遅くなるのを防ぐ。
-    juce::ScopedNoDenormals noDenormals;
-
-    if (endSec <= startSec || currentSampleRate <= 0.0) return;
-
-    const double sr        = currentSampleRate;
-    const int    totalSamp = (int)std::round((endSec - startSec) * sr);
-    if (totalSamp <= 0)   // 半サンプル未満の範囲 (round で 0) を弾く (progress の 0 除算防止)
-    {
-        // 呼び出し側 (ExportEngine::render) はデフォルト構築のバッファを渡してくるため、
-        // 0 チャンネルのまま返すと writer の writeFromAudioSampleBuffer が jassert する。
-        // 旧実装 (blockSize 1024 固定時代) と同じ「2ch / 0 サンプル = 空の有効 WAV」を保証する。
-        outBuffer.setSize(2, 0, false, true, true);
-        return;
-    }
-
-    // 書き出し中は、audio thread の停止時ブランチが同じ PluginChain を並行 processBlock して
-    // 書き出し音声を壊さないよう、プレビュー処理をスキップさせる (RAII で確実に戻す)。
-    offlineRenderActive.store(true);
-    struct RenderFlagReset { std::atomic<bool>& f; ~RenderFlagReset() { f.store(false); } }
-        renderFlagReset { offlineRenderActive };
-    // 書き出しのブロックサイズはデバイス (再生時) と同じ currentBufferSize に「厳密に」合わせる。
-    // プラグインは prepareToPlay 時に宣言した最大ブロック (setPlayConfigDetails) と異なるブロックで
-    // 叩かれると内部で再バッファして「報告外の遅延」が乗ることがある (Ozone 等のルックアヘッド系で
-    // 顕著)。旧実装は 1024 固定で、512 で prepare されたプラグインが僅かに遅れる原因になっていた。
-    // isPreparedFor ガードが機能する (= 再 prepare を避ける) のは blockSize==currentBufferSize の
-    // ときだけなので、実在するバッファサイズ (16〜) はそのまま使い、下限クランプで丸めない
-    // (下限で丸めると小バッファ機で blockSize がずれ、モニター中でも再 prepare が走ってしまう)。
-    // 上限だけ非現実的な巨大値へのガードとして残す。
-    const int    blockSize = (currentBufferSize > 0) ? juce::jmin(currentBufferSize, 8192) : 1024;
-
-    // 書き出し中もプラグインへ再生位置を供給する (テンポ同期プラグイン等が正しく動くように)。
-    // audio thread と競合しないよう、メンバ playHead ではなくローカルインスタンスを使う。
-    EnginePlayHead exportHead;
-    std::shared_ptr<const AppSettings> exportCfg;
-    { const juce::SpinLock::ScopedLockType l(appSettingsLock); exportCfg = activeAppSettings; }
-
-    if (outBuffer.getNumSamples() < totalSamp || outBuffer.getNumChannels() < 2)
-        outBuffer.setSize(2, totalSamp, false, true, true);
-    outBuffer.clear();
-
-    juce::AudioBuffer<float> blockBuf(2, blockSize);
-
-    // MIDI トラック書き出し用のローカルシンセ (trackIdx → 実体・ブロックを跨いでボイス状態を
-    // 保持)。snapshot の synths は audio thread (停止中のプレビュー MIDI) と共有のため、
-    // 書き出しスレッドから触ると状態が壊れる。書き出し専用に別インスタンスを起こす
-    std::unordered_map<int, std::unique_ptr<InternalSynth>> offlineSynths;
-    juce::MidiBuffer offlineMidi;
-
-    // ── リバーブ送りバス (Rev スライダー) の書き出し用ローカル実体 (2026-07 追加) ──
-    // 実時間の masterReverbBus は audio thread 専用のため共有しない。パラメータは同一
-    // (makePlateReverbParams) なので鳴りは再生時と一致する。送りは再生と同じ post-fader。
-    // rs > 0 のトラックがある限り毎ブロック処理するので、クリップ終了後のテールも乗る。
-    // Pre-Fader 書き出しでは送り自体を出さない (素のクリップ音のみ・addTrackOut 参照)
-    juce::Reverb offlineReverbBus;
-    prepareReverb(offlineReverbBus, sr);
-    juce::AudioBuffer<float> sendBuf(2, blockSize);
-
-    // ── メトロノーム (CLICK トラック) 合成の書き出し用ローカル状態 (2026-07 追加) ──
-    // 実時間と同じ合成式・同じ INS チェーン経由・同じ「マスターチェーン/ゲインを通さない」
-    // 加算。通常書き出し (明示選択なし) で CLICK トラックが非ミュートのときだけ混ざる
-    // (stems / 明示選択では従来どおり除外)。エンベロープ等は engine メンバでなくローカル
-    // (audio thread の実時間クリック状態と競合しないように)
-    juce::AudioBuffer<float> clickBlock(2, blockSize);
-    ClickSynth clickSynthOffline;
-
-    // ── プラグイン遅延補正 (PDC) のセットアップ ──
-    // 重いプラグイン (リニアフェーズ EQ / ルックアヘッド系リミッター等) を挿したトラックは、
-    // プラグインの遅延サンプル分だけ遅れて出力される。再生時は applyTrackDelay で全トラックを
-    // 最遅トラックに揃えているが、書き出しは従来これを一切行わず、重いトラックだけが 2 ミックス
-    // 上で遅れてずれていた。ここで再生と同じ相対補正 (各トラックを pdcMaxLat - 自身の遅延 分
-    // 遅らせる) を行い、さらに全体の絶対遅延 (最大遅延 + マスターチェーン遅延 = totalSkip) を
-    // 先頭に余分にレンダリングして読み飛ばすことで、タイムラインに正確に揃える (先頭の空白や
-    // 末尾のテール切れも解消)。プラグイン遅延が全く無ければ totalSkip=0 で従来と完全に同一。
-    //
-    // 【精度の肝】各チェーンが書き出し blockSize (= currentBufferSize) で prepare 済みであること。
-    // プラグインは宣言した最大ブロックと異なるブロックで叩かれると内部で再バッファして報告外の遅延が
-    // 乗るため、処理と同じブロックサイズで prepare されていれば報告値と実挙動が一致する。通常は
-    // preparePlayback / audioDeviceAboutToStart が currentBufferSize で prepare 済みなので下の
-    // 値は変わらず、書き出し用に準備し直すだけになる。
-    std::unordered_map<int,int> pdcTrackLatById;   // 絶対トラック index → プラグイン遅延サンプル
-    int  pdcMaxLat = 0, pdcMaxTrackIdx = -1, clickChainLat = 0;
-    bool clickWillPlay = false;
-    std::shared_ptr<PlaybackSnapshot> snap0;
-    { const juce::SpinLock::ScopedLockType l(snapshotLock); snap0 = activeSnapshot; }
-
-    // ── オフライン書き出し (バウンス) のためのプラグイン再構成 ──
-    // 書き出しは JUCE のオフラインレンダーなので、各プラグインを setNonRealtime(true) にして
-    // 再 prepare する (オーバーサンプリング/ルックアヘッド系が realtime 前提の確保のまま叩かれて
-    // クラッシュするのを防ぐ)。書き出し後は setNonRealtime(false) で realtime へ復帰させる。
-    // 入力モニター中のチェーンも同じく準備し直す (しないと、直前まで返していた声の残響や
-    // ゲート/コンプの状態が曲の頭に混ざる)。書き出し中はモニタ返しもプレビューも休むので、
-    // フラグを立てる前から動いていたコールバックが抜ければ、このスレッドだけが使う。
-    // 機器が固まっていて抜けない時だけ、モニタ中のチェーンには触らない。
-    PluginChain* monChainNow = nullptr;
-    if (! waitForCallbackToLeave())
-    {
-        const juce::SpinLock::ScopedLockType l(monConfigLock);
-        if (activeMonConfig) monChainNow = activeMonConfig->chain;
-    }
-    std::vector<PluginChain*> bouncedChains;   // setNonRealtime(true) にしたチェーン (復帰用)
-    std::vector<std::shared_ptr<ExternalClipRenderer>> bouncedRenderers;   // 同じく ARA の再生役
-    const int restoreBlock = (currentBufferSize > 0) ? currentBufferSize : blockSize;
-    auto bouncePrepareChain = [&](PluginChain& chain)
-    {
-        if (chain.getNumPlugins() == 0) return;
-        if (&chain == monChainNow)
-        {
-            if (sr > 0.0 && blockSize > 0 && !chain.isPreparedFor(sr, blockSize))
-                chain.prepareToPlay(sr, blockSize);
-            return;
-        }
-        chain.setOfflineRenderMode(true, sr, blockSize);
-        bouncedChains.push_back(&chain);
-    };
-
-    auto prepareAndLat = [&](Track* trk) -> int
-    {
-        auto& chain = trk->getPluginChain();
-        if (chain.getNumPlugins() == 0) return 0;
-        bouncePrepareChain(chain);   // setNonRealtime(true) + 再 prepare
-        return chain.getTotalLatencySamples();
-    };
-    // ── 書き出し対象フィルタ (書き出し全体で凍結・唯一の実体) ──
-    // 旧実装は per-block でも explicitFilter/anySolo/includeSet を再評価していた。(1) 毎ブロックの
-    // unordered_set 構築 = ヒープ確保 (blockSize が currentBufferSize になり、小バッファ環境では
-    // 数十万ブロックに達する)、(2) フィルタを live 評価すると書き出し中に mute/solo が変わった
-    // 場合にここで凍結する PDC 遅延マップと対象集合がずれる (遅延ライン無しのトラックが
-    // totalSkip 分早く焼かれる)、の 2 点から一度だけ計算し、PDC セットアップと per-block
-    // ループ (トラック / MIDI / クリックの全セクション) がこれを参照する。
-    const bool explicitFilter = !includeTracks.empty();
-    const std::unordered_set<int> includeSet(includeTracks.begin(), includeTracks.end());
-    bool anySolo = false;
-    if (!explicitFilter)
-    {
-        for (auto& [ti, trk] : snap0->clipTracks)
-            if (trk && trk->isSoloed()) { anySolo = true; break; }
-        if (!anySolo)
-            for (auto& mp : snap0->midi)
-                if (mp.track && mp.track->isSoloed()) { anySolo = true; break; }
-        if (!anySolo && snap0->clickTrack != nullptr && snap0->clickTrack->isSoloed())
-            anySolo = true;
-        // フォルダトラックのソロ (フォルダはクリップを持たず clipTracks に出ない)
-        if (!anySolo)
-            for (auto& fb : snap0->folderBuses)
-                if (fb.track != nullptr && fb.track->isSoloed()) { anySolo = true; break; }
-    }
-    // 所属フォルダの解決 (スナップショットの trackIdx → 親フォルダ Track*)。
-    // 実時間ブランチと同じ配列を使い、Mute/Solo 継承とバスルーティングを一致させる
-    auto folderOfIn = [](const PlaybackSnapshot& s, int ti) -> Track*
-    {
-        return (ti >= 0 && ti < (int)s.folderOfTrack.size())
-                   ? s.folderOfTrack[(size_t)ti] : nullptr;
-    };
-    // ── フォルダバスの書き出し用ローカル実体 (実時間の snap->folderBuses は audio thread 専用) ──
-    struct OfflineFolderBus
-    {
-        Track* track { nullptr };
-        juce::AudioBuffer<float> buf;
-        bool   fed { false };
-    };
-    std::vector<OfflineFolderBus> offFolderBuses;
-    std::unordered_map<Track*, int> offFolderBusIdx;   // フォルダ Track* → offFolderBuses index
-    for (auto& fb : snap0->folderBuses)
-    {
-        if (fb.track == nullptr) continue;
-        offFolderBusIdx[fb.track] = (int) offFolderBuses.size();
-        offFolderBuses.push_back({ fb.track, juce::AudioBuffer<float>(2, blockSize), false });
-    }
-    // フォルダチェーンの bounce 準備 + 遅延取得 (フォルダ 1 つにつき 1 回)
-    std::unordered_map<Track*, int> folderChainLats;
-    auto folderLatFor = [&](Track* folder) -> int
-    {
-        if (folder == nullptr) return 0;
-        auto it = folderChainLats.find(folder);
-        if (it != folderChainLats.end()) return it->second;
-        const int l = prepareAndLat(folder);
-        folderChainLats[folder] = l;
-        return l;
-    };
-    // ARA (Melodyne 等) の再生役も非リアルタイムで準備し直す (チェーンと同じ書き出し作法)。
-    // ARA の修正はクリップの中身なので Pre-Fader でも通す (キー変更/伸縮と同じ扱い)
-    auto araLatFor = [&](int ti) -> int
-    {
-        if (ti < 0 || ti >= (int) snap0->clipRenderers.size()) return 0;
-        auto& r = snap0->clipRenderers[(size_t) ti];
-        if (r == nullptr) return 0;
-        r->setOfflineRenderMode(true, sr, blockSize);
-        bouncedRenderers.push_back(r);
-        return r->getLatencySamples();
-    };
-    {
-        auto noteLat = [&](int ti, Track* trk, Track* folder)
-        {
-            if (!exportTrackActive(ti, trk, explicitFilter, includeSet, anySolo, folder)) return;
-            // Pre-Fader は素のクリップ音のみ (プラグインを掛けない) なので遅延補正も不要 = 0。
-            // フォルダ配下の子は「自身のチェーン + 親フォルダのチェーン」が合計経路遅延
-            // (再生の preparePlayback と同じ式)。ARA の再生役の遅延は Pre/Post とも乗る。
-            const int lat = araLatFor(ti) + (preFader ? 0 : (prepareAndLat(trk) + folderLatFor(folder)));
-            pdcTrackLatById[ti] = lat;
-            pdcMaxLat      = juce::jmax(pdcMaxLat, lat);
-            pdcMaxTrackIdx = juce::jmax(pdcMaxTrackIdx, ti);
-        };
-        for (auto& [ti, trk] : snap0->clipTracks) noteLat(ti, trk, folderOfIn(*snap0, ti));
-        for (auto& mp : snap0->midi)
-            noteLat(mp.trackIdx, mp.track, folderOfIn(*snap0, mp.trackIdx));
-
-        // クリック (メトロノーム) トラックのチェーン遅延も最大遅延に含める。クリックはトラックと
-        // 同じ INS チェーンを通ってからマスター後に加算されるため、これを入れないとクリックに
-        // 重いプラグインを挿したときクリックだけがずれる。
-        Track* clickTr0 = snap0->clickTrack;
-        const bool clickAuto0 = !explicitFilter && clickTr0 != nullptr && !clickTr0->isMuted()
-                                && !(anySolo && !clickTr0->isSoloed());
-        clickWillPlay = (includeClick && clickTr0 != nullptr) || clickAuto0;
-        if (clickWillPlay && clickTr0 != nullptr)
-        {
-            clickChainLat = prepareAndLat(clickTr0);
-            pdcMaxLat = juce::jmax(pdcMaxLat, clickChainLat);
-        }
-    }
-
-    // マスターチェーン遅延 (Pre-Fader はマスターを通さないので 0)。全体の絶対遅延に含める。
-    int masterLat = 0;
-    if (!preFader && masterChain && masterChain->getNumPlugins() > 0)
-    {
-        bouncePrepareChain(*masterChain);   // オフライン再構成 (マスターはモニタ対象外)
-        masterLat = masterChain->getTotalLatencySamples();
-    }
-    const int totalSkip = pdcMaxLat + masterLat;
-
-    // 書き出し完了 (早期 return / 例外含む) で必ず realtime へ復帰させる。
-    // setNonRealtime(false) + 再 prepare を realtime のブロックサイズ (currentBufferSize) で。
-    // 復帰の SR/blockSize は開始時スナップショットではなく**破棄時点の現在値**を読む — 書き出し中に
-    // デバイス再起動 (デバイス切替 / SR 変更) が起きると audioDeviceAboutToStart が新 SR で
-    // 再 prepare するため、開始時値で上書きするとチェーン (と prepared フラグ) が誤った SR の
-    // まま次の preparePlayback まで残る。停止中 (現在値 0) は開始時値へフォールバック。
-    struct BounceRestore
-    {
-        AudioEngine& eng; std::vector<PluginChain*>& chains;
-        std::vector<std::shared_ptr<ExternalClipRenderer>>& renderers; double fbSr; int fbBs;
-        ~BounceRestore()
-        {
-            const double s = eng.currentSampleRate > 0.0 ? eng.currentSampleRate : fbSr;
-            const int    b = eng.currentBufferSize  > 0  ? eng.currentBufferSize  : fbBs;
-            for (auto* c : chains) if (c) c->setOfflineRenderMode(false, s, b);
-            for (auto& r : renderers) if (r) r->setOfflineRenderMode(false, s, b);
-        }
-    } bounceRestore { *this, bouncedChains, bouncedRenderers, sr, restoreBlock };
-
-    // 各トラックの遅延ライン (index = 絶対トラック index)。delaySamples = pdcMaxLat - 自身の遅延。
-    std::vector<TrackDelay> trackDelays;
-    if (pdcMaxLat > 0 && pdcMaxTrackIdx >= 0)
-    {
-        trackDelays.resize((size_t)(pdcMaxTrackIdx + 1));
-        const int dlen = juce::jmax(1, pdcMaxLat + blockSize);
-        for (auto& [ti, lat] : pdcTrackLatById)
-        {
-            auto& d = trackDelays[(size_t)ti];
-            d.delaySamples = pdcMaxLat - lat;
-            if (d.delaySamples > 0) { d.buf.setSize(2, dlen, false, true, true); d.writePos = 0; }
-        }
-    }
-    // クリックの遅延ライン: クリックは自身の INS チェーンで clickChainLat 遅れて出るため、
-    // マスター後のトラック (totalSkip) と揃えるには残り (totalSkip - clickChainLat) だけ足す。
-    // pdcMaxLat >= clickChainLat なので cd >= masterLat >= 0。
-    TrackDelay clickDelay;
-    {
-        const int cd = totalSkip - clickChainLat;
-        if (cd > 0)
-        {
-            clickDelay.delaySamples = cd;
-            clickDelay.buf.setSize(2, cd + blockSize, false, true, true);
-        }
-    }
-    const int renderSamp = totalSamp + totalSkip;   // 絶対遅延分を余分にレンダリングして前詰めで読み飛ばす
-
-    // per-block で使い回す作業領域 (ループ外確保・毎ブロックのヒープ確保を避ける)。
-    // 中身は per-block snap から再構築するが、容量は保持される。
-    std::vector<int>    activeIdx;
-    std::vector<Track*> activeTracks;
-    juce::AudioBuffer<float> trackBuf(2, blockSize);
-
-    // ── オーディオトラックの処理を複数コアへ分ける (2026-12) ──
-    // 再生と同じく「トラックごとのクリップ読み出し → プラグイン → 遅延補正」だけを並列にし、
-    // 音量/パン/送りの合算は下の直列ループでトラック順に行う = 出力はスレッド数に依らずビット同一。
-    // 再生用の workerPool は audio thread 専用なので使わず、書き出しの間だけ専用のワーカーを起こす。
-    // 設定「オーディオのマルチコア処理」が OFF なら書き出しも 1 本 (スレッド非対応プラグイン向け)。
-    AudioWorkerPool exportPool;
-    if (multicoreEnabled.load())
-        exportPool.start(forcedWorkerCount >= 0 ? forcedWorkerCount
-                                                : juce::jmax(0, juce::SystemStats::getNumCpus() - 2));
-    std::vector<juce::AudioBuffer<float>> exportTrackBufs;     // アクティブトラックごと (ai 添字)
-    std::vector<juce::AudioBuffer<float>> exportScratchBufs;   // renderClip のスクラッチもトラックごと
-    struct ExportJobCtx
-    {
-        AudioEngine*                           self;
-        PlaybackSnapshot*                      snap;
-        const std::vector<int>*                idx;
-        const std::vector<Track*>*             trks;
-        std::vector<juce::AudioBuffer<float>>* bufs;
-        std::vector<juce::AudioBuffer<float>>* scratches;
-        std::vector<TrackDelay>*               delays;
-        EnginePlayHead*                        head;
-        double                                 posStart;
-        int                                    n;
-        bool                                   preFader;
-    };
-    // 1 トラック分 (並列ジョブ)。触るのは ai / tidx ごとに独立した状態だけ
-    // (自分のバッファ・スクラッチ・遅延ライン・自分のチェーン・トラック単位の reader)
-    const AudioWorkerPool::JobFn exportTrackJob = [](void* ctxPtr, int ai)
-    {
-        auto& c = *static_cast<ExportJobCtx*>(ctxPtr);
-        auto& buf = (*c.bufs)[(size_t) ai];
-        auto& scratch = (*c.scratches)[(size_t) ai];
-        buf.setSize(2, c.n, false, false, true);
-        scratch.setSize(2, c.n, false, false, true);
-        buf.clear();
-        const int tidx = (*c.idx)[(size_t) ai];
-        if (tidx < (int) c.snap->clipsByTrack.size())
-            for (int ci : c.snap->clipsByTrack[(size_t) tidx])
-                if (! c.snap->clips[(size_t) ci].externallyRendered)
-                    c.self->renderClip(c.snap->clips[(size_t) ci], buf, scratch, c.posStart, c.n,
-                                       /*preFader*/ true, /*allowStreaming*/ false);
-        // ARA: プラグインが鳴らすクリップの音 (再生と同じくチェーンの前・トラックごとの再生役)
-        if (tidx < (int) c.snap->clipRenderers.size())
-            if (auto* r = c.snap->clipRenderers[(size_t) tidx].get())
-                r->renderBlockOffline(buf, c.n, c.head);
-
-        // Pre-Fader は「波形のみ」= プラグイン (Melodyne 等) を通さない (Vol/Pan/Rev/master も
-        // 通さないのは addTrackOut 側)。Post-Fader のときだけチェーンを通す。
-        auto* track = (*c.trks)[(size_t) ai];
-        if (!c.preFader && track && track->getPluginChain().getNumPlugins() > 0)
-        {
-            juce::MidiBuffer midi;
-            track->getPluginChain().processBlock(buf, midi, c.head);
-        }
-
-        // PDC: 自分より遅いトラックに合わせて遅延させミックスに揃える (再生時と同じ)。
-        // Pre-Fader は上でプラグインを通さない = 遅延補正も無効 (noteLat で lat=0)。
-        c.self->applyTrackDelay(*c.delays, tidx, buf, c.n);
-    };
-
-    int feedPos = 0;
-    while (feedPos < renderSamp)
-    {
-        if (shouldCancel && shouldCancel()) return;   // 呼び出し側が結果を捨てる
-        const int n = juce::jmin(blockSize, renderSamp - feedPos);
-        blockBuf.setSize(2, n, false, false, true);
-        blockBuf.clear();
-
-        const double posStart = startSec + (double)feedPos / sr;
-        if (exportCfg) fillPlayHead(exportHead, posStart, sr, *exportCfg,
-                                    /*playing*/ true, /*recording*/ false,
-                                    /*looping*/ false, 0.0, 0.0);
-
-        // メトロノームの合成結果 (スコープ内で生成し、マスター処理後に加算する)
-        bool  clickActive = false, clickChainStereo = false;
-        float clickGL = 0.0f, clickGR = 0.0f;
-
-        {
-            // 再生スナップショットを per-block で取得する (旧 playbackLock 相当)。per-block にする
-            // ことで clearPlayback() の drain がこのレンダリングを 1 ブロック分だけ待てば解放される。
-            std::shared_ptr<PlaybackSnapshot> snap;
-            { const juce::SpinLock::ScopedLockType l(snapshotLock); snap = activeSnapshot; }
-
-            // アクティブトラック収集 (clipTracks ベースで O(トラック数)。全 clips 走査しない)。
-            // フィルタ (explicitFilter / includeSet / anySolo) はセットアップで凍結済みの
-            // 唯一の実体を参照する = PDC 遅延マップと構造的に一致 (書き出し中の mute/solo
-            // 変更で対象集合だけがずれない)。snap は per-block なので集合の再構築のみ行う。
-            activeIdx.clear();
-            activeTracks.clear();
-            for (auto& [ti, trk] : snap->clipTracks)
-            {
-                if (!exportTrackActive(ti, trk, explicitFilter, includeSet, anySolo,
-                                       folderOfIn(*snap, ti))) continue;
-                activeIdx.push_back(ti);
-                activeTracks.push_back(trk);
-            }
-
-            trackBuf.setSize(2, n, false, false, true);
-            bool sendActive = false;                          // このブロックにリバーブ送りがあるか
-
-            // トラックのドライを blockBuf へ、リバーブ送り (Rev スライダー) を sendBuf へ加算。
-            // Post-Fader: gL/gR = vol/pan、送りは gL*rs (再生と同じ post-fader 送り)。
-            // Pre-Fader: クリップの素の音のみ (Vol/Pan/Rev/master を一切通さない)。
-            //   リバーブ送りは再生では post-fader なので、Pre では送り自体を出さない
-            //   (Pre を選ぶ = 加工前の素材が欲しい、なので Rev も混ぜない・要望 2026-07)
-            auto addTrackOut = [&](int tidx, Track* track, const juce::AudioBuffer<float>& buf)
-            {
-                if (preFader)
-                {
-                    // 素のクリップ音のみ (Vol/Pan/Rev なし。フォルダバス/チェーンも通さない)
-                    blockBuf.addFrom(0, 0, buf, 0, 0, n, 1.0f);
-                    blockBuf.addFrom(1, 0, buf, 1, 0, n, 1.0f);
-                    return;
-                }
-
-                const auto [gL, gR] = trackGains(track);
-
-                // フォルダ配下の子はフォルダバスへ、それ以外はドライミックスへ (再生と同じ)
-                juce::AudioBuffer<float>* dest = &blockBuf;
-                if (auto* fld = folderOfIn(*snap, tidx))
-                {
-                    auto it = offFolderBusIdx.find(fld);
-                    if (it != offFolderBusIdx.end())
-                    {
-                        auto& ob = offFolderBuses[(size_t)it->second];
-                        if (!ob.fed)
-                        {
-                            ob.buf.setSize(2, n, false, false, true);
-                            ob.buf.clear();
-                            ob.fed = true;
-                        }
-                        dest = &ob.buf;
-                    }
-                }
-                dest->addFrom(0, 0, buf, 0, 0, n, gL);
-                dest->addFrom(1, 0, buf, 1, 0, n, gR);
-
-                const float rs = track ? Track::reverbSendGain(track->getReverbSend()) : 0.0f;
-                if (rs > 0.0001f)
-                {
-                    if (!sendActive)
-                    {
-                        sendBuf.setSize(2, n, false, false, true);
-                        sendBuf.clear();
-                        sendActive = true;
-                    }
-                    sendBuf.addFrom(0, 0, buf, 0, 0, n, gL * rs);
-                    sendBuf.addFrom(1, 0, buf, 1, 0, n, gR * rs);
-                }
-            };
-
-            // 1) トラックごとの処理 (並列)。バッファはアクティブトラック数まで増やして使い回す
-            while (exportTrackBufs.size() < activeIdx.size())
-            {
-                exportTrackBufs.emplace_back(2, blockSize);
-                exportScratchBufs.emplace_back(2, blockSize);
-            }
-            ExportJobCtx jctx { this, snap.get(), &activeIdx, &activeTracks, &exportTrackBufs,
-                                &exportScratchBufs, &trackDelays, &exportHead, posStart, n, preFader };
-            const int nActive = (int) activeIdx.size();
-            if (exportPool.getNumWorkers() > 0 && nActive >= kMinTracksForThreads)
-                exportPool.parallelFor(nActive, exportTrackJob, &jctx);
-            else
-                for (int ai = 0; ai < nActive; ++ai) exportTrackJob(&jctx, ai);
-
-            // 2) 合算はトラック順に直列 (加算順が固定 = 出力はスレッド数に依らず同じ)
-            for (size_t ai = 0; ai < activeIdx.size(); ++ai)
-                addTrackOut(activeIdx[ai], activeTracks[ai], exportTrackBufs[ai]);
-
-            // ── MIDI トラック (内蔵シンセ / INS 音源) のレンダリング ──
-            // 従来はここが無く、MIDI トラックの書き出しが常に無音になっていた (2026-07 修正)。
-            // イベント収集・移調・シンセ/チェーンの流れはリアルタイム再生ブランチと同じ。
-            // MIDI トラックにも PDC (applyTrackDelay) をかける (下記)。
-            const double posEndMidi = posStart + (double)n / sr;
-            for (auto& mp : snap->midi)
-            {
-                if (!exportTrackActive(mp.trackIdx, mp.track, explicitFilter, includeSet, anySolo,
-                                       folderOfIn(*snap, mp.trackIdx)))
-                    continue;
-                // クリップ 0 個で synth もチェーンも無い MIDI トラックは何も出さない
-                // (空 MIDI トラックを snap に含めるようにした分のコスト節約・出力不変)
-                if (mp.events.empty() && !mp.track->isSynthEnabled()
-                    && mp.track->getPluginChain().getActivePluginCountAtomic() == 0)
-                    continue;
-
-                auto& syn = offlineSynths[mp.trackIdx];
-                if (!syn)
-                {
-                    syn = std::make_unique<InternalSynth>();
-                    syn->prepareToPlay(sr, blockSize);
-                }
-                syn->setWaveform(mp.track->getSynthWaveform());
-                const int transpose = mp.track->getTotalTransposeSemitones();
-
-                offlineMidi.clear();
-                // 途中からの書き出しでも音色/ベンドが合うよう、開始ブロックで
-                // startSec より前の PC/CC/PB/CP の最終値を再送する (再生のシーク時と同じ)
-                if (feedPos == 0)
-                    appendMidiStateResend(offlineMidi, mp.events, posStart);
-
-                auto evIt = std::lower_bound(mp.events.begin(), mp.events.end(), posStart,
-                    [](const juce::MidiMessage& m, double v) { return m.getTimeStamp() < v; });
-                for (; evIt != mp.events.end(); ++evIt)
-                {
-                    const double t = evIt->getTimeStamp();
-                    if (t >= posEndMidi) break;
-                    juce::MidiMessage out = *evIt;
-                    if (transpose != 0 && out.isNoteOnOrOff())
-                        out.setNoteNumber(juce::jlimit(0, 127, out.getNoteNumber() + transpose));
-                    offlineMidi.addEvent(out, juce::jlimit(0, n - 1,
-                                                           (int)((t - posStart) * sr)));
-                }
-
-                trackBuf.clear();
-                // 内蔵シンセ ON なら音を書き、OFF なら MIDI を INS チェーン (VST 音源等) だけに渡す
-                if (mp.track->isSynthEnabled())
-                    syn->processBlock(trackBuf, offlineMidi);
-                if (mp.track->getPluginChain().getNumPlugins() > 0)
-                    mp.track->getPluginChain().processBlock(trackBuf, offlineMidi, &exportHead);
-
-                // PDC: 遅延の無い (または少ない) MIDI トラックも最遅トラックに合わせて遅延させる。
-                applyTrackDelay(trackDelays, mp.trackIdx, trackBuf, n);
-
-                addTrackOut(mp.trackIdx, mp.track, trackBuf);
-            }
-
-            // ── フォルダバス: 子の合算に INS チェーン → フォルダ Vol を掛けてドライへ加算 ──
-            // 実時間ブランチと同じ順序 (トラック/MIDI 加算後・リバーブ送りウェットの前)。
-            // Pre-Fader では子が直接 blockBuf へ入る (fed が立たない) ため no-op。
-            for (auto& ob : offFolderBuses)
-            {
-                if (!ob.fed) continue;
-                ob.fed = false;
-                if (ob.track == nullptr) continue;
-                if (ob.track->getPluginChain().getNumPlugins() > 0)
-                {
-                    juce::MidiBuffer midi;
-                    ob.track->getPluginChain().processBlock(ob.buf, midi, &exportHead);
-                }
-                // フォルダの Vol / Pan / リバーブ送り (実時間ブランチと同じ式・同じ順序)
-                const auto [fGL, fGR] = trackGains(ob.track);
-                blockBuf.addFrom(0, 0, ob.buf, 0, 0, n, fGL);
-                blockBuf.addFrom(1, 0, ob.buf, 1, 0, n, fGR);
-
-                const float frs = Track::reverbSendGain(ob.track->getReverbSend());
-                if (frs > 0.0001f)
-                {
-                    if (!sendActive)
-                    {
-                        sendBuf.setSize(2, n, false, false, true);
-                        sendBuf.clear();
-                        sendActive = true;
-                    }
-                    sendBuf.addFrom(0, 0, ob.buf, 0, 0, n, fGL * frs);
-                    sendBuf.addFrom(1, 0, ob.buf, 1, 0, n, fGR * frs);
-                }
-            }
-
-            // ── リバーブ送りバス: ウェットを生成してドライへ加算 (2026-07 追加) ──
-            // 実時間と同じくマスターチェーンの前段。rs > 0 のトラックがある限り毎ブロック
-            // 処理されるので、クリップ終了後のテールも書き出しに乗る。
-            // 旧実装はここが無く、Rev スライダーを上げても書き出しには乗らなかった
-            if (sendActive)
-            {
-                offlineReverbBus.processStereo(sendBuf.getWritePointer(0),
-                                               sendBuf.getWritePointer(1), n);
-                blockBuf.addFrom(0, 0, sendBuf, 0, 0, n, 1.0f);
-                blockBuf.addFrom(1, 0, sendBuf, 1, 0, n, 1.0f);
-            }
-
-            // ── メトロノーム (CLICK トラック) の合成 (2026-07 追加) ──
-            // 混ぜる条件は 2 系統:
-            //  - includeClick=true (2 ミックス書き出し。ダイアログ経路は常に明示トラック
-            //    リストを渡すため、呼び出し側が「鳴っている状態か」を判定してこのフラグで指示)
-            //  - 明示選択なしの通常ミックスダウンでは非ミュート + Solo 規則で自動判定
-            // stems (明示選択・フラグ無し) では従来どおり除外。
-            // 合成式・INS チェーン経由・vol/pan 後段は実時間 (audioDeviceIOCallback) と同一。
-            // 混ぜるか自体はセットアップで凍結済み (clickWillPlay) — per-block でミュート/ソロを
-            // 再評価すると、クリック遅延ライン (clickDelay) の有無や PDC 算入と食い違うため。
-            // clickTr は per-block snap から取る (null になり得るのでガード)
-            Track* clickTr = snap->clickTrack;
-            if (clickWillPlay && clickTr != nullptr)
-            {
-                clickBlock.setSize(2, n, false, false, true);
-                clickBlock.clear();
-                clickSynthOffline.render(clickBlock.getWritePointer(0), n, sr,
-                                         clickBlockAt(posStart, exportCfg.get()), /*allowNew*/ true);
-
-                // CLICK トラックの INS チェーン (EQ 等) を通す
-                if (clickTr->getPluginChain().getNumPlugins() > 0)
-                {
-                    clickBlock.copyFrom(1, 0, clickBlock, 0, 0, n);   // dual-mono 化
-                    juce::MidiBuffer midi;
-                    clickTr->getPluginChain().processBlock(clickBlock, midi, &exportHead);
-                    clickChainStereo = true;
-                }
-
-                // PDC: クリックはマスター通過後に加算されるため、全体の絶対遅延 totalSkip 分
-                // 遅延させてトラック (マスター後) と時間を揃える。
-                applyDelayLine(clickDelay, clickBlock, n);
-
-                // vol/pan はチェーン後段 (実時間と同じ)。クリック基本音量 = トラックゲイン × 0.5。
-                // Pre-Fader ではフェーダー/パンを掛けない (他トラックと同じ扱い)
-                const auto g = preFader ? PanGains{} : trackGains(clickTr);
-                clickGL = g.l * 0.5f;
-                clickGR = g.r * 0.5f;
-                clickActive = true;
-            }
-        }
-
-        // Pre-fader はマスターインサート/ゲインを適用しない（純粋なクリップ音）
-        if (!preFader)
-        {
-            if (masterChain && masterChain->getNumPlugins() > 0)
-            {
-                juce::MidiBuffer midi;
-                masterChain->processBlock(blockBuf, midi, &exportHead);
-            }
-            blockBuf.applyGain(masterGain.load());
-        }
-
-        // メトロノームは実時間と同じくマスターチェーン/ゲインを通さずここで加算する
-        if (clickActive)
-        {
-            blockBuf.addFrom(0, 0, clickBlock, 0, 0, n, clickGL);
-            blockBuf.addFrom(1, 0, clickBlock, clickChainStereo ? 1 : 0, 0, n, clickGR);
-        }
-
-        // ── 出力へコピー (PDC の絶対遅延 totalSkip 分を先頭で読み飛ばす) ──
-        // このブロックの feed サンプル [feedPos, feedPos+n) は export サンプル
-        // [feedPos-totalSkip, ...) に対応する。負域 (先頭のプラグイン鳴り込み) は捨てる。
-        int srcOff = 0, dst = feedPos - totalSkip, cnt = n;
-        if (dst < 0) { srcOff = -dst; dst = 0; cnt = n - srcOff; }
-        if (cnt > 0 && dst < totalSamp)
-        {
-            cnt = juce::jmin(cnt, totalSamp - dst);
-            for (int ch = 0; ch < 2; ++ch)
-                outBuffer.copyFrom(ch, dst, blockBuf, ch, srcOff, cnt);
-        }
-
-        feedPos += n;
-        // 進捗は feed 位置 / 全レンダリング長 (= totalSamp + totalSkip) で報告する。前詰めの
-        // プリロール中も滑らかに進む (旧: exportWritten/totalSamp は先頭 totalSkip 分 0 に張り付いた)。
-        if (progress) progress((double)feedPos / (double)renderSamp);
-    }
 }
 
 void AudioEngine::mixInputMonitoring(const float* const* inputChannelData, int numInputChannels,
@@ -3041,7 +2335,7 @@ void AudioEngine::processAudioSegment(
                     chainMidiScratch.clear();
                     // 停止した直後: 再生中のクリップの音が鳴り残らないように止める
                     if (midiFlushLiveChain)
-                        appendNotesOff(chainMidiScratch, mp->events, mp->track->getTotalTransposeSemitones(), false);
+                        addClipNotesOff(chainMidiScratch, mp->events, mp->track->getTotalTransposeSemitones(), false);
                     chainMidiScratch.addEvents(liveMidiScratch, 0, numSamples, 0);
                     chain->processBlock(buf, chainMidiScratch, &playHead);
 
@@ -3373,11 +2667,11 @@ void AudioEngine::processAudioSegment(
 
             // 状態再送: posStart より前にあった Program Change / Control Change /
             // Pitch Bend / Channel Pressure をブロック先頭 (sample 0) で再送する
-            // (実体は appendMidiStateResend・書き出しの開始ブロックと共用)
+            // (実体は addStateBefore・書き出しの開始ブロックと共用)
             if (flushNotes)
-                appendNotesOff(mb, mp.events, transpose, mp.trackIdx != liveMidiTarget);
+                addClipNotesOff(mb, mp.events, transpose, mp.trackIdx != liveMidiTarget);
             if (needsStateRefresh)
-                appendMidiStateResend(mb, mp.events, posStart);
+                addStateBefore(mb, mp.events, posStart);
 
             // 移調量が変わった場合は、posStart 時点で保持中のノート (note-on 済み・未 note-off) を
             // 新シフトで sample 0 に鳴らし直す ("再度鳴らす")。これで Octave/Semitone をリアルタイムに

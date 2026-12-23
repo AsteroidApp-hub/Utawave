@@ -570,6 +570,17 @@ private:
                             float* const* outputChannelData, int numOutputChannels,
                             int numSamples, class PluginChain* monChain,
                             int monInputCh, bool monStereo, float monPan, float monGain);
+    static void finishClick(Track* click, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi,
+                            EnginePlayHead* head, TrackDelay& delay, int numSamples);
+
+    std::shared_ptr<PlaybackSnapshot>  grabSnapshot();
+    std::shared_ptr<const AppSettings> grabAppSettings();
+    void renderTrackClips(PlaybackSnapshot& snap, int trackIdx, juce::AudioBuffer<float>& buf,
+                          juce::AudioBuffer<float>& scratch, double posStart, int numSamples, bool allowStreaming);
+
+    // 書き出し 1 回分 (AudioEngine_Export.cpp)
+    struct OfflineRender;
+
     // UI スレッド読み出し用 (preparePlayback の autoCrossfade / zeroCrossingFade)。
     AppSettings               appSettings;
     // audio スレッド読み出し用スナップショット (メトロノーム区間が bpmChanges/meterChanges の vector を
@@ -845,6 +856,7 @@ private:
         Track*  track    { nullptr };
         std::vector<juce::MidiMessage> events;   // タイムスタンプ = タイムライン秒、昇順ソート
         int     lastTranspose { 0 };             // 直前のトランスポーズ値（差分検知用）
+        bool    isSilent() const;
     };
     // 再生に必要な状態を 1 つにまとめた不変構造 (shared_ptr で lock-free 公開)。
     //  - clips / midi : 公開後は完全に不変 (audio thread は読むだけ)
@@ -900,6 +912,10 @@ private:
         std::vector<FolderBus> folderBuses;       // trackIdx 昇順 (加算順の決定論)
         std::vector<int>       folderBusOfTrack;  // trackIdx → folderBuses index (-1 = 非所属)
         std::vector<Track*>    folderOfTrack;     // trackIdx → 親フォルダ Track* (nullptr = 非所属)
+
+        Track*                folderOf(int trackIdx) const noexcept;     // 無ければ nullptr
+        ExternalClipRenderer* rendererOf(int trackIdx) const noexcept;
+        bool                  anySoloed() const noexcept;                // アプリ音声は含まない
     };
     bool   midiFlushOnPlay { true };     // 再生開始時に、前回の再生で鳴り残った音を止める
     bool   midiFlushLiveChain { false }; // 停止した時に、ライブ演奏先の音源の音を止める
