@@ -3,7 +3,7 @@
 
 // MainComponent のキーボードショートカット。
 // keyPressed は「今キーを受け付けてよいか」を見て、分野ごとの関数へ順に渡すだけ。各関数は自分のキーなら処理して true を返す。
-// キーを足す時は、合う関数に 1 つ足し、ショートカット一覧 (MainComponent_DialogsMisc.cpp) とテスト
+// キーを足す時は、合う関数に 1 つ足し、ショートカット一覧 (UI/ShortcutsWindow.cpp) とテスト
 // (Tests/Flow/ShortcutTests.cpp・Tests/golden/keys_*.txt) にも足す。同じキーを 2 か所に書かないこと。
 
 #include "MainComponent.h"

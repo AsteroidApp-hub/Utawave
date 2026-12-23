@@ -131,3 +131,14 @@ MidiExporter::Result MidiExporter::save(const juce::File& dest,
     r.ok = true;
     return r;
 }
+
+bool MidiExporter::hasNotes(const Track& track)
+{
+    for (int i = 0; i < track.getMidiClipCount(); ++i)
+    {
+        std::vector<juce::MidiMessage> events;
+        if (auto* clip = track.getMidiClip(i)) clip->appendPlayableEvents(events, 0.0);
+        if (std::any_of(events.begin(), events.end(), [](auto& m) { return m.isNoteOn(); })) return true;
+    }
+    return false;
+}

@@ -8,6 +8,7 @@
 #include "Localisation.h"
 #include "Audio/StreamMirrorOutput.h"
 #include "UI/PreferencesView.h"
+#include "UI/HelpGuide.h"
 #include "UI/OpenDialog.h"
 
 // 環境設定の中身。1 項目 = 1 回の呼び出しで、表示する文字・どの設定か・変えた時に効かせる処理を
@@ -192,7 +193,7 @@ private:
     {
         // 同梱の使い方ドキュメントの配信の章を開く (ドキュメントが無い環境ではリンクを出さない)
         addHeading(tr(u8"配信"), tr(u8"(配信ソフト連携の手順を見る)"),
-                   mc.findBundledHelpFile().existsAsFile() ? Action([this] { mc.openBundledHelp("streaming"); }) : Action());
+                   HelpGuide::bundledFile().existsAsFile() ? Action([] { HelpGuide::open("streaming"); }) : Action());
 
         DeviceSwitch mirror;
         mirror.text        = tr(u8"配信ミラー出力を使う (いま聞こえている音を別の出力デバイスへも同時に流す)");

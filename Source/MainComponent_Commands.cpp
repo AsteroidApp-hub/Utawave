@@ -6,6 +6,11 @@
 
 #include "MainComponent.h"
 #include "Localisation.h"
+#include "UI/AboutDialog.h"
+#include "UI/AudioSettingsPage.h"
+#include "UI/HelpGuide.h"
+#include "UI/OpenDialog.h"
+#include "UI/ShortcutsWindow.h"
 
 // ── メニューバー ──────────────────────────────────────────────────────
 juce::StringArray MainComponent::getMenuBarNames()
@@ -111,7 +116,7 @@ void MainComponent::menuItemSelected(int menuItemID, int /*topLevelMenuIndex*/)
         case 12: cleanUpUnusedAudio(); break;
         case 100: showAboutDialog(); break;
         case 101: showShortcutsDialog(); break;
-        case 102: showDocumentation(); break;
+        case 102: HelpGuide::open(); break;
         case 200: openLyricsWindow(); break;
         case 103: juce::URL(tr(u8"https://donate.stripe.com/8x29ATdTI6g07vo49S38404")).launchInDefaultBrowser(); break;
         default: break;
@@ -180,4 +185,29 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdOpen:      confirmCloseIfDirty([this] { openProject(); }); return true;
         default: return false;
     }
+}
+
+// ── メニューから開く窓 ──────────────────────────────────────────────
+
+void MainComponent::showAboutDialog() { openDialog(new AboutDialog(), tr(u8"Utawave について"), juce::Colour(0xff2a2c30)); }
+
+// 開いていれば閉じる
+void MainComponent::showShortcutsDialog()
+{
+    if (shortcutsWindow != nullptr) { shortcutsWindow.reset(); return; }
+    auto window = std::make_unique<ShortcutsWindow>();
+    window->onClose = [this] { shortcutsWindow.reset(); };
+    shortcutsWindow = std::move(window);
+}
+
+void MainComponent::showAudioSettings()
+{
+    auto* page = new AudioSettingsPage(audioEngine.getDeviceManager(), [safe = juce::Component::SafePointer<MainComponent>(this)]
+    {
+        if (safe == nullptr || safe->shuttingDown) return;
+        // 機器を替えた結果、曲や音声ファイルのレートと合わなくなっていることがある
+        safe->applyProjectSampleRateToDevice();
+        safe->checkAudioSampleRateMismatch();
+    });
+    audioSettingsWindow = openDialog(page, "Audio Settings", AppColours::panelBg, true);
 }

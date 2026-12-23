@@ -144,8 +144,8 @@ private:
     void testListIsCovered()
     {
         beginTest("every key in the shortcut list has a test, and the list has no unknown keys");
-        const auto source = juce::File(juce::String::fromUTF8(UTAWAVE_TESTS_DIR)).getSiblingFile("Source/MainComponent_DialogsMisc.cpp").loadFileAsString();
-        const auto list = source.fromFirstOccurrenceOf("std::vector<Section> sections = {", false, false).upToFirstOccurrenceOf("\n    };", false, false);
+        const auto source = juce::File(juce::String::fromUTF8(UTAWAVE_TESTS_DIR)).getSiblingFile("Source/UI/ShortcutsWindow.cpp").loadFileAsString();
+        const auto list = source.fromFirstOccurrenceOf("std::vector<Section> list {", false, false).upToFirstOccurrenceOf("\n    };", false, false);
         juce::StringArray listed, tested;
         for (auto line : juce::StringArray::fromLines(list))
         {

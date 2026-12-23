@@ -3398,6 +3398,19 @@ static juce::File languageStoreFile()
     return root.getChildFile("language.txt");
 }
 
+juce::String getSavedLanguageCode()
+{
+    switch (getSavedLanguage())
+    {
+        case Language::Japanese:           return "ja";
+        case Language::English:            return "en";
+        case Language::SimplifiedChinese:  return "zh-Hans";
+        case Language::TraditionalChinese: return "zh-Hant";
+        case Language::Korean:             return "ko";
+    }
+    return "en";
+}
+
 Language getSavedLanguage()
 {
     auto f = languageStoreFile();

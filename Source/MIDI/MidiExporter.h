@@ -6,6 +6,7 @@
 
 class TrackManager;
 struct AppSettings;
+class Track;
 
 // プロジェクト内の MIDI クリップを Standard MIDI File (.mid, Type 1) として書き出す。
 // MidiImporter の逆変換: クリップ内の「クリップ先頭からの秒」タイムスタンプを
@@ -25,4 +26,6 @@ public:
     static Result save(const juce::File& dest,
                        const TrackManager& tracks,
                        const AppSettings& settings);
+
+    static bool hasNotes(const Track&);   // 書き出す音符があるか
 };

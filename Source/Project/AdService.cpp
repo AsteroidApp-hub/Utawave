@@ -200,21 +200,7 @@ void AdService::arrangeForDisplay(std::vector<Ad>& ads, int maxCount, juce::Rand
         ads.resize((size_t) maxCount);
 }
 
-juce::String AdService::languageCode()
-{
-    // 公式サイト (worker / hreflang) と同じ BCP-47 ロケールコードを返す。
-    // worker の normaliseLang は完全一致 ('zh-Hans' 等) を要求するので大文字小文字を保つ。
-    // 未知 / 想定外は英語圏として "en" にフォールバック。
-    switch (Localisation::getSavedLanguage())
-    {
-        case Localisation::Language::Japanese:           return "ja";
-        case Localisation::Language::English:            return "en";
-        case Localisation::Language::SimplifiedChinese:  return "zh-Hans";
-        case Localisation::Language::TraditionalChinese: return "zh-Hant";
-        case Localisation::Language::Korean:             return "ko";
-    }
-    return "en";
-}
+juce::String AdService::languageCode() { return Localisation::getSavedLanguageCode(); }
 
 juce::String AdService::feedUrlForLanguage(const juce::String& baseUrl, const juce::String& lang)
 {

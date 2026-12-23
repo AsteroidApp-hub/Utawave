@@ -152,7 +152,8 @@ target_sources(Utawave PRIVATE
     Source/UI/FloatingWindows.cpp
     Source/MainComponent_TempoDialogs.cpp
     Source/MainComponent_Preferences.cpp
-    Source/MainComponent_DialogsMisc.cpp
+    Source/UI/ShortcutsWindow.cpp
+    Source/UI/HelpGuide.cpp
     Source/Localisation.cpp
     Source/Audio/AudioEngine.cpp
     Source/Audio/AudioEngine_Export.cpp
@@ -442,7 +443,7 @@ target_link_libraries(Utawave PRIVATE
 # ヘルプメニュー「使い方ドキュメント...」が既定ブラウザで開く単一 HTML ファイル。
 # macOS: .app/Contents/Resources/help.html に配置 (Xcode の Copy Bundle Resources)。
 # Windows: 実行ファイル隣へ POST_BUILD でコピー。
-# 言語別ヘルプ (ja=基底 help.html / 英・簡体・繁体・韓国)。showDocumentation() が現在の
+# 言語別ヘルプ (ja=基底 help.html / 英・簡体・繁体・韓国)。HelpGuide が現在の
 # 言語のファイルを開き、無ければ help.html へフォールバックする。
 set(UTAWAVE_HELP_DOCS
     "${CMAKE_CURRENT_SOURCE_DIR}/Docs/help.html"

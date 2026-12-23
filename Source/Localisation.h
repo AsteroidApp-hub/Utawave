@@ -20,6 +20,7 @@ namespace Localisation
     // アプリ全体の言語設定の永続化 (~/Library/Utawave/language.txt)
     Language getSavedLanguage();
     void     saveLanguage(Language lang);
+    juce::String getSavedLanguageCode();   // "ja" / "en" / "zh-Hans" / "zh-Hant" / "ko" (公式サイトと同じ書き方)
 
     // 言語表示名 (設定 UI 用)
     juce::String displayName(Language lang);

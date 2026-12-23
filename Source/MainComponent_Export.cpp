@@ -11,6 +11,7 @@
 #include "Export/ExportDialog.h"
 #include "Export/ExportJobs.h"
 #include "UI/OpenDialog.h"
+#include "MIDI/MidiExporter.h"
 
 namespace
 {
@@ -295,4 +296,30 @@ void MainComponent::showExportDone(const ExportEngine::Options& chosen, const ju
     };
 
     openDialog(content, tr(u8"書き出し完了"));
+}
+
+// ── MIDI (SMF) ──────────────────────────────────────────────────────
+
+// 環境設定で「MIDI を書き出すメニューを表示」をオンにした時だけ使う。保存先を選ぶだけ
+void MainComponent::showMidiExportDialog()
+{
+    const auto tracks = trackManager.getTracks();
+    if (std::none_of(tracks.begin(), tracks.end(), [](Track* t) { return t->isMidiTrack() && MidiExporter::hasNotes(*t); }))
+    {
+        Notice::info(tr(u8"MIDI を書き出す"), tr(u8"書き出せる MIDI ノートがありません"));
+        return;
+    }
+    const auto name = currentProjectFile.existsAsFile() ? currentProjectFile.getFileNameWithoutExtension() : juce::String("Export");
+    fileChooser = std::make_unique<juce::FileChooser>(tr(u8"MIDI を書き出す"), getProjectExportFolder().getChildFile(name + ".mid"), "*.mid");
+    fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+        [this](const juce::FileChooser& fc)
+        {
+            auto file = fc.getResult();
+            if (file == juce::File()) return;
+            if (file.getFileExtension().isEmpty()) file = file.withFileExtension("mid");
+            const auto result = MidiExporter::save(file, trackManager, appSettings);
+            if (result.ok) Notice::info(tr(u8"書き出し完了"), tr(u8"書き出しが完了しました:\n") + file.getFullPathName());
+            else           Notice::warn(tr(u8"書き出し失敗"), result.error.isNotEmpty() ? result.error : tr(u8"書き出しに失敗しました"));
+        });
 }
