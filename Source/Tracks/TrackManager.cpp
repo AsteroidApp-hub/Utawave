@@ -287,6 +287,9 @@ void TrackManager::removeTrack(int index)
 {
     if (index >= 0 && index < (int)tracks.size())
     {
+        // フォルダを消すなら、残る子の参照を先に外す (onChanged の再描画が破棄済みのフォルダを読む)
+        for (auto& t : tracks)
+            if (t->getFolderParent() == tracks[(size_t)index].get()) t->setFolderParent(nullptr);
         tracks.erase(tracks.begin() + index);
         if (onChanged) onChanged();
     }

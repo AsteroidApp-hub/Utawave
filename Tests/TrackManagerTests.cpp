@@ -36,6 +36,7 @@ public:
         testDuplicateExcludeTakeLanes();
         testDuplicateGuardsAndUniqueName();
         testAudioFolderSignature();
+        testRemoveFolderFirst();
         testExtractInsertIndexOf();
         testTrackAddAction();
         testTrackDeleteAction();
@@ -594,6 +595,23 @@ public:
     }
 
     // ── extractTrack / insertTrack / indexOf (トラック追加 Undo の土台) ──
+    void testRemoveFolderFirst()
+    {
+        beginTest("removing a folder before its children leaves no pointer to it");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        auto* folder = tm.addFolderTrack();
+        auto* a = tm.addTrack("a"); auto* b = tm.addTrack("b");
+        a->setFolderParent(folder); b->setFolderParent(folder);
+        folder->setFolderOpen(false);
+        int calls = 0;
+        tm.onChanged = [&] { ++calls; for (int i = 0; i < tm.getTrackCount(); ++i) expect(tm.getTrack(i)->getFolderParent() == nullptr, "stale parent"); };
+        tm.removeTrack(0);     // プロジェクトを閉じる時は先頭から順に消す
+        expectEquals(calls, 1);
+        expect(! a->isHiddenByFolder() && ! b->isHiddenByFolder());
+        tm.onChanged = nullptr;
+    }
+
     void testExtractInsertIndexOf()
     {
         beginTest("extractTrack / insertTrack / indexOf round-trip keeps the instance");
