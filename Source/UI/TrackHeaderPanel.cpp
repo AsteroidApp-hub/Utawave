@@ -648,13 +648,6 @@ void TrackHeaderPanel::refresh()
             if (onTrackEditUndoable) onTrackEditUndoable(track, std::move(m));
             else if (m)              m();
         };
-        // トラック選択は panel.mouseDown 内で e.mods から直接判定するので、
-        // view->onSelected / onSelectedWithMods は無効化 (二重発火による上書き防止)。
-        // ただし child component (M/S/R/I 等) からの onClick → onSelected コールに
-        // 反応してしまうと、その時点では modifier 情報が失われており、shift+click 後の
-        // 範囲選択を単一選択に戻してしまう。よって両方とも空にしておく。
-        view->onSelected         = nullptr;
-        view->onSelectedWithMods = nullptr;
         // Shift+Option+クリックの S/M 一括: 選択集合への適用は MainComponent へ委譲。
         view->onSoloBatch = [this, idx](bool v) { if (onTrackSoloBatch) onTrackSoloBatch(idx, v); };
         view->onMuteBatch = [this, idx](bool v) { if (onTrackMuteBatch) onTrackMuteBatch(idx, v); };

@@ -19,8 +19,7 @@ namespace peek
    #define DROP_EXPOSE(tag, owner, name, ...) \
     struct tag { using type = __VA_ARGS__; friend type access(tag); }; \
     template struct Expose<tag, &owner::name>;
-    DROP_EXPOSE(TrackChipsTag,  TrackHeaderView, fxChips, juce::OwnedArray<juce::TextButton> TrackHeaderView::*)
-    DROP_EXPOSE(MasterChipsTag, MasterPanel,     fxChips, juce::OwnedArray<juce::TextButton> MasterPanel::*)
+    DROP_EXPOSE(ChipsTag, InsertRack, fxChips, juce::OwnedArray<juce::TextButton> InsertRack::*)
     DROP_EXPOSE(TimeToXTag,     TimelineView, positionToX, double (TimelineView::*)(double) const)
 }
 
@@ -186,7 +185,8 @@ private:
     }
     static juce::OwnedArray<juce::TextButton>& chips(App& a, int t)
     {
-        return t < 0 ? master(a).*access(peek::MasterChipsTag{}) : (*header(a, t)).*access(peek::TrackChipsTag{});
+        InsertRack& rack = t < 0 ? static_cast<InsertRack&>(master(a)) : *header(a, t);
+        return rack.*access(peek::ChipsTag{});
     }
     static void put(App& a, int t, int slot, const char* id, float value)
     {

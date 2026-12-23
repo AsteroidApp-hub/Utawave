@@ -21,8 +21,7 @@ namespace peek
    #define MENU_EXPOSE(Class, name, ...) \
     struct Class##name##Tag { using type = __VA_ARGS__; friend type access(Class##name##Tag); }; \
     template struct Expose<Class##name##Tag, &Class::name>;
-    MENU_EXPOSE(TrackHeaderView, fxChips, juce::OwnedArray<juce::TextButton> TrackHeaderView::*)
-    MENU_EXPOSE(MasterPanel, fxChips, juce::OwnedArray<juce::TextButton> MasterPanel::*)
+    MENU_EXPOSE(InsertRack, fxChips, juce::OwnedArray<juce::TextButton> InsertRack::*)
     MENU_EXPOSE(PianoRollEditor, timeToX, int (PianoRollEditor::*)(double) const)
     MENU_EXPOSE(PianoRollEditor, pitchToY, int (PianoRollEditor::*)(int) const)
     MENU_EXPOSE(TransportBar, snapBtn, juce::TextButton TransportBar::*)
@@ -434,9 +433,9 @@ private:
         struct Side { const char* name; std::function<PluginChain&()> chain; std::function<juce::Component*()> owner; std::function<juce::TextButton*(int)> chip; int slots; };
         const std::vector<Side> sides {
             { "track", [&]() -> PluginChain& { return track(Vocal)->getPluginChain(); }, [&]() -> juce::Component* { return header(Vocal); },
-              [&](int i) { return MENU_GET(*header(Vocal), TrackHeaderView, fxChips)[i]; }, Track::insertSlotCount },
+              [&](int i) { return MENU_GET(*header(Vocal), InsertRack, fxChips)[i]; }, Track::insertSlotCount },
             { "master", [&]() -> PluginChain& { return a.engine().getMasterChain(); }, [&]() -> juce::Component* { return &master; },
-              [&](int i) { return MENU_GET(master, MasterPanel, fxChips)[i]; }, MENU_GET(master, MasterPanel, fxChips).size() } };
+              [&](int i) { return MENU_GET(master, InsertRack, fxChips)[i]; }, MENU_GET(master, InsertRack, fxChips).size() } };
         for (auto& s : sides)
         {
             const auto openChip = [&](int i) { pump(40); auto* chip = s.chip(i); s.owner()->mouseDown(mouseAt(*chip, { 30, 8 }, juce::ModifierKeys::rightButtonModifier, { 30, 8 })); };
@@ -482,7 +481,7 @@ private:
         }
 
         beginTest("track menu: insert FX");
-        pump(40); MENU_GET(*header(Guide), TrackHeaderView, fxChips)[0]->triggerClick(); Menu::choose({ "Utawave", comp }); closeEditors();
+        pump(40); MENU_GET(*header(Guide), InsertRack, fxChips)[0]->triggerClick(); Menu::choose({ "Utawave", comp }); closeEditors();
         const auto fx = jp(u8"インサート FX");
         openTrack(Guide); expect(Menu::choose({ fx, comp, edit })); expectEquals(editorWindows(), 1); closeEditors();
         edits("delete", [&] { openTrack(Guide); }, { fx, comp, del }, [&] { expectEquals(names(track(Guide)->getPluginChain()), juce::String()); });
@@ -749,7 +748,7 @@ private:
             [&](App& a) { MENU_GET(a.toolbar(), TransportBar, countInBtn).triggerClick(); },
             [&](App& a) { rightClickAt(FLOW_GET(a.mc, masterPanel), { 10, 10 }); },
             [&](App& a) { rightClickAt(a.headers(), { 60, 10 }); },
-            [&](App& a) { track(Vocal)->setInsertSlotsVisible(true); a.headers().forceRebuild(); MENU_GET(*header(Vocal), TrackHeaderView, fxChips)[0]->triggerClick(); } };
+            [&](App& a) { track(Vocal)->setInsertSlotsVisible(true); a.headers().forceRebuild(); MENU_GET(*header(Vocal), InsertRack, fxChips)[0]->triggerClick(); } };
         int n = 0;
         for (auto& f : open)
         {

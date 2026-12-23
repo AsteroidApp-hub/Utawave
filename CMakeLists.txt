@@ -202,7 +202,9 @@ target_sources(Utawave PRIVATE
     Source/UI/Toolbar.cpp
     Source/UI/TapTempoDialog.cpp
     Source/UI/TrackHeaderPanel.cpp
+    Source/UI/InsertRack.cpp
     Source/UI/TrackHeaderView.cpp
+    Source/UI/TrackHeaderView_Draw.cpp
     Source/UI/TrackHeaderView_Interaction.cpp
     Source/UI/TimelineView.cpp
     Source/UI/TimelineView_Drawing.cpp
@@ -605,7 +607,9 @@ if(UTAWAVE_BUILD_TESTS)
         ${UTAWAVE_TIMELINE_SOURCES}
         Tests/TrackHeaderTests.cpp
         Source/UI/TrackHeaderPanel.cpp
+        Source/UI/InsertRack.cpp
         Source/UI/TrackHeaderView.cpp
+        Source/UI/TrackHeaderView_Draw.cpp
         Source/UI/TrackHeaderView_Interaction.cpp
         $<$<PLATFORM_ID:Windows>:Source/Audio/AppAudioCapture_win.cpp>
         $<$<NOT:$<PLATFORM_ID:Windows>>:Source/Audio/AppAudioCapture_stub.cpp>
