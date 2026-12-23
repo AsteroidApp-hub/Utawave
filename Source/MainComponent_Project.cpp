@@ -378,6 +378,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // ジョブを新プロジェクトへ適用しないため。ここで破棄すればスケジュール済みの
     // processNextPendingPluginRestore は空振りして安全に止まる)
     pendingPluginRestores.clear();
+    ++projectGeneration;
     audioEngine.clearPlayback();
     // 別プロジェクトの読み込みは既存クリップ/トラックを全破棄するため、それらを指す Undo 履歴を
     // 破棄する (旧クリップへのダングリング = use-after-free を防ぐ。オーディオ/MIDI 両方に有効)。
@@ -848,44 +849,42 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
 // 保存/書き出しの前には flushPendingPluginRestores() で残りを同期確定する (欠けたチェーンを
 // 保存/バウンスしてしまうデータ損失の防止)。内蔵エフェクトは load 内で即時復元済み。
 
-bool MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d)
+void MainComponent::applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d)
 {
     // 挿入先チェーンを解決。トラックが復元前に削除されていたら安全にスキップする
     // (d.track は生ポインタだが、参照せずポインタ一致だけを見るので dangling でも安全)
     PluginChain* chain = nullptr;
     if (d.track == nullptr)                 chain = &audioEngine.getMasterChain();
     else if (trackStillExists(d.track))     chain = &d.track->getPluginChain();
-    if (chain == nullptr) return false;
+    if (chain == nullptr || d.xml == nullptr) return;
 
-    // 読み込めなかったプラグインは保存データをチェーンに預ける (保存時に書き戻す = 設定を失わない)
-    auto keepMissing = [&]
-    {
-        missingPluginsAtLoad.push_back({ d.track != nullptr ? d.track->getName() : juce::String(), d.name });
-        if (d.xml == nullptr) return;
-        ++chainRestoreQuiet;   // 開いた直後の状態なので未保存の変更扱いにしない
-        chain->setMissingPlugin(chain->firstFreeSlotFrom(d.slotIndex), *d.xml);
-        juce::Component::SafePointer<MainComponent> sq(this);
-        juce::MessageManager::callAsync([sq] { if (sq.getComponent() != nullptr) --sq->chainRestoreQuiet; });
-    };
-    const double sr = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
-    auto instance = ProjectPlugins::create(pluginManager, d.id, d.name, d.stateB64, sr, 512);
-    if (instance == nullptr) { keepMissing(); return false; }
-
-    // insertPluginAt の onChainChanged はヘッダのチップ再構築 (callAsync) 経由で
-    // onTrackChanged → markProjectDirty に届く。復元は「開いた直後の状態」なので dirty に
-    // してはならず、カウンタで抑止する。対の decrement を callAsync で積む (FIFO なので
-    // チップ再構築の markProjectDirty より必ず後に走る = 窓が閉じる)
-    ++chainRestoreQuiet;
-    // 復元を待つ間にそのスロットへ別のプラグインが来ていたら、置き換えずに次の空きへ入れる
-    const int slot = chain->firstFreeSlotFrom(d.slotIndex);
-    chain->insertPluginAt(slot, std::move(instance));
-    if (d.bypassed) chain->setBypassed(slot, true);
+    // 保存データを先にスロットへ預け、作れたら置き換える。作れなければそのまま残る (保存時に書き戻す)。
+    // プラグインは作成中に自分の案内画面 (認証など) を出すことがあり、その間も自動保存や曲の切り替えが動く。
+    // 先に預けておけば、その途中で保存しても抜けない
+    ++chainRestoreQuiet;   // 開いた直後の状態なので未保存の変更扱いにしない (対の減算は、枠の作り直しの後に届く)
     juce::Component::SafePointer<MainComponent> safe(this);
-    juce::MessageManager::callAsync([safe]
+    const auto endQuiet = [safe] { juce::MessageManager::callAsync([safe] { if (safe != nullptr) --safe->chainRestoreQuiet; }); };
+    // 復元を待つ間にそのスロットへ別のプラグインが来ていたら、置き換えずに次の空きへ入れる
+    const int  slot       = chain->firstFreeSlotFrom(d.slotIndex);
+    const auto generation = projectGeneration;
+    chain->setMissingPlugin(slot, *d.xml);
+
+    const double sr = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
+    ++pluginsBeingMade;
+    auto instance = ProjectPlugins::create(pluginManager, d.id, d.name, d.stateB64, sr, 512);
+    if (safe == nullptr) return;
+    --pluginsBeingMade;
+    // 作っている間に、別の曲へ移った / トラックが消えた / その枠を使われた → 入れない
+    const bool stillWanted = generation == projectGeneration && (d.track == nullptr || trackStillExists(d.track))
+                             && chain->getMissingPlugin(slot) != nullptr;
+    if (stillWanted && instance != nullptr)
     {
-        if (safe.getComponent() != nullptr) --safe->chainRestoreQuiet;
-    });
-    return true;
+        chain->insertPluginAt(slot, std::move(instance));
+        if (d.bypassed) chain->setBypassed(slot, true);
+    }
+    else if (stillWanted)
+        missingPluginsAtLoad.push_back({ d.track != nullptr ? d.track->getName() : juce::String(), d.name });
+    endQuiet();
 }
 
 void MainComponent::startPendingPluginRestores()
@@ -910,7 +909,10 @@ void MainComponent::processNextPendingPluginRestore()
     if (pendingPluginRestores.empty()) return;   // flush 済み / プロジェクト遷移済み
     auto d = std::move(pendingPluginRestores.front());
     pendingPluginRestores.erase(pendingPluginRestores.begin());
+    const auto generation = projectGeneration;
+    juce::Component::SafePointer<MainComponent> safe(this);
     applyPendingPluginRestore(d);
+    if (safe == nullptr || generation != projectGeneration) return;   // 作っている間に別の曲へ移った
 
     if (pendingPluginRestores.empty())
     {
@@ -923,7 +925,6 @@ void MainComponent::processNextPendingPluginRestore()
     statusBar.setMessage(tr(u8"プラグインを読み込み中… ")
                          + juce::String(done) + "/" + juce::String(pendingPluginRestoreTotal), 10000);
     // callAsync 連打でなく小さな遅延を挟み、描画/入力イベントに息継ぎさせる
-    juce::Component::SafePointer<MainComponent> safe(this);
     callLater(15, [safe]
     {
         if (safe.getComponent() != nullptr) safe->processNextPendingPluginRestore();
@@ -933,9 +934,15 @@ void MainComponent::processNextPendingPluginRestore()
 void MainComponent::flushPendingPluginRestores()
 {
     if (pendingPluginRestores.empty()) return;
-    for (auto& d : pendingPluginRestores)
+    const auto generation = projectGeneration;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    while (! pendingPluginRestores.empty())   // 1 件ずつ取り出す (作っている間にもう一度ここへ来ても二重に作らない)
+    {
+        const auto d = std::move(pendingPluginRestores.front());
+        pendingPluginRestores.erase(pendingPluginRestores.begin());
         applyPendingPluginRestore(d);
-    pendingPluginRestores.clear();
+        if (safe == nullptr || generation != projectGeneration) return;
+    }
     statusBar.setMessage(tr(u8"プラグインの読み込みが完了しました"), 3000);
     audioEngine.invalidatePlayback();
     showMissingPluginsIfAny();
@@ -943,7 +950,7 @@ void MainComponent::flushPendingPluginRestores()
 
 void MainComponent::showMissingPluginsIfAny()
 {
-    if (missingPluginsAtLoad.empty()) return;
+    if (missingPluginsAtLoad.empty() || pluginsBeingMade > 0) return;   // 作っている途中なら、それが終わった時にまとめて 1 回
     juce::String list;
     const int n = (int) missingPluginsAtLoad.size();
     const int maxShow = juce::jmin(n, 10);
@@ -984,6 +991,7 @@ bool MainComponent::createNewProject(const juce::File& projectFile,
     // 既存セッションを停止・全トラック削除（新規スタート）
     if (isPlaying) stopTransport();
     pendingPluginRestores.clear();   // 前プロジェクトの遅延復元を破棄 (旧 Track* 向けジョブの適用防止)
+    ++projectGeneration;
     audioEngine.clearPlayback();
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる
     araHost.clear();

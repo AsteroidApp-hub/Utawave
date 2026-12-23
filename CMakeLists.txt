@@ -662,6 +662,8 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/ExportFlowTests.cpp
         Tests/Flow/KeyboardFlowTests.cpp
         Tests/Flow/KeyMatrixTests.cpp
+        Tests/Flow/DragDropTests.cpp
+        Tests/Flow/PluginLoadTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)

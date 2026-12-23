@@ -16,6 +16,7 @@
 // 実行: juce::UnitTestRunner で全テストを走らせ、失敗があれば exit code 1 を返す。
 
 #include <JuceHeader.h>
+#include "TestCrash.h"
 #include <iostream>
 #include <cmath>
 #include <set>
@@ -1711,6 +1712,7 @@ int main(int argc, char** argv)
 
     juce::ScopedJuceInitialiser_GUI gui;   // MessageManager / SharedResourcePointer を起動
 
+    exitQuicklyWhenCrashed();
     ConsoleLogger logger;
     juce::Logger::setCurrentLogger(&logger);
 

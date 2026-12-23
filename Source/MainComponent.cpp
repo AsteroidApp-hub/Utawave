@@ -13,7 +13,7 @@
 #include "Export/ExportEngine.h"
 #include "Export/ExportDialog.h"
 #include "VST/PluginChain.h"
-#include "Audio/builtin/BuiltInFactory.h"   // 内蔵エフェクトの複製 (formatManager では作れない)
+#include "Project/ProjectPlugins.h"
 #include "UI/PluginManagerDialog.h"
 #include "UI/PianoRollEditor.h"
 #include "MIDI/MidiImporter.h"
@@ -1481,7 +1481,6 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
     const double pluginSr = audioEngine.getSampleRate() > 0
                                 ? audioEngine.getSampleRate() : 48000.0;
     const int    pluginBs = 512;
-    auto& fmgr      = pluginManager.getFormatManager();
     auto& srcChain  = src->getPluginChain();
     auto& dstChain  = dst->getPluginChain();
 
@@ -1490,22 +1489,16 @@ void MainComponent::duplicateTrack(int sourceTrackIdx, bool includeTakeLanes)
         auto* srcPlugin = srcChain.getPlugin(i);
         if (!srcPlugin) continue;  // 空スロットはスキップ
 
-        const auto desc = srcPlugin->getPluginDescription();
-        juce::String err;
-        std::unique_ptr<juce::AudioPluginInstance> newInstance;
-        if (BuiltInFactory::isBuiltInFormat(desc.pluginFormatName))
-            // 内蔵エフェクトは formatManager に登録が無いので (fileOrIdentifier は安定 ID)
-            // ファクトリで複製する。state は下の setStateInformation でコピーされる。
-            newInstance = BuiltInFactory::create(desc.fileOrIdentifier);
-        else
-            newInstance = fmgr.createPluginInstance(desc, pluginSr, pluginBs, err);
-        if (!newInstance) continue;  // 生成失敗 (まれ) はそのスロットを空にして続行
-
-        // 状態 (パラメータ・プリセット位置) を転送
-        juce::MemoryBlock state;
+        juce::MemoryBlock state;   // 状態 (パラメータ・プリセット位置) を転送
         srcPlugin->getStateInformation(state);
-        if (state.getSize() > 0)
-            newInstance->setStateInformation(state.getData(), (int) state.getSize());
+        juce::String err;
+        auto newInstance = pluginManager.createInstance(srcPlugin->getPluginDescription(), pluginSr, pluginBs, err, &state);
+        if (newInstance == nullptr)
+        {
+            // 作れなければ設定だけ引き継ぐ (枠に ⚠ が付き、開き直すと読み込み直す)。黙って消さない
+            if (auto xml = ProjectPlugins::toXml(srcChain, i)) dstChain.setMissingPlugin(i, *xml);
+            continue;
+        }
 
         dstChain.insertPluginAt(i, std::move(newInstance));
         if (srcChain.isBypassed(i))

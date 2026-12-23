@@ -11,8 +11,8 @@
 // 利用者のものに触れないよう、Mac ではホームフォルダを一時フォルダに差し替えて自分を起動し直す。
 // Windows は差し替えられないので、使い捨ての環境 (CI) でだけ動かす: UTAWAVE_FLOW_REAL_HOME=1
 
-#include <JuceHeader.h>
-#include <iostream>
+#include "../TestCrash.h"
+#include "../../Source/VST/PluginScannerProcess.h"
 #if JUCE_MAC
  #include <mach-o/dyld.h>
  #include <unistd.h>
@@ -50,8 +50,10 @@ int relaunchWithTemporaryHome(char** argv)
 #endif
 
 // プラグインを調べる子プロセスの代わり。本物のプラグインは開かず、名前どおりにふるまう:
-//   Good… = 見つかる / Crash… = 調べる途中で落ちる / Hang… = 返事をしない / その他 = 何も入っていない
+//   Good… = 見つかる (Ara と付けば ARA 対応) / Multi… = 1 つのファイルに 3 種類 / Slow… = 時間がかかる
+//   Crash… = 調べる途中で落ちる / Hang… = 返事をしない / Garbage… = 壊れた返事 / その他 = 何も入っていない
 // 一時フォルダに UtawaveFlowNoScanner があれば、起動してすぐ終わる (子プロセスを動かせない環境の代わり)
+// UtawaveFlowRealScanner があれば、アプリと同じ本物の子プロセスとして動く
 struct FakeScanner : juce::ChildProcessWorker
 {
     void handleMessageFromCoordinator(const juce::MemoryBlock& mb) override
@@ -61,11 +63,15 @@ struct FakeScanner : juce::ChildProcessWorker
         const auto name = juce::File(id).getFileNameWithoutExtension();
         if (name.startsWith("Crash")) std::_Exit(1);
         if (name.startsWith("Hang")) return;
+        if (name.startsWith("Slow")) juce::Thread::sleep(400);
+        if (name.startsWith("Garbage")) { const juce::String bad("<LIST><PLUGIN name="); sendMessageToCoordinator({ bad.toRawUTF8(), bad.getNumBytesAsUTF8() }); return; }
         juce::XmlElement list("LIST");
-        if (name.startsWith("Good"))
+        const int kinds = name.startsWith("Multi") ? 3 : name.startsWith("Good") || name.startsWith("Slow") ? 1 : 0;
+        for (int i = 0; i < kinds; ++i)
         {
             juce::PluginDescription d;
-            d.name = name; d.pluginFormatName = format; d.fileOrIdentifier = id; d.uniqueId = name.hashCode();
+            d.name = kinds > 1 ? name + " " + juce::String(i + 1) : name; d.uniqueId = d.name.hashCode();
+            d.pluginFormatName = format; d.fileOrIdentifier = id; d.hasARAExtension = name.contains("Ara");
             d.lastFileModTime = juce::File(id).getLastModificationTime();
             list.addChildElement(d.createXml().release());
         }
@@ -81,6 +87,10 @@ int runAsScanner(const juce::String& argument)
    #if JUCE_MAC
     juce::Process::setDockIconVisible(false);
    #endif
+    std::unique_ptr<juce::ChildProcessWorker> real;
+    if (juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveFlowRealScanner").exists())
+        if ((real = PluginScannerProcess::createWorkerIfInvoked(argument)) != nullptr)
+            for (;;) juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
     FakeScanner worker;
     if (worker.initialiseFromCommandLine(argument, "utawavePluginScanner"))
         for (;;) juce::MessageManager::getInstance()->runDispatchLoopUntil(100);   // 親が切れば handleConnectionLost で終わる
@@ -92,6 +102,7 @@ int runTests()
     // アプリとして動いていると JUCE に伝える (Mac のメニューバーは単独のアプリでしか使えない)
     juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
     juce::ScopedJuceInitialiser_GUI gui;
+    exitQuicklyWhenCrashed();
     ConsoleLogger logger;
     juce::Logger::setCurrentLogger(&logger);
 

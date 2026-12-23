@@ -607,7 +607,7 @@ struct AraHost::Impl
             return nullptr;
         }
         String err;
-        firstInstance = pm.getFormatManager().createPluginInstance(*desc, sr, bs, err);
+        firstInstance = pm.createInstance(*desc, sr, bs, err);
         if (firstInstance == nullptr)
         {
             reportOnce(pluginId, tr(u8"ARA プラグインを読み込めませんでした: ") + desc->name);
@@ -676,7 +676,7 @@ struct AraHost::Impl
         if (instance == nullptr)
         {
             String err;
-            instance = pm.getFormatManager().createPluginInstance(doc.desc, sr, bs, err);
+            instance = pm.createInstance(doc.desc, sr, bs, err);
             if (instance == nullptr)
             {
                 reportOnce(doc.pluginId, tr(u8"ARA プラグインを読み込めませんでした: ") + doc.desc.name);
@@ -1525,7 +1525,7 @@ struct AraHost::Impl
         }
 
         String e;
-        auto inst = pm.getFormatManager().createPluginInstance(doc->desc, sr, bs, e);
+        auto inst = pm.createInstance(doc->desc, sr, bs, e);
         if (inst == nullptr)
         {
             err = tr(u8"ARA プラグインを読み込めませんでした: ") + doc->desc.name;

@@ -54,6 +54,11 @@ public:
 
     juce::AudioPluginFormatManager& getFormatManager() { return formatManager; }
 
+    // プラグイン (内蔵も可) を 1 つ作り、state があれば設定を戻す。作れない時は nullptr で error に理由。
+    // プラグインが投げる例外もここで受け止めるので、作る時は必ずこれを使う
+    std::unique_ptr<juce::AudioPluginInstance> createInstance(const juce::PluginDescription& desc, double sampleRate, int blockSize,
+                                                              juce::String& error, const juce::MemoryBlock* state = nullptr);
+
     // 「全て再スキャン」の前準備: 前に落ちた・応答が無かったプラグインの除外を解いて、もう一度試す
     // (除外は保存されるので、解かないとプラグインを更新しても二度と使えない)。無くなったものは一覧から外す
     void prepareFullRescan();

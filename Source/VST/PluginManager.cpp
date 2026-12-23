@@ -3,6 +3,8 @@
 
 #include "PluginManager.h"
 #include "PluginScannerProcess.h"
+#include "../Audio/builtin/BuiltInFactory.h"
+#include "../Localisation.h"
 
 // ─────────────────────────────────────────────────────────
 // PluginManager::ScanThread
@@ -225,6 +227,23 @@ juce::StringArray PluginManager::getSkippedPluginNames() const
         if (juce::File::isAbsolutePath(id) && juce::File(id).exists())
             names.add(juce::File(id).getFileNameWithoutExtension());
     return names;
+}
+
+std::unique_ptr<juce::AudioPluginInstance> PluginManager::createInstance(const juce::PluginDescription& desc, double sampleRate,
+                                                                        int blockSize, juce::String& error, const juce::MemoryBlock* state)
+{
+    // 作成や設定の読み込みで C++ 例外を投げるプラグインがある。受け止めないとアプリごと終了し、
+    // その曲を開くたびに落ちる
+    try
+    {
+        auto plugin = BuiltInFactory::isBuiltInFormat(desc.pluginFormatName) ? BuiltInFactory::create(desc.fileOrIdentifier)
+                                                                             : formatManager.createPluginInstance(desc, sampleRate, blockSize, error);
+        if (plugin != nullptr && state != nullptr && state->getSize() > 0)
+            plugin->setStateInformation(state->getData(), (int) state->getSize());
+        return plugin;
+    }
+    catch (...) { error = tr(u8"プラグイン内部でエラーが発生しました"); }
+    return nullptr;
 }
 
 void PluginManager::save()

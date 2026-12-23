@@ -705,22 +705,14 @@ void MainComponent::handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
     if (copy)
     {
         // 元プラグインの description と state を取得して、同じ種類の新インスタンスを生成
-        auto desc = srcPlugin->getPluginDescription();
+        const auto desc = srcPlugin->getPluginDescription();
         juce::MemoryBlock state;
         srcPlugin->getStateInformation(state);
 
         const double sr = audioEngine.getSampleRate() > 0 ? audioEngine.getSampleRate() : 48000.0;
         const int    bs = 512;
-        auto& fmgr      = pluginManager.getFormatManager();
-
         juce::String err;
-        std::unique_ptr<juce::AudioPluginInstance> instance;
-        if (BuiltInFactory::isBuiltInFormat(desc.pluginFormatName))
-            // 内蔵エフェクトは formatManager に登録が無いので (fileOrIdentifier は安定 ID)
-            // ファクトリで複製する。state は下の setStateInformation でコピーされる。
-            instance = BuiltInFactory::create(desc.fileOrIdentifier);
-        else
-            instance = fmgr.createPluginInstance(desc, sr, bs, err);
+        auto instance = pluginManager.createInstance(desc, sr, bs, err, &state);
 
         if (!instance)
         {
@@ -732,9 +724,6 @@ void MainComponent::handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
                 .withButton("OK", 0), nullptr);
             return;
         }
-        if (state.getSize() > 0)
-            instance->setStateInformation(state.getData(), (int) state.getSize());
-
         // コピー = dst スロットへの追加 (dst が埋まっていれば退避して undo で戻す)。
         // ホスト側バイパス状態は getStateInformation に含まれないので、コピー元が
         // バイパス中ならコピー先も同じバイパス状態で作る (afterBypass で引き継ぐ)。
@@ -759,7 +748,6 @@ void MainComponent::addPluginToMaster(int slotIdx)
     // メニューの番号は一覧の並びで決まる。開いている間にスキャンで一覧が増えても
     // 選んだものと違うプラグインを挿さないよう、開いた時点の一覧で解決する
     const auto types = pluginManager.getKnownPluginListRW().getTypes();
-    auto& fmgr      = pluginManager.getFormatManager();
 
     juce::PopupMenu menu;
     {
@@ -772,7 +760,7 @@ void MainComponent::addPluginToMaster(int slotIdx)
                                      juce::KnownPluginList::sortByManufacturer);
 
     menu.showMenuAsync(juce::PopupMenu::Options(),
-        [this, safe = juce::Component::SafePointer<MainComponent>(this), slotIdx, types, &fmgr](int result)
+        [this, safe = juce::Component::SafePointer<MainComponent>(this), slotIdx, types](int result)
         {
             if (result <= 0 || safe == nullptr) return;
 
@@ -798,8 +786,7 @@ void MainComponent::addPluginToMaster(int slotIdx)
             const int    bs  = 512;
 
             juce::String err;
-            std::unique_ptr<juce::AudioPluginInstance> instance(
-                fmgr.createPluginInstance(desc, sr, bs, err));
+            auto instance = pluginManager.createInstance(desc, sr, bs, err);
 
             if (!instance)
             {
@@ -859,7 +846,6 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
 
     flushPendingPluginRestores();   // 復元待ちのスロットを空きと見なさない
     const auto types = pluginManager.getKnownPluginListRW().getTypes();   // (理由は addPluginToMaster)
-    auto& fmgr      = pluginManager.getFormatManager();
 
     juce::PopupMenu menu;
     {
@@ -873,7 +859,7 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
                                      juce::KnownPluginList::sortByManufacturer);
 
     menu.showMenuAsync(juce::PopupMenu::Options(),
-        [this, safe = juce::Component::SafePointer<MainComponent>(this), trackIdx, slotIdx, types, &fmgr](int result)
+        [this, safe = juce::Component::SafePointer<MainComponent>(this), trackIdx, slotIdx, types](int result)
         {
             if (result <= 0 || safe == nullptr) return;
 
@@ -902,8 +888,7 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
             const int    bs  = 512;
 
             juce::String err;
-            std::unique_ptr<juce::AudioPluginInstance> instance(
-                fmgr.createPluginInstance(desc, sr, bs, err));
+            auto instance = pluginManager.createInstance(desc, sr, bs, err);
 
             if (!instance)
             {

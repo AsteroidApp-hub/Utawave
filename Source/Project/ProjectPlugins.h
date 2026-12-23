@@ -10,6 +10,8 @@ namespace ProjectPlugins
     // 挿さっているものと、読み込めなくて預かっているものを <Plugins> として書く (1 つも無ければ書かない)
     bool hasAny(const PluginChain& chain);
     void save(juce::XmlElement& parent, PluginChain& chain);
+    // 挿さっているもの 1 つ分の <Plugin> (空のスロットは nullptr)
+    std::unique_ptr<juce::XmlElement> toXml(PluginChain& chain, int slot);
 
     // parent の <Plugins> を chain へ戻す。track = マスターなら nullptr。
     // VST3 は s.deferredPlugins があればそこへ積むだけにする。読み込めないものは chain に預ける

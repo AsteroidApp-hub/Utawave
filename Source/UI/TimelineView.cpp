@@ -1506,7 +1506,9 @@ void TimelineView::filesDropped(const juce::StringArray& files, int x, int y)
 
     auto area = getContentArea();
     int relY = y - area.getY() + scrollY;
-    int targetTrackIdx = trackManager.trackAtY(relY);
+    // 小節バーの上などトラックの並んでいない所は新規トラック扱い (縦にスクロールしていると、
+    // 小節バーの裏に隠れて見えないトラックに入ってしまうため)
+    int targetTrackIdx = y >= area.getY() && y < area.getBottom() ? trackManager.trackAtY(relY) : -1;
     // フォルダ/アプリケーショントラックへは音声を置けない (クリップを持たない) → 新規トラック扱い
     if (targetTrackIdx >= 0)
         if (auto* tt = trackManager.getTrack(targetTrackIdx);

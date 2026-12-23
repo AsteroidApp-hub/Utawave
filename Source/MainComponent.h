@@ -636,12 +636,14 @@ private:
     // markProjectDirty を抑止するカウンタ。開いた直後のプロジェクトが「未保存の変更あり」に
     // ならないようにする (対の decrement は callAsync で FIFO 順にチップ再構築より後に走る)
     int  chainRestoreQuiet { 0 };
+    int  pluginsBeingMade { 0 };    // プラグインを作っている最中 (その間も画面は動くことがある)
+    int  projectGeneration { 0 };   // 曲を切り替えるたびに進む (時間のかかる処理の途中で切り替わったことを知る)
     // トラックの並び・再生レーン (テイクのソロ) が変わったかを見るための控え (Track*, レーン)
     std::vector<std::pair<const Track*, int>> lastPlayLanes;
     bool playLanesChanged();
     // 主選択 index の付け直し用に、前回のトラックの並びを控える (比較にだけ使う)
     std::vector<const Track*> lastTrackOrder;
-    bool applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d);
+    void applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d);
     void startPendingPluginRestores();       // 読み込み完了後に非同期復元を開始
     void processNextPendingPluginRestore();  // 1 件生成して次を予約
     void flushPendingPluginRestores();       // 残り全件を同期で確定 (保存/書き出し前)

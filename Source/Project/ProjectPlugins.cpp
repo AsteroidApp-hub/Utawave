@@ -33,6 +33,24 @@ bool hasAny(const PluginChain& chain)
     return chain.getNumPlugins() > 0 || ! chain.getMissingPluginSlots().empty();
 }
 
+std::unique_ptr<juce::XmlElement> toXml(PluginChain& chain, int slot)
+{
+    auto* plugin = chain.getPlugin(slot);
+    if (plugin == nullptr) return nullptr;
+    const auto desc = plugin->getPluginDescription();
+    auto e = std::make_unique<juce::XmlElement>("Plugin");
+    e->setAttribute("slotIndex",    slot);
+    e->setAttribute("id",           desc.createIdentifierString());
+    e->setAttribute("name",         desc.name);
+    e->setAttribute("manufacturer", desc.manufacturerName);
+    e->setAttribute("format",       desc.pluginFormatName);
+    e->setAttribute("bypassed",     chain.isBypassed(slot) ? 1 : 0);
+    juce::MemoryBlock state;
+    plugin->getStateInformation(state);
+    if (state.getSize() > 0) e->setAttribute("state", state.toBase64Encoding());
+    return e;
+}
+
 void save(juce::XmlElement& parent, PluginChain& chain)
 {
     if (! hasAny(chain)) return;
@@ -47,21 +65,7 @@ void save(juce::XmlElement& parent, PluginChain& chain)
         }
 
     for (int slot = 0; slot < chain.getNumPlugins(); ++slot)
-    {
-        auto* plugin = chain.getPlugin(slot);
-        if (plugin == nullptr) continue;
-        const auto desc = plugin->getPluginDescription();
-        auto* e = list->createNewChildElement("Plugin");
-        e->setAttribute("slotIndex",    slot);
-        e->setAttribute("id",           desc.createIdentifierString());
-        e->setAttribute("name",         desc.name);
-        e->setAttribute("manufacturer", desc.manufacturerName);
-        e->setAttribute("format",       desc.pluginFormatName);
-        e->setAttribute("bypassed",     chain.isBypassed(slot) ? 1 : 0);
-        juce::MemoryBlock state;
-        plugin->getStateInformation(state);
-        if (state.getSize() > 0) e->setAttribute("state", state.toBase64Encoding());
-    }
+        if (auto e = toXml(chain, slot)) list->addChildElement(e.release());
 }
 
 void load(const juce::XmlElement& parent, PluginChain& chain, Track* track, const ProjectManager::State& s)
@@ -120,10 +124,11 @@ std::unique_ptr<juce::AudioPluginInstance> create(PluginManager& plugins, const 
             if (d.name == name) { match = &d; break; }
     if (match == nullptr) return nullptr;
 
+    juce::MemoryBlock state;
+    if (stateB64.isNotEmpty()) state.fromBase64Encoding(stateB64);
     juce::String error;
-    std::unique_ptr<juce::AudioPluginInstance> plugin(plugins.getFormatManager().createPluginInstance(*match, sampleRate, blockSize, error));
-    if (plugin == nullptr) { DBG("Failed to load plugin: " << error); return nullptr; }
-    restoreState(*plugin, stateB64);
+    auto plugin = plugins.createInstance(*match, sampleRate, blockSize, error, &state);
+    if (plugin == nullptr) { DBG("Failed to load plugin: " << error); }
     return plugin;
 }
 }
