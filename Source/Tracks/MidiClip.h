@@ -4,6 +4,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <vector>
 
 namespace MidiNotes
@@ -50,9 +52,34 @@ inline void sortForPlayback(std::vector<juce::MidiMessage>& events)
     events.swap(sorted);
 }
 
+// 同じ高さで同時に始まる音は、長い方の 1 つだけ残す (シーケンスでは区別できず、片方が長さ 0 の音になって残る)。
+// 音を移動・クォンタイズして重なった時や、クリップをまとめた時に起きる。events は sortForPlayback と同じ形
+inline void dropDoubles(std::vector<juce::MidiMessage>& events)
+{
+    struct Placed { double on, off; size_t at; };
+    std::map<int, std::vector<Placed>> byKey;
+    std::vector<bool> drop(events.size(), false);
+    for (size_t i = 0; i + 1 < events.size(); ++i)
+    {
+        if (! events[i].isNoteOn() || ! events[i + 1].isNoteOff()) continue;
+        auto& placed = byKey[events[i].getChannel() * 128 + events[i].getNoteNumber()];
+        const Placed now { events[i].getTimeStamp(), events[i + 1].getTimeStamp(), i };
+        const auto same = std::find_if(placed.begin(), placed.end(), [&now](const Placed& p) { return std::abs(p.on - now.on) <= 1.0e-6; });
+        if (same == placed.end()) { placed.push_back(now); continue; }
+        const size_t shorter = now.off > same->off ? same->at : now.at;
+        drop[shorter] = drop[shorter + 1] = true;
+        if (shorter == same->at) *same = now;
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < events.size(); ++i)
+        if (! drop[i]) { if (kept != i) events[kept] = std::move(events[i]); ++kept; }
+    events.resize(kept);
+}
+
 // events (sortForPlayback と同じ形) をシーケンスへ書く
 inline void writeTo(juce::MidiMessageSequence& seq, std::vector<juce::MidiMessage> events)
 {
+    dropDoubles(events);
     sortForPlayback(events);
     seq.clear();
     for (const auto& m : events) seq.addEvent(m);

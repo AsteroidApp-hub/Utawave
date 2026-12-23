@@ -68,7 +68,7 @@ void PianoRollEditor::mouseDown(const juce::MouseEvent& e)
         case Zone::Keyboard:   pressKeyboard(e.y); break;
         case Zone::LaneHeader: break;
         case Zone::Lane:       pressLane(e); break;
-        case Zone::Corner:
+        case Zone::Corner:     break;   // 鍵盤の上の角。裏に隠れたノートを掴まない
         case Zone::Grid:       pressGrid(e); break;
     }
 }

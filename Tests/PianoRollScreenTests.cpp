@@ -38,6 +38,8 @@ public:
         testKeysAndBoxes();
         testHover();
         testPainting();
+        testSamePlace();
+        testCorner();
     }
 
 private:
@@ -662,6 +664,43 @@ private:
         for (auto size : { juce::Point<int> { 60, 60 }, { 200, 150 }, { 1, 1 }, { 2600, 1400 } }) { s.ed->setSize(size.x, size.y); if (size.x > 1) s.picture(); }
         s.ed->setSize(1400, 560);
         for (double z : { 20.0, 4000.0 }) { ROLL_GET(*s.ed, pixelsPerSec) = z; s.picture(); }
+    }
+
+    void testSamePlace()
+    {
+        beginTest("two notes on the same place become one");
+        for (bool longerMoves : { false, true })
+        {
+            Scene s;
+            s.put(60, 1.0, longerMoves ? 1.5 : 2.0, 90);
+            s.put(62, 1.0, longerMoves ? 2.0 : 1.5, 50);
+            s.loaded();
+            s.click(s.middle(s.notes().back()));
+            s.key(juce::KeyPress::downKey); s.key(juce::KeyPress::downKey); s.settle();
+            const auto left = s.notes();
+            expectEquals((int) left.size(), 1);
+            expect(left[0] == RollNote { 60, 1.0, 2.0, longerMoves ? 50 : 90 }, "the longer one stays");
+            s.um.undo();
+            expectEquals((int) s.notes().size(), 2, "undo brings both back");
+        }
+        Scene s; s.ed->setSnapMode(SnapMode::Quarter);
+        s.put(60, 1.03, 1.3, 90); s.put(60, 1.4, 1.45, 50); s.put(64, 1.1, 1.4, 50); s.loaded();
+        s.key('q'); s.settle();
+        const auto n = s.notes();
+        for (const auto& one : n) expect(one.len() > 0.02, "no empty notes after quantising");
+    }
+
+    void testCorner()
+    {
+        beginTest("the corner above the keyboard does not take hidden notes");
+        Song s;
+        const auto before = s.notes();
+        ROLL_GET(*s.ed, scrollX) = s.x(s.note(62).on) - 20;                        // 音が鍵盤と小節番号の裏に来るように
+        ROLL_GET(*s.ed, scrollY) += s.y(62) - 36;
+        const juce::Point<int> corner { s.x(s.note(62).on) + 8, s.y(62) };
+        expect(corner.x < 48 && corner.y > 26 && corner.y < 48, "setup");
+        s.drag(corner, corner.translated(200, 60)); s.settle();
+        expect(s.notes() == before && ROLL_GET(*s.ed, selected).empty());
     }
 };
 
