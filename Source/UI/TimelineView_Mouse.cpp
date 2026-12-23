@@ -846,7 +846,9 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
         const bool noSnap = e.mods.isCommandDown();
         const double unit = gridUnitSecs();   // GRID Off でも 1 拍 (gridUnitSecs が floor する)
         const double t    = juce::jmax(0.0, xToPosition(e.x));
-        const double minSize = noSnap ? 0.01 : unit;  // Cmd 微調整中だけ最低尺を 10ms へ下げる
+        // 最低 1 グリッド (Cmd 微調整中だけ 10ms)。元からグリッドより短いクリップは今の長さまで許す
+        // (許さないと、触っただけで長くなり、曲頭の近くでは開始が 0 秒より前になっていた)
+        const double minSize = juce::jmin(noSnap ? 0.01 : unit, midiResizeOrigDur);
         if (isClickJitter(e))   // クリックの手ぶれでは変えない
         {
             resizingMidiClip->setStartPosition(midiResizeOrigStart);

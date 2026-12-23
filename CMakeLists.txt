@@ -550,6 +550,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/StreamMirrorTests.cpp
         Tests/PianoRollLaneTests.cpp
         Tests/TimelineDragTests.cpp
+        Tests/TimelineMouseTests.cpp
         Tests/TimelineEditTests.cpp
         Tests/MidiTimelineTests.cpp
         Tests/TimelineClipToolsTests.cpp

@@ -4,3 +4,7 @@
 # JUCE の進捗ウィンドウは、処理側が書く進み具合 (double 1 つ) を画面側がそのまま読んで棒を描く。
 # 値がちぎれて読まれることは無く、読むのは表示だけ
 race:juce::ThreadWithProgressWindow::setProgress
+
+# macOS の描画 (Metal) は、画面側で作り終えた部品を Metal 自身の仕組みで別スレッドへ渡す。その受け渡しは
+# 検査から見えないので競合に見える (指摘の stopGpuCommandSubmission は atomic で、作った時に 1 回だけ初期化)
+race:juce::CoreGraphicsMetalLayerRenderer
