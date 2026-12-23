@@ -2,8 +2,6 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "MainComponent.h"
-#include "Audio/LufsMeter.h"
-#include "Audio/SampleRateCheck.h"
 
 void MainComponent::applyTooltipVisibility()
 {
@@ -125,21 +123,6 @@ void MainComponent::syncSnapLabelToSettings()
     const int mode = (int) appSettings.snapMode;
     if (mode >= 0 && mode < (int)(sizeof(labels) / sizeof(labels[0])))
         toolbar.setSnapLabel(labels[mode], mode != 0);
-}
-
-bool MainComponent::computeLoudnessTargetVol(const juce::File& file, double fileOffset,
-                                             double duration, float& outVolDb,
-                                             const std::function<bool(double)>& onProgress)
-{
-    // クリップのゲインは触らず、ファイル単体のラウドネスを測定 (gain=1.0)
-    const double measuredLufs = LufsMeter::measureFileSegment(
-        file, trackManager.getFormatManager(), fileOffset, duration, /*gain*/ 1.0f, onProgress);
-    if (!std::isfinite(measuredLufs)) return false;
-
-    // 出力ラウドネス = measured + trackVol となるように trackVol を決定
-    const double targetLufs = (double) appSettings.loudnessTargetLufs;
-    outVolDb = (float) juce::jlimit(-60.0, 6.0, targetLufs - measuredLufs);
-    return true;
 }
 
 void MainComponent::mouseDown(const juce::MouseEvent&)

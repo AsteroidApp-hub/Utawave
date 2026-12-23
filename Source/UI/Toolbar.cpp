@@ -6,6 +6,7 @@
 #include "../AppColours.h"
 #include "ActionMenu.h"
 #include "TapTempoDialog.h"
+#include "OpenDialog.h"
 
 // ── 組み立て ────────────────────────────────────────────────────────
 TransportBar::TransportBar()
@@ -205,14 +206,7 @@ void TransportBar::openTapTempo()
         callCopied(safe->onBpmChanged, bpm);
     };
 
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(dialog);
-    opts.dialogTitle                  = tr(u8"タップでテンポを検出");
-    opts.dialogBackgroundColour       = juce::Colour(0xff2a2a2a);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar            = true;
-    opts.resizable                    = false;
-    opts.launchAsync();
+    openDialog(dialog, tr(u8"タップでテンポを検出"));
 }
 
 void TransportBar::mouseDown(const juce::MouseEvent& e)

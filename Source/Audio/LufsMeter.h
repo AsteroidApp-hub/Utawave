@@ -169,6 +169,9 @@ namespace LufsMeter
         std::vector<std::vector<double>>  chunks;
     };
 
+    // 測ったラウドネスを target に合わせるトラックの音量 (dB・フェーダーで動かせる範囲まで)
+    inline float volumeToReach(double target, double measured) { return (float) juce::jlimit(-60.0, 6.0, target - measured); }
+
     // 単一ファイルセグメントを測定 (gain = 線形, デフォルト 1.0)
     inline double measureFileSegment(const juce::File& file,
                                        juce::AudioFormatManager& fmt,

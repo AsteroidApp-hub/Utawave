@@ -142,7 +142,7 @@ target_sources(Utawave PRIVATE
     Source/MainComponent_AudioFiles.cpp
     Source/MainComponent_PluginRestore.cpp
     Source/MainComponent_SampleRate.cpp
-    Source/MainComponent_Dialogs.cpp
+    Source/MainComponent_Import.cpp
     Source/MainComponent_Setup.cpp
     Source/MainComponent_Transport.cpp
     Source/MainComponent_Recording.cpp
@@ -159,6 +159,7 @@ target_sources(Utawave PRIVATE
     Source/Audio/AudioEngine_Prepare.cpp
     Source/Audio/AudioEngine_Playback.cpp
     Source/Audio/AudioFileImporter.cpp
+    Source/Audio/AudioImport.cpp
     Source/Audio/AudioDeviceSettings.cpp
     Source/Audio/FileStreamVoice.cpp
     Source/Audio/AudioWorkerPool.cpp
@@ -478,6 +479,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/PianoRollEditor_Lane.cpp
         Source/UI/PianoRollEditor_Draw.cpp
         Source/Audio/AudioFileImporter.cpp
+        Source/Audio/AudioImport.cpp
         Source/Audio/FileStreamVoice.cpp
         Source/Audio/AudioWorkerPool.cpp
         Source/Audio/PitchEngine.cpp

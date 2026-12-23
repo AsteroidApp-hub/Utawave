@@ -10,6 +10,7 @@
 #include "Localisation.h"
 #include "Export/ExportDialog.h"
 #include "Export/ExportJobs.h"
+#include "UI/OpenDialog.h"
 
 namespace
 {
@@ -121,8 +122,7 @@ public:
         okBtn.onClick = [this]
         {
             if (dontShowBtn.getToggleState() && onDontShowAgain) onDontShowAgain();
-            if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
-                dw->exitModalState(0);
+            closeDialog(*this);
         };
         setSize(480, 170);
     }
@@ -221,14 +221,7 @@ void MainComponent::showExportDialog()
     auto* dialog = new ExportDialog(makeExportContext());
     dialog->setSize(560, 680);
 
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(dialog);
-    opts.dialogTitle                  = tr(u8"書き出し");
-    opts.dialogBackgroundColour       = juce::Colour(0xff1a1a1a);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar            = true;
-    opts.resizable                    = false;
-    auto* w = opts.launchAsync();
+    auto* w = openDialog(dialog, tr(u8"書き出し"), juce::Colour(0xff1a1a1a));
 
     dialog->onCancel = [w]
     {
@@ -301,12 +294,5 @@ void MainComponent::showExportDone(const ExportEngine::Options& chosen, const ju
         safeThis->appPrefs.save();
     };
 
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(content);
-    opts.dialogTitle                  = tr(u8"書き出し完了");
-    opts.dialogBackgroundColour       = juce::Colour(0xff2a2a2a);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar            = true;
-    opts.resizable                    = false;
-    opts.launchAsync();
+    openDialog(content, tr(u8"書き出し完了"));
 }

@@ -8,6 +8,7 @@
 #include "Audio/builtin/BuiltInFactory.h"
 #include "Edit/PluginActions.h"
 #include "UI/PluginManagerDialog.h"
+#include "UI/OpenDialog.h"
 
 using namespace EditActions;
 
@@ -217,14 +218,7 @@ void MainComponent::showPluginManager()
     auto* dlg = new PluginManagerDialog(pluginManager);
     dlg->setSize(800, 540);
 
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(dlg);
-    opts.dialogTitle                  = tr(u8"プラグイン管理");
-    opts.dialogBackgroundColour       = juce::Colour(0xff181a1e);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar            = true;
-    opts.resizable                    = true;
-    pluginManagerWindow = opts.launchAsync();
+    pluginManagerWindow = openDialog(dlg, tr(u8"プラグイン管理"), juce::Colour(0xff181a1e), true);
 }
 
 // ── Melodyne など (ARA) ─────────────────────────────────────────────

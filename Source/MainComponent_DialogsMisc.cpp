@@ -12,6 +12,7 @@
 #include "MIDI/MidiImporter.h"
 #include "MIDI/MidiImportDialog.h"
 #include "MIDI/MidiExporter.h"
+#include "UI/OpenDialog.h"
 
 // ─────────────────────────────────────────────────────────────────────────
 //  Utawave について ダイアログ (バージョン + OSS ライセンス表記)
@@ -69,8 +70,7 @@ void MainComponent::showAboutDialog()
 
             closeBtn.setButtonText(tr(u8"閉じる"));
             closeBtn.onClick = [this] {
-                if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
-                    dw->exitModalState(0);
+                closeDialog(*this);
             };
             addAndMakeVisible(closeBtn);
 
@@ -141,14 +141,7 @@ void MainComponent::showAboutDialog()
     };
 
     auto* dlg = new AboutDlg();
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(dlg);
-    opts.dialogTitle = tr(u8"Utawave について");
-    opts.dialogBackgroundColour = juce::Colour(0xff2a2c30);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar = true;
-    opts.resizable = false;
-    opts.launchAsync();
+    openDialog(dlg, tr(u8"Utawave について"), juce::Colour(0xff2a2c30));
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -552,14 +545,7 @@ void MainComponent::showAudioSettings()
         });
     }
 
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(holder);
-    opts.dialogTitle                  = "Audio Settings";
-    opts.dialogBackgroundColour       = AppColours::panelBg;
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar            = true;
-    opts.resizable                    = true;
-    audioSettingsWindow = opts.launchAsync();
+    audioSettingsWindow = openDialog(holder, "Audio Settings", AppColours::panelBg, true);
 }
 
 

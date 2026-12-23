@@ -81,7 +81,7 @@ private:
     int  mainHeight() const    { return takesShown() ? track.getMainHeight() : getHeight(); }
     int  controlsRight() const { return juce::jmin(getWidth(), controlsWidth); }
     bool insertsShown() const  { return track.isInsertSlotsVisible() && getWidth() > controlsWidth; }
-    bool isAudioTrack() const  { return !track.isMidiTrack() && !track.isClickTrack() && !track.isAppCaptureTrack() && !track.isFolderTrack(); }
+    bool isAudioTrack() const  { return track.isAudioTrack(); }
     bool showsPan() const      { return !track.isFolderTrack() || !getFolderExtrasVisible || getFolderExtrasVisible(); }
     bool showsReverb() const   { return showsPan() && !track.isAppCaptureTrack(); }   // アプリの音はリバーブへ送れない
 

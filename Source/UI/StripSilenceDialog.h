@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include "../Localisation.h"
 #include <array>
+#include "OpenDialog.h"
 
 // 「無音区間をカット」の設定画面
 class StripSilenceDialog : public juce::Component
@@ -14,14 +15,7 @@ public:
 
     static void open(std::function<void(const Settings&)> onApply)
     {
-        juce::DialogWindow::LaunchOptions opts;
-        opts.content.setOwned(new StripSilenceDialog(std::move(onApply)));
-        opts.dialogTitle = tr(u8"無音区間をカット");
-        opts.dialogBackgroundColour = juce::Colour(0xff2a2a2a);
-        opts.escapeKeyTriggersCloseButton = true;
-        opts.useNativeTitleBar = true;
-        opts.resizable = false;
-        opts.launchAsync();
+        openDialog(new StripSilenceDialog(std::move(onApply)), tr(u8"無音区間をカット"));
     }
 
     void resized() override

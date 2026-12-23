@@ -5,6 +5,7 @@
 
 #include "MainComponent.h"
 #include "Localisation.h"
+#include "UI/OpenDialog.h"
 #include <algorithm>
 
 namespace
@@ -19,19 +20,6 @@ struct SmallDialog : juce::Component
         addAndMakeVisible(l);
     }
     void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff2a2a2a)); }
-
-    // 画面を開く (dlg は開いた画面が持つ)
-    static void open(juce::Component* dlg, const juce::String& title)
-    {
-        juce::DialogWindow::LaunchOptions opts;
-        opts.content.setOwned(dlg);
-        opts.dialogTitle = title;
-        opts.dialogBackgroundColour = juce::Colour(0xff2a2a2a);
-        opts.escapeKeyTriggersCloseButton = true;
-        opts.useNativeTitleBar = true;
-        opts.resizable = false;
-        opts.launchAsync();
-    }
 };
 
 // 下に「挿入 / キャンセル」が並ぶ画面。どちらを押しても閉じる
@@ -55,11 +43,7 @@ struct InsertDialog : SmallDialog
         insertBtn.setBounds(x, y, btnW, btnH);
         cancelBtn.setBounds(x + btnW + gap, y, btnW, btnH);
     }
-    void close()
-    {
-        if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
-            dw->exitModalState(0);
-    }
+    void close() { closeDialog(*this); }
 };
 
 class MetronomeSettings : public SmallDialog
@@ -289,7 +273,7 @@ void MainComponent::showMetronomeSettings()
         if (auto* d = safe.getComponent()) d->pullValues(v, p, s, a);
     };
 
-    SmallDialog::open(dlg, tr(u8"メトロノーム設定"));
+    openDialog(dlg, tr(u8"メトロノーム設定"));
 }
 
 // ルーラーの Tempo 行から開く BPM の設定
@@ -318,7 +302,7 @@ void MainComponent::showTempoDialog(double clickedTime)
             else                    list.push_back({ clickedTime, newBpm });
         });
     };
-    SmallDialog::open(dlg, tr(u8"BPM の設定"));
+    openDialog(dlg, tr(u8"BPM の設定"));
 }
 
 // ルーラーの Meter 行から開く拍子の設定
@@ -346,7 +330,7 @@ void MainComponent::showMeterDialog(int clickedBar)
             else                    list.push_back({ index, n, d });
         });
     };
-    SmallDialog::open(dlg, tr(u8"拍子の設定"));
+    openDialog(dlg, tr(u8"拍子の設定"));
 }
 
 // ── 変更と Undo ─────────────────────────────────────────────────────

@@ -7,6 +7,7 @@
 #include "../Project/RecentProjects.h"
 #include "../Project/AppPreferences.h"
 #include "UtawaveLookAndFeel.h"
+#include "OpenDialog.h"
 
 StartupComponent::StartupComponent(bool showAds)
     : adsEnabled(showAds)
@@ -536,14 +537,7 @@ void StartupComponent::showDeviceDialog()
         startupDeviceManager, 0, 2, 2, 2, false, false, false, false);
     sel->setSize(480, 380);
 
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(sel);
-    opts.dialogTitle                  = tr(u8"オーディオI/F の設定");
-    opts.dialogBackgroundColour       = juce::Colour(0xff1a1a1a);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar            = true;
-    opts.resizable                    = true;
-    deviceDialog = opts.launchAsync();
+    deviceDialog = openDialog(sel, tr(u8"オーディオI/F の設定"), juce::Colour(0xff1a1a1a), true);
 }
 
 void StartupComponent::populateSampleRateBox()

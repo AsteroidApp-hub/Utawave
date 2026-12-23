@@ -8,6 +8,7 @@
 #include "Localisation.h"
 #include "Audio/StreamMirrorOutput.h"
 #include "UI/PreferencesView.h"
+#include "UI/OpenDialog.h"
 
 // 環境設定の中身。1 項目 = 1 回の呼び出しで、表示する文字・どの設定か・変えた時に効かせる処理を
 // まとめて書く。読み込み・保存・「デフォルトに戻す」はここから自動で付くので、項目を足す時は
@@ -303,14 +304,7 @@ private:
 
 void MainComponent::showPreferences()
 {
-    juce::DialogWindow::LaunchOptions opts;
-    opts.content.setOwned(new PreferencesPage(*this));
-    opts.dialogTitle = tr(u8"環境設定");
-    opts.dialogBackgroundColour = juce::Colour(0xff2a2a2a);
-    opts.escapeKeyTriggersCloseButton = true;
-    opts.useNativeTitleBar = true;
-    opts.resizable = false;
-    opts.launchAsync();
+    openDialog(new PreferencesPage(*this), tr(u8"環境設定"));
 }
 
 // 配信ミラー出力の開始/停止を appPrefs に同期させる (起動時と環境設定変更時に呼ぶ)。

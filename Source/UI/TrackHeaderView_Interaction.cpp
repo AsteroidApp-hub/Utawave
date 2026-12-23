@@ -258,7 +258,7 @@ void TrackHeaderView::askLoudness(double measuredLufs)
 {
     const auto db = [](double v) { return (v >= 0.0 ? "+" : "") + juce::String(v, 1) + " dB"; };
     const double target = loudnessTargetLufs, now = track.getVolume();
-    const double wanted = target - measuredLufs, next = juce::jlimit(-60.0, 6.0, wanted);
+    const double wanted = target - measuredLufs, next = LufsMeter::volumeToReach(target, measuredLufs);
 
     auto text = tr(u8"現在のラウドネス: ") + juce::String(measuredLufs + now, 1) + " LUFS\n"
               + tr(u8"ターゲット: ") + juce::String(target, 1) + " LUFS\n"

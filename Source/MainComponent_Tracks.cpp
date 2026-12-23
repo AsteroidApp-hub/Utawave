@@ -95,7 +95,7 @@ void MainComponent::addMidiTrack()
     const auto tracks = trackManager.getTracks();
     const auto count  = std::count_if(tracks.begin(), tracks.end(), [](const Track* t) { return t->isMidiTrack(); });
     auto* t = trackManager.addTrack("MIDI " + juce::String(count + 1), /*stereo*/ true, newTrackInsertAfter(), /*midi*/ true);
-    if (t != nullptr) t->setVolume(-14.0f);   // 内蔵シンセの音は大きい
+    if (t != nullptr) t->setVolume(Track::newMidiTrackVolume);
     finishAddingTrack(t);
 }
 

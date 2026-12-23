@@ -443,8 +443,7 @@ bool RecordingManager::startRetrospectiveOnArmedTrack(double playStartSec)
     for (int i = 0; i < trackManager.getTrackCount(); ++i)
     {
         auto* t = trackManager.getTrack(i);
-        if (t != nullptr && t->isRecArmed() && ! t->isMidiTrack() && ! t->isClickTrack()
-            && ! t->isFolderTrack() && ! t->isAppCaptureTrack())
+        if (t != nullptr && t->isRecArmed() && t->isAudioTrack())
             return startRetrospective(t, playStartSec);
     }
     return false;

@@ -93,6 +93,9 @@ public:
     // コピーされる (audio thread はこの Track を参照しない)。書き出しには乗らない
     bool isAppCaptureTrack()  const { return appCaptureTrack; }
     void setAppCaptureTrack(bool b) { appCaptureTrack = b; }
+    // 普通の音声トラック (録音でき、波形クリップを置ける)
+    bool isAudioTrack()       const { return ! midiTrack && ! clickTrack && ! folderTrack && ! appCaptureTrack; }
+    static constexpr float newMidiTrackVolume { -14.0f };   // 新しい MIDI トラックの音量 (内蔵シンセの音は大きい)
     // 取り込み対象の実行ファイル名 (空 = 未選択 = キャプチャしない)。message thread のみ
     const juce::String& getAppCaptureExe() const { return appCaptureExe; }
     void setAppCaptureExe(juce::String s)        { appCaptureExe = std::move(s); }

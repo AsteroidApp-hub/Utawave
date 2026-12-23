@@ -10,11 +10,13 @@
 #include "Audio/StreamMirrorOutput.h"
 #include "Audio/AppTrackCaptures.h"
 #include "Audio/AudioFileImporter.h"
+#include "Audio/AudioImport.h"
 #include "Audio/AudioDeviceSettings.h"
 #include "VST/PluginManager.h"
 #include "VST/PluginGuard.h"
 #include "Mac/GlobalKeyMonitor.h"
 #include "Tracks/TrackManager.h"
+#include "MIDI/MidiImportDialog.h"
 #include "Recording/RecordingManager.h"
 #include "Edit/EditActions.h"
 #include "Edit/MusicState.h"
@@ -157,12 +159,9 @@ private:
     void showAudioSettings();
     void showImportDialog();
     void showImportMidiDialog();
-    // ツールバーの IMPORT ボタン用: オーディオ / MIDI を 1 つのピッカーで選び拡張子で振り分ける
     void showImportAnyDialog();
-    // 選択済みオーディオファイルを変換 (進捗付き) してプロジェクト先頭へ配置する (Cmd+I / IMPORT 共用)
-    void placeImportedAudioFiles(const juce::Array<juce::File>& audioFiles);
-    // D&D 用: ファイルとドロップ位置を指定して MIDI 取り込みダイアログを表示
-    void importMidiFromFile(const juce::File& midiFile, double dropTimeOverride);
+    void placeImportedAudioFiles(const juce::Array<juce::File>& sources);
+    void importMidiFromFile(const juce::File& file, double dropTime);
     void showPreferences();
     struct PreferencesPage;   // 環境設定の中身 (MainComponent_Preferences.cpp)
     void showExportDialog();
@@ -304,50 +303,16 @@ private:
     bool beginMidiCapture(double recStart);        // アーム済み MIDI トラックが無ければ false
     // discard=true はテイクを捨てる (Q リテイク)。配置は Rec アーム済みの全 MIDI トラックへ
     bool finalizeMidiRecording(double stopPos, bool discard);
-    // ── オーディオインポート ──
-    // 変換本体 (ファイル I/O のみ・UI/trackManager に触れない)。バックグラウンドスレッドから
-    // 呼ばれる。onProgress は 0..1 の進捗を報告し false で中断する。
-    juce::File doImportConversion(const juce::File& src,
-                                  const std::function<bool(double)>& onProgress);
-
-    // 取り込んだファイルの配置 (Undo 対象)。placeImportedItem を並べた後に finishImportPlacement
-    struct ImportedItem;
-    void placeImportedItem(const ImportedItem& it, Track* target, double startSecs);
-    void finishImportPlacement();
-
-    // 複数ファイルをまとめて変換した結果 (UI スレッドでクリップ化する)。
-    struct ImportedItem
-    {
-        juce::String name;       // トラック名に使う元ファイル名 (拡張子なし)
-        juce::File   file;       // Audio/ 内の変換後ファイル
-        double       dur    { 0.0 };
-        bool         stereo { false };
-        bool         hasVol { false };   // ラウドネス測定で track vol を決めたか
-        float        volDb  { 0.0f };
-    };
-    // sources を順に変換 (リサンプル / メタ除去 / コピー + 尺・ch + ラウドネス測定)。
-    // report(overall 0..1, label) は進捗報告で false を返すと中断する。ファイル I/O のみで
-    // UI / trackManager のミューテーションはしないため、バックグラウンドスレッドから呼べる。
-    std::vector<ImportedItem> convertImportSources(
-        const juce::Array<juce::File>& sources,
-        const std::function<bool(double, const juce::String&)>& report);
-    // 進捗ウィンドウ「インポート中…」付きで sources をまとめて変換する (合計が小さければ窓を出さない)。
-    // メッセージスレッドから呼ぶこと (モーダル窓を出すため)。
-    std::vector<ImportedItem> convertImportSourcesWithProgress(const juce::Array<juce::File>& sources);
-    // ドラッグ&ドロップ経路: 変換 → dropTime / targetTrackIdx に従ってクリップ配置 +
-    // ラウドネス適用 + リフレッシュ。複数ドロップも 1 つの進捗ウィンドウにまとまる。
-    void importAudioFilesAtDrop(const juce::Array<juce::File>& sources,
-                                double dropTime, int targetTrackIdx);
-    // クリップを全トラックより下の空き領域へドロップした時: 新規トラックを作って移す。
-    // TrackAdd + ClipDelete + ClipAdd を 1 トランザクションに積み Cmd+Z 1 回で戻す。
-    void moveClipToNewTrack(const ClipState& p, bool stereo,
-                            Lane* srcLane, AudioClip* srcClip);
-    // ファイル単体のラウドネスを測定し、target に合わせる track vol(dB) を outVolDb に返す。
-    // 測定不能なら false (autoNormalizeOnImport の判定は呼び出し側)。
-    // onProgress (0..1) が false を返すと中断して false を返す。
-    bool computeLoudnessTargetVol(const juce::File& file, double fileOffset,
-                                  double duration, float& outVolDb,
-                                  const std::function<bool(double)>& onProgress = {});
+    // ── 取り込み (MainComponent_Import.cpp) ──
+    void chooseFilesToImport(const juce::String& title, const juce::String& wildcard, bool several);
+    void importFiles(const juce::Array<juce::File>&);
+    std::vector<AudioImport::Item> convertForImport(const juce::Array<juce::File>& sources);
+    void placeImported(const std::vector<AudioImport::Item>&, Track* target, double targetStart);
+    void importAudioFilesAtDrop(const juce::Array<juce::File>& sources, double dropTime, int targetTrackIdx);
+    void placeImportedMidi(const MidiImporter::ImportResult&, const MidiImportDialog::Result&, double start);
+    void moveClipToNewTrack(const ClipState& clip, bool stereo, Lane* from, AudioClip* moved);
+    void clipsEdited();
+    void finishPlacing();
 
     // AudioThumbnail はバックグラウンドで非同期に読み込まれるため、
     // 録音停止直後 / プロジェクト読み込み直後の repaint では波形が空状態になる。

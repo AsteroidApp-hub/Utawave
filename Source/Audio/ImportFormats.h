@@ -37,4 +37,6 @@ namespace ImportFormats
         for (const auto& e : audioExtensions()) w.add("*" + e);
         return w.joinIntoString(";");
     }
+
+    inline juce::String midiWildcard() { return "*.mid;*.midi"; }
 }

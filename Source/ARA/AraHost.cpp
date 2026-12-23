@@ -1017,8 +1017,7 @@ struct AraHost::Impl
         for (int ti = 0; ti < tm.getTrackCount(); ++ti)
         {
             auto* t = tm.getTrack(ti);
-            if (t == nullptr || t->isMidiTrack() || t->isClickTrack() || t->isFolderTrack()
-                || t->isAppCaptureTrack())
+            if (t == nullptr || ! t->isAudioTrack())
                 continue;
             const int playLane = t->getPlayLaneIndex();
             auto* lane = (t->getLaneCount() > 0) ? t->getLane(playLane) : nullptr;

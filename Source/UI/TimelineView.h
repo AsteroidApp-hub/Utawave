@@ -372,8 +372,7 @@ private:
     bool   isClickJitter(const juce::MouseEvent& e) const
     { return std::abs((e.x + scrollX) - mouseDownContentX) < (double) kDragStartPx; }
     // 波形クリップを置いて音が鳴るトラックか
-    static bool canHoldAudioClips(const Track* t)
-    { return t != nullptr && ! t->isFolderTrack() && ! t->isAppCaptureTrack() && ! t->isMidiTrack() && ! t->isClickTrack(); }
+    static bool canHoldAudioClips(const Track* t) { return t != nullptr && t->isAudioTrack(); }
     static constexpr int    kHandleHitPx         { 6 };      // フェードチップ / GainPoint 半径
     static constexpr int    kStretchHitPx        { 12 };     // 下側の角 (タイムストレッチ) の高さ
     static constexpr double kOverlapEpsilonSecs  { 0.001 };  // 「重なりあり」とみなす下限 (1ms)

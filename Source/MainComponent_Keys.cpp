@@ -263,7 +263,7 @@ bool MainComponent::keySelectedTrack(const PressedKey& k)
         if (k.is('m')) { applyTrackEditUndoable(t, [t] { t->setMuted(!t->isMuted()); }); return true; }
         if (k.is('i'))
         {
-            if (t->isFolderTrack() || t->isAppCaptureTrack() || t->isMidiTrack() || t->isClickTrack())
+            if (! t->isAudioTrack())
                 return true;   // 音声入力を持たないトラック (I ボタンも出ない)
             t->setInputMonitor(!t->isInputMonitor());
             trackHeaderPanel.refresh();

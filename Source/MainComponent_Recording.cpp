@@ -14,7 +14,7 @@ Track* MainComponent::findEmptyRecordTrack()
 {
     const auto usable = [](const Track* t)
     {
-        if (t == nullptr || t->isMidiTrack() || t->isClickTrack() || t->isFolderTrack() || t->isAppCaptureTrack()) return false;
+        if (t == nullptr || ! t->isAudioTrack()) return false;
         for (int li = 0; li < t->getLaneCount(); ++li)
             if (!t->getLane(li)->clips.empty()) return false;
         return true;
@@ -376,7 +376,7 @@ void MainComponent::syncInputMonitorStateToEngine()
     {
         if (t->isRecArmed() && !t->isMidiTrack()) armed = true;   // MIDI の録音は、声の入力を使わない
         // 声の入力が無いトラックは、I が点いたままでも鳴らさない (マイクの音が VST の音源へ流れ込むのを防ぐ)
-        if (!t->isInputMonitor() || t->isMidiTrack() || t->isClickTrack() || t->isFolderTrack() || t->isAppCaptureTrack()) continue;
+        if (! t->isInputMonitor() || ! t->isAudioTrack()) continue;
         if (main == nullptr) main = t;
         reverb = juce::jmax(reverb, t->getReverbSend());
     }

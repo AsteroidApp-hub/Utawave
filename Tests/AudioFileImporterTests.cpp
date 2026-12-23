@@ -27,6 +27,8 @@
 #include <cmath>
 #include <cstring>
 #include "../Source/Audio/AudioFileImporter.h"
+#include "../Source/Audio/AudioImport.h"
+#include "../Source/Audio/LufsMeter.h"
 #include "../Source/Export/Mp3EncoderWriter.h"
 
 namespace
@@ -248,6 +250,7 @@ public:
         testImportResamples(fmt);
         testImportProgressAndCancel(fmt);
         testImportMissingFile(fmt);
+        testAudioImport(fmt);
         testImport64BitWav(fmt);
         testDecodeTranscodeMp3(fmt);
         testDecodeTranscodeFlacAndResampleChain(fmt);
@@ -954,6 +957,84 @@ public:
         auto r = importer.importFile(dir.getChildFile("ghost.wav"), 48000.0);
         expect(!r.success, "missing file -> success false");
         expect(r.errorMessage.isNotEmpty(), "error message set");
+    }
+
+    // ── 曲への取り込み (変換 → Audio フォルダへ写す → 音量を測る) ──
+    void testAudioImport(juce::AudioFormatManager& fmt)
+    {
+        const auto audio = dir.getChildFile("song_audio"), cache = dir.getChildFile("song_cache");
+        const auto reset = [&] { for (auto& d : { audio, cache }) { d.deleteRecursively(); d.createDirectory(); } };
+        const auto filesIn = [](const juce::File& d) { return d.getNumberOfChildFiles(juce::File::findFiles); };
+        AudioFileImporter importer(fmt);
+        importer.getCacheFolderCb = [cache] { return cache; };
+        AudioImport::Settings settings;
+        settings.folder = audio;
+        settings.loudnessTarget = -14.0f;
+
+        juce::StringPairArray tags;
+        tags.set("tempo", "123");
+        const auto same  = writeWavInt("same.wav", 48000.0, 1, 24, 2.0, tags);
+        const auto other = writeWavInt("other.wav", 44100.0, 2, 16, 1.5, {});
+        const auto bad   = dir.getChildFile("bad.wav");
+        bad.replaceWithText("not sound");
+
+        beginTest("import: several files, one of them broken");
+        reset();
+        double last = 0.0; bool rising = true;
+        juce::StringArray labels;
+        auto r = AudioImport(importer, fmt, settings).run({ same, bad, other }, [&](double p, const juce::String& file)
+        {
+            rising = rising && p >= last - 1.0e-9; last = p;
+            labels.addIfNotAlreadyThere(file);
+            return true;
+        });
+        expect(rising && std::abs(last - 1.0) < 1.0e-9, "progress goes up to 1");
+        expectEquals(labels.joinIntoString("|"), juce::String("same.wav (1/3)|bad.wav (2/3)|other.wav (3/3)"));
+        expectEquals(r.failures.size(), 1); expect(r.failures[0].startsWith("bad.wav: "));
+        expectEquals((int) r.items.size(), 2);
+        expectEquals(filesIn(audio), 2); expectEquals(filesIn(cache), 0, "no temporary files left");
+        for (auto& item : r.items)
+        {
+            const std::unique_ptr<juce::AudioFormatReader> reader(fmt.createReaderFor(item.file));
+            expect(item.file.getParentDirectory() == audio && reader != nullptr && reader->sampleRate == 48000.0);
+            expect(reader != nullptr && ! reader->metadataValues.containsKey("tempo"), "tags removed");
+            expect(item.volumeDb.has_value());
+            if (item.volumeDb)
+                expectWithinAbsoluteError((double) *item.volumeDb,
+                    -14.0 - LufsMeter::measureFileSegment(item.file, fmt, 0.0, item.duration), 0.01);
+        }
+        expect(r.items[0].name == "same" && ! r.items[0].stereo && std::abs(r.items[0].duration - 2.0) < 0.001);
+        expect(r.items[1].name == "other" && r.items[1].stereo && std::abs(r.items[1].duration - 1.5) < 0.001);
+
+        beginTest("import: the same name twice, and a file that is already in the folder");
+        r = AudioImport(importer, fmt, settings).run({ same, r.items[0].file }, {});
+        expectEquals((int) r.items.size(), 2);
+        expect(r.items[0].file != r.items[1].file && r.items[1].file == audio.getChildFile("same.wav"));
+        expectEquals(filesIn(audio), 3);
+
+        beginTest("import: options off");
+        reset();
+        settings.stripMetadata = false; settings.loudnessTarget.reset();
+        r = AudioImport(importer, fmt, settings).run({ same }, {});
+        expect(r.items.size() == 1 && ! r.items[0].volumeDb && r.items[0].file.hasIdenticalContentTo(same), "plain copy");
+
+        beginTest("import: cancelling anywhere keeps the finished files and leaves nothing else");
+        settings.stripMetadata = true; settings.loudnessTarget = -14.0f;
+        int reports = 0;
+        reset();
+        AudioImport(importer, fmt, settings).run({ same, other }, [&](double, const juce::String&) { ++reports; return true; });
+        expect(reports > 6);
+        for (int stop = 0; stop < reports; ++stop)
+        {
+            reset();
+            int n = 0;
+            const auto c = AudioImport(importer, fmt, settings).run({ same, other }, [&](double, const juce::String&) { return n++ < stop; });
+            expect(c.failures.isEmpty(), "not reported as an error, stop " + juce::String(stop));
+            expectEquals(filesIn(audio), (int) c.items.size(), "stop " + juce::String(stop));
+            expectEquals(filesIn(cache), 0, "stop " + juce::String(stop));
+        }
+        expect(same.existsAsFile() && other.existsAsFile(), "the originals are untouched");
+        reset();
     }
 };
 

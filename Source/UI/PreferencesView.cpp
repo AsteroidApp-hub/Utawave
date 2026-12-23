@@ -4,6 +4,7 @@
 #include "PreferencesView.h"
 #include "Notice.h"
 #include "../Localisation.h"
+#include "OpenDialog.h"
 
 namespace
 {
@@ -28,8 +29,7 @@ PreferencesView::PreferencesView()
 {
     closeBtn.setButtonText(tr(u8"閉じる"));
     closeBtn.onClick = [this] {
-        if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
-            dw->exitModalState(0);
+        closeDialog(*this);
     };
     addAndMakeVisible(closeBtn);
 

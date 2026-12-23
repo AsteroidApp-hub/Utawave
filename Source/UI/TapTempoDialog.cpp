@@ -3,6 +3,7 @@
 
 #include "TapTempoDialog.h"
 #include "../Localisation.h"
+#include "OpenDialog.h"
 
 TapTempoDialog::TapTempoDialog(double initialBpm)
 {
@@ -34,13 +35,11 @@ TapTempoDialog::TapTempoDialog(double initialBpm)
     applyBtn.setWantsKeyboardFocus(false);
     applyBtn.onClick = [this] {
         if (taps.size() >= 2 && onApply) onApply(currentEstimate);
-        if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
-            dw->exitModalState(1);
+        closeDialog(*this, 1);
     };
     cancelBtn.setWantsKeyboardFocus(false);
     cancelBtn.onClick = [this] {
-        if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
-            dw->exitModalState(0);
+        closeDialog(*this);
     };
     resetBtn.setWantsKeyboardFocus(false);
     resetBtn.onClick = [this] { taps.clear(); updateDisplay(); };
