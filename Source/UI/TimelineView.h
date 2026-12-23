@@ -451,7 +451,6 @@ public:
     // P キー用: 範囲選択があればその範囲、無ければ選択クリップ群 (primary + 追加選択) の
     // 全体 [start,end] を返す。どちらも無ければ false。
     bool getRangeForRulerFromSelection(double& start, double& end) const;
-    void splitAtSelection();  // B キー: 選択範囲端でクリップを切る
 
     // 選択範囲のフォーカスレーン（テイク比較用）
     int  getSelectionFocusTrack() const { return selectionFocusTrackIdx; }

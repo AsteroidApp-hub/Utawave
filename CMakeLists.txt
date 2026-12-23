@@ -138,6 +138,8 @@ target_sources(Utawave PRIVATE
     Source/MainComponent_Plugins.cpp
     Source/MainComponent_Project.cpp
     Source/MainComponent_Dialogs.cpp
+    Source/MainComponent_Setup.cpp
+    Source/MainComponent_TempoDialogs.cpp
     Source/MainComponent_Preferences.cpp
     Source/MainComponent_DialogsMisc.cpp
     Source/Localisation.cpp
@@ -624,6 +626,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/PreferencesTests.cpp
         Tests/Flow/ShortcutTests.cpp
         Tests/Flow/StartupTests.cpp
+        Tests/Flow/TempoDialogTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)

@@ -316,6 +316,28 @@ private:
     }
     // appPrefs.showTooltips に応じて TooltipWindow を生成 / 破棄する (OFF で説明を出さない)
     void applyTooltipVisibility();
+
+    // メイン画面の組み立て。コンストラクタからこの順に 1 回ずつ呼ぶ (MainComponent_Setup.cpp)
+    void prepareProjectFolders();
+    void connectStatusBar();
+    void connectToolbar();
+    void connectTrackHeader();
+    void connectTimeline();
+    void connectMasterPanel();
+    void connectRuler();
+    void connectAra();
+    void startAudioAndMidi();
+    void startTimers();
+    void scheduleAraRecheck();
+    void installKeyHandling();
+    void installMenuBar();
+
+    void refreshTracks();   // トラックの追加/削除/並べ替えの後
+
+    // テンポまわりの小さな設定画面 (MainComponent_TempoDialogs.cpp)
+    void showMetronomeSettings();
+    void showTempoDialog(double clickedTime);
+    void showMeterDialog(int clickedBar);
     // appPrefs.streamMirror* に応じて配信ミラー出力を開始 / 停止する (起動時と環境設定変更時)。
     // showErrors = 開始失敗時にダイアログで知らせるか (環境設定からの操作では true)
     void applyStreamMirrorFromPrefs(bool showErrors);
