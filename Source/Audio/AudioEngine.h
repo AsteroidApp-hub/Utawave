@@ -391,6 +391,7 @@ private:
     struct MidiPlayback;
     struct RecordingConfig;
     struct MonitorConfig;
+    struct PlaybackPreparation;   // 再生の準備 (AudioEngine_Prepare.cpp)
     struct PlaybackSnapshot;   // 定義は MidiPlayback / TrackDelay の後 (lock-free 再生スナップショット)
     // 再生クリップのスナップショット（audio thread が使用）
     // クリップの音量カーブを音声処理へ渡す。編集中の配列を直接読ませると、ポイントの追加で配列が
@@ -604,7 +605,6 @@ private:
         int writePos      { 0 };
         int delaySamples  { 0 };
     };
-    int  maxPluginLatency { 0 };  // preparePlayback 内の PDC 計算用 (audio thread では未使用)
     // PDC: スナップショットの trackDelays を渡して trackBuf を遅延させる。
     void applyTrackDelay(std::vector<TrackDelay>& delays, int trackIdx,
                          juce::AudioBuffer<float>& trackBuf, int numSamples);

@@ -79,6 +79,7 @@ struct Song
         AppSettings cfg;
         cfg.initialBpm = rnd(70.0, 190.0);
         cfg.autoCrossfade = chance(0.3);
+        cfg.zeroCrossingFade = seed % 2 == 0;   // 自動クロスフェードの曲だけに効く
         if (chance(0.4))
         {
             cfg.bpmChanges   = { { 0.0, cfg.initialBpm }, { rnd(0.5, 4.0), rnd(70.0, 190.0) } };
