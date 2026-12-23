@@ -101,6 +101,7 @@ public:
         testBarLinesFollowTheBeat();
         testTempoFlagSnapsToTheOldBeat();
         testRulerClicks();
+        testRulerAddClicks();
         testPitchFileNames();
         testDoubleClickMakesBarClip();
         testPrimaryAfterClick();
@@ -490,6 +491,52 @@ public:
         rc.mouseDrag(ev(260.0f, 36.0f));
         rc.mouseUp(ev(260.0f, 36.0f));
         expect(updates > 0, "a real drag still moves the flag");
+    }
+
+    // Cmd+クリックは追加だけ。押したまま動かしても、前にクリックした所からの範囲指定や拡大縮小にならない
+    void testRulerAddClicks()
+    {
+        beginTest("Cmd+click on the ruler only adds, and overlapping flags pick the one in front");
+        TimelineRuler r;
+        juce::Component& rc = r;
+        r.setSize(1200, 80);
+        r.setBpm(120.0);
+        r.setPixelsPerBeat(50.0);   // 1 秒 = 100px
+        int added = 0, tempos = 0, meters = 0, ranges = 0, zooms = 0, seeks = 0, named = -1;
+        r.onAddMarker      = [&](double)              { ++added; };
+        r.onEditBpm        = [&](double)              { ++tempos; };
+        r.onEditMeter      = [&](int)                 { ++meters; };
+        r.onSetLoopRange   = [&](double, double)      { ++ranges; };
+        r.onZoomDragged    = [&](double, double, int) { ++zooms; };
+        r.onSeek           = [&](double)              { ++seeks; };
+        r.onEditMarkerName = [&](int i)               { named = i; };
+        auto ev = [&rc](float x, float y, float downX, float downY, int mods)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), { x, y },
+                                    juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | mods),
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &rc, &rc, juce::Time::getCurrentTime(), { downX, downY },
+                                    juce::Time::getCurrentTime(), 1, x != downX || y != downY);
+        };
+        rc.mouseDown(ev(300.0f, 55.0f, 300.0f, 55.0f, 0));
+        rc.mouseUp(ev(300.0f, 55.0f, 300.0f, 55.0f, 0));
+        expectEquals(seeks, 1, "a plain click moves the playhead");
+        for (const float y : { 8.0f, 22.0f, 36.0f, 55.0f })
+        {
+            const int cmd = juce::ModifierKeys::commandModifier;
+            rc.mouseDown(ev(600.0f, y, 600.0f, y, cmd));
+            rc.mouseDrag(ev(640.0f, y, 600.0f, y, cmd));
+            rc.mouseDrag(ev(600.0f, y + 40.0f, 600.0f, y, cmd));
+            rc.mouseUp(ev(600.0f, y + 40.0f, 600.0f, y, cmd));
+        }
+        expect(added == 2 && tempos == 1 && meters == 1, "one thing added per click");
+        expect(ranges == 0 && zooms == 0 && seeks == 1, "and nothing else happens");
+
+        r.setMarkers({ { 1.0, "A" }, { 1.05, "B" }, { 3.0, "C" } });   // 100px / 105px / 300px
+        const auto nameAt = [&](float x) { named = -1; rc.mouseDoubleClick(ev(x, 5.0f, x, 5.0f, 0)); return named; };
+        expectEquals(nameAt(101.0f), 0, "the visible edge of the one behind");
+        expectEquals(nameAt(108.0f), 1, "the one drawn in front");
+        expectEquals(nameAt(305.0f), 2, "one on its own");
+        expectEquals(nameAt(200.0f), -1, "between them");
     }
 
     void testShakyClick()

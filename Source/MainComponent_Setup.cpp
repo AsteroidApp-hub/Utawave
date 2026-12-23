@@ -618,24 +618,6 @@ void MainComponent::connectRuler()
     // atomic を毎ブロック見るが、ループ録音のテイクスライスは録音開始時のスナップショット
     // を使うため、途中で範囲が変わると全テイクが累積的にずれる。通常録音中にラップ範囲を
     // 作る/動かすのも尺計算 (停止位置 − 開始位置) を壊すので、停止まで一律に無視する
-    ruler.onSetLoopStart = [this](double t)
-    {
-        if (isRecording) return;
-        loopStartSecs = t;
-        if (loopEndSecs <= loopStartSecs) loopEndSecs = loopStartSecs + 1.0;
-        loopActive = true;
-        timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        applyLoopRange();
-    };
-    ruler.onSetLoopEnd = [this](double t)
-    {
-        if (isRecording) return;
-        loopEndSecs = t;
-        if (loopEndSecs < loopStartSecs) std::swap(loopStartSecs, loopEndSecs);
-        loopActive = true;
-        timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        applyLoopRange();
-    };
     ruler.onSetLoopRange = [this](double s, double e)
     {
         // ルーラー範囲のドラッグでは範囲だけを更新（ループ再生は LOOP ボタンで切替）。

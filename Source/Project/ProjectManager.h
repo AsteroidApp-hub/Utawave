@@ -5,7 +5,7 @@
 #include <JuceHeader.h>
 #include "../Tracks/TrackManager.h"
 #include "../AppSettings.h"
-#include "../UI/TimelineView.h"  // Marker
+#include "../Tracks/Marker.h"
 
 class PluginManager;
 class PluginChain;
