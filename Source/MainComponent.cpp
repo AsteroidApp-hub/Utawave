@@ -1550,7 +1550,8 @@ void MainComponent::onVBlank (double timestampSec)
         {
             const int latencySamples = dev->getOutputLatencyInSamples()
                                        + dev->getCurrentBufferSizeSamples();
-            const double latencySec = latencySamples / sr;
+            // プラグインの先読みで遅れて鳴る分も含める (聞こえている位置に合わせる)
+            const double latencySec = latencySamples / sr + audioEngine.getPlaybackLatencySecs();
             visualPlayhead = juce::jmax(0.0, smoothedPlayhead - latencySec);
             // ループ範囲内ならラップを考慮。ただし「実際にラップした直後のレイテンシ窓」
             // に限定する。位置条件だけだと、ループ範囲へ線形に入った直後 (視覚位置がまだ

@@ -453,14 +453,15 @@ void MainComponent::MidiKeyboardCallback::handleIncomingMidiMessage(
         return;
     mc->audioEngine.pushLiveMidi(m);
     // MIDI 録音キャプチャ: タイムライン秒でタイムスタンプして積む。エンジン位置は
-    // 「今生成中」の位置 = 聞こえている音より出力レイテンシ分先なので、演奏者が
+    // 「今生成中」の位置 = 聞こえている音より出力レイテンシ + プラグインの先読み分先なので、演奏者が
     // 聞こえた音に合わせて弾いた意図位置 (= その分手前) へ補正する
     if (mc->midiCaptureActive.load())
     {
         auto stamped = m;
         // (0 秒より前になった分は停止時に closeNotesAtLoopWrap が整える)
         stamped.setTimeStamp(mc->audioEngine.getCurrentPositionSeconds()
-                             - mc->audioEngine.getOutputLatencySecs());
+                             - mc->audioEngine.getOutputLatencySecs()
+                             - mc->audioEngine.getPlaybackLatencySecs());
         const juce::ScopedLock sl(mc->midiCaptureLock);
         if (mc->capturedMidi.size() < 200000)   // 暴走ガード (~1 時間の連打でも届かない)
             mc->capturedMidi.push_back(std::move(stamped));

@@ -1163,6 +1163,16 @@ void AudioEngine::preparePlayback(TrackManager& tm)
             maxPluginLatency = 0;  // トラックが無い場合は PDC を無効化
         }
 
+        // 再生全体の遅れ (録音の位置補正・クリック・再生バーの表示が同じ値を使う)
+        const int totalLat = maxPluginLatency + masterChain->getTotalLatencySamples();
+        playbackLatencySamples.store(totalLat);
+        if (snap->clickTrack != nullptr)
+        {
+            auto& d = snap->clickDelay;
+            d.delaySamples = juce::jmax(0, totalLat - snap->clickTrack->getPluginChain().getTotalLatencySamples());
+            d.buf.setSize(2, d.delaySamples + juce::jmax(1, currentBufferSize), false, true, true);
+        }
+
         snapshotPreparedSr    = currentSampleRate;
         snapshotPreparedBlock = currentBufferSize;
     }
@@ -3640,7 +3650,12 @@ void AudioEngine::processAudioSegment(
 
     // メトロノーム合成（再生中のみ）。鳴らすのは CLICK トラックが有効なときだけで、
     // カウントイン中も自動では鳴らさない（クリックが欲しいユーザーは CLICK トラックを作る）。
-    if (metronomeEnabled.load() || clickSynth.isRinging())
+    // プラグインの先読みがあるとトラックは遅れて鳴るので、クリックも同じだけ遅らせる
+    // (揃えないと曲より先に鳴る)。遅らせている途中の音は、止めた後も最後まで出す。
+    const int clickDelaySamples = snap ? snap->clickDelay.delaySamples : 0;
+    if (metronomeEnabled.load() || clickSynth.isRinging()) clickDelayTail = clickDelaySamples;
+    else                                                   clickDelayTail = clickDelayTail > 0 ? clickDelayTail - numSamples : -numSamples;
+    if (metronomeEnabled.load() || clickSynth.isRinging() || clickDelayTail > -numSamples)
     {
         if (clickResetPending.exchange(false, std::memory_order_relaxed))
             clickSynth.reset();
@@ -3656,7 +3671,6 @@ void AudioEngine::processAudioSegment(
 
         // CLICK トラックの INS チェーンを通す (EQ 等)。プラグインがあるときだけステレオ化して
         // 処理する (空チェーンは getActivePluginCountAtomic()==0 で素通り = 従来と同コスト)。
-        // ライブモニタ同様 PDC はかけない (ルックアヘッド系は遅延が聞こえるが EQ は無遅延)。
         Track* clickTr = snap ? snap->clickTrack : nullptr;
         bool   chainStereo = false;
         if (clickTr != nullptr && clickTr->getPluginChain().getActivePluginCountAtomic() > 0)
@@ -3665,6 +3679,11 @@ void AudioEngine::processAudioSegment(
             chainMidiScratch.clear();
             clickTr->getPluginChain().processBlock(clickSynthBuf, chainMidiScratch, &playHead);
             chainStereo = true;
+        }
+        if (clickDelaySamples > 0)
+        {
+            if (! chainStereo) clickSynthBuf.copyFrom(1, 0, clickSynthBuf, 0, 0, numSamples);
+            applyDelayLine(snap->clickDelay, clickSynthBuf, numSamples);
         }
 
         // vol / pan を掛けて出力へ加算 (通常トラックと同じく fader/pan はチェーン後段)

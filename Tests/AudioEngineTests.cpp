@@ -412,6 +412,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         testShutdownReleasesPendingGraveyard();
         testRebuildSkipsPreparedChains();
         testRecordingLatencyComp();
+        testRecordingFollowsWhatTheSingerHears();
         testRecordingWriteGate();
         testRecordingFirstWriteMarker();
         testRetroFirstWriteMarker();
@@ -1613,6 +1614,98 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         expectWithinAbsoluteError(engine.getRecordingLatencyCompSecs(), -0.010, 1e-9);
 
         engine.audioDeviceStopped();
+    }
+
+    // 先読みで遅れるプラグインがあると伴奏は遅れて聞こえる。歌う人はそれに合わせるので、録音も
+    // クリックも同じ量を見込まないと曲とずれる。聞こえた音をそのまま入力へ戻して確かめる
+    void testRecordingFollowsWhatTheSingerHears()
+    {
+        auto wav = tempDir.getChildFile("tick.wav");
+        {
+            juce::AudioBuffer<float> b(1, (int) (4 * kSR));
+            b.clear();
+            b.setSample(0, (int) kSR, 0.9f);                    // 1.0 秒に 1 サンプルだけの音
+            juce::WavAudioFormat waf;
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(wav);
+            std::unique_ptr<juce::AudioFormatWriter> w(waf.createWriterFor(os, juce::AudioFormatWriterOptions{}
+                .withSampleRate(kSR).withNumChannels(1).withBitsPerSample(32)
+                .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint)));
+            w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+        }
+        struct Case { int track, master; bool automatic; };
+        for (const auto& k : { Case { 0, 0, true }, Case { 3000, 0, true }, Case { 0, 5000, true },
+                               Case { 3000, 5000, true }, Case { 3000, 5000, false } })
+        {
+            const juce::String name = "plug-in delay " + juce::String(k.track) + " + " + juce::String(k.master);
+            beginTest("recording lines up with what was heard: " + name + (k.automatic ? "" : " (automatic off)"));
+            Scene s;
+            s.device.inLatency = kBlock;                        // 出た音は次のブロックで入力へ戻る
+            auto* backing = s.addConstTrack(wav, 4.0);
+            if (k.track > 0)  backing->getPluginChain().addPlugin(std::make_unique<LatencyFakePlugin>(k.track));
+            if (k.master > 0) s.engine.getMasterChain().addPlugin(std::make_unique<LatencyFakePlugin>(k.master));
+            auto* voice = s.tm->addTrack({}, false);
+            voice->setRecArmed(true);
+            s.engine.setRecordingLatencyComp(k.automatic, 0.0);
+            s.start();
+            expectWithinAbsoluteError(s.engine.getPlaybackLatencySecs(), (k.track + k.master) / kSR, 1.0e-9);
+
+            RecordingManager mgr(s.engine, *s.tm, s.fmt);
+            auto recDir = tempDir.getChildFile("heard_rec");
+            mgr.getAudioFolder = [recDir] { return recDir; };
+            mgr.setBitDepth(32);
+            expect(mgr.startRecording(0.0, 0.0), "recording starts");
+            s.engine.play();
+            juce::AudioBuffer<float> heard(2, kBlock), out(2, kBlock);
+            heard.clear();
+            for (int i = 0; i < 170; ++i)
+            {
+                out.clear();
+                const float* in[1] = { heard.getReadPointer(0) };
+                float* ch[2] = { out.getWritePointer(0), out.getWritePointer(1) };
+                s.engine.audioDeviceIOCallbackWithContext(in, 1, ch, 2, kBlock, {});
+                heard.makeCopyOf(out);
+            }
+            mgr.stopRecording(s.engine.getCurrentPositionSeconds());
+            s.engine.stop();
+
+            auto* lane = voice->getLane(0);
+            expect(lane->clips.size() == 1, "one clip");
+            if (lane->clips.empty()) continue;
+            auto* c = lane->clips.front().get();
+            std::unique_ptr<juce::AudioFormatReader> r(s.fmt.createReaderFor(c->getFile()));
+            juce::AudioBuffer<float> rec(1, (int) r->lengthInSamples);
+            r->read(&rec, 0, rec.getNumSamples(), 0, true, false);
+            int peakAt = 0;
+            for (int i = 0; i < rec.getNumSamples(); ++i)
+                if (rec.getSample(0, i) > rec.getSample(0, peakAt)) peakAt = i;
+            const double onTimeline = c->getStartPosition() - c->getFileOffset() + peakAt / kSR;
+            const double expected = k.automatic ? 1.0 : 1.0 + (k.track + k.master + kBlock) / kSR;
+            expectWithinAbsoluteError(onTimeline, expected, 1.5 / kSR);
+        }
+
+        beginTest("click: plays together with tracks delayed by plug-ins, and rings out when switched off");
+        {
+            Scene s;
+            auto* backing = s.addConstTrack(wav, 4.0);
+            backing->getPluginChain().addPlugin(std::make_unique<LatencyFakePlugin>(3000));
+            s.engine.getMasterChain().addPlugin(std::make_unique<LatencyFakePlugin>(5000));
+            s.tm->addClickTrack()->setVolume(0.0f);
+            s.engine.setMetronomeBpm(60.0);
+            s.engine.setMetronomeSound(2);
+            s.start();
+            s.engine.play();
+            auto live = playToBuffer(s.engine, 40);
+            s.engine.setMetronomeEnabled(false);                // 1 拍目の音は遅延の途中 → 最後まで出る
+            auto rest = playToBuffer(s.engine, 60);
+            const auto on = clickOnsets(live);
+            expect(! on.empty() && std::abs(on.front() - 8000) <= 1, "first beat is delayed by 8000 samples");
+            expect(on.size() == 1, "one strike");
+            s.engine.setMetronomeEnabled(true);
+            backing->setMuted(true);
+            auto later = playToBuffer(s.engine, 60);
+            expect(clickOnsets(rest).empty() || clickOnsets(rest).front() > 0, "no stray strike");
+            expect(later.getMagnitude(0, later.getNumSamples()) > 0.1f, "clicks again after switching on");
+        }
     }
 
     // ── 録音書き込みゲート: カウントイン遡及録音 + ループラップ後の継続 ──

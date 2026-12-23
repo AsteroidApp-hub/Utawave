@@ -504,6 +504,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/TapTempoDialog.cpp
         Source/UI/MasterPanel.cpp
         Tests/AudioEngineTests.cpp
+        Tests/PlaybackExportTests.cpp
         Tests/MidiIoTests.cpp
         Tests/BackupManagerTests.cpp
         Tests/AudioClipTests.cpp

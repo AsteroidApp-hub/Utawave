@@ -996,7 +996,8 @@ void MainComponent::showPreferences()
     // 録音レイテンシ補正 (アプリ全体設定。ハードウェア依存のためプロジェクト設定ではない)。
     // 即時保存 + エンジンへ即反映 (次の録音開始から効く)
     {
-        const double devMs = audioEngine.getDeviceRoundTripLatencySecs() * 1000.0;
+        const double devMs = (audioEngine.getDeviceRoundTripLatencySecs()
+                              + audioEngine.getPlaybackLatencySecs()) * 1000.0;   // 実際にずらす量
         dlg->recCompBtn.setButtonText(
             tr(u8"録音をデバイスのレイテンシ分だけ自動で手前にずらす")
             + juce::String::formatted(" (%.1f ms)", devMs));

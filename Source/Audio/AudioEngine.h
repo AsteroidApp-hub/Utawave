@@ -142,17 +142,24 @@ public:
     // 出力レイテンシ単体 (MIDI 録音のタイムスタンプ補正用: 演奏者は聞こえた音 = エンジン位置より
     // 出力レイテンシ分過去に合わせて弾くので、キャプチャ時刻からこの分を引く)
     double getOutputLatencySecs() const { return deviceOutputLatencySecs.load(); }
+    // 再生の音がプラグインの先読みで遅れる量 (秒)。全トラックは一番遅いものに揃えて鳴らすので
+    // 「トラックの最大 + マスター」。歌う人はこの分も遅れた伴奏を聞いている (preparePlayback で更新)
+    double getPlaybackLatencySecs() const
+    {
+        return currentSampleRate > 0.0 ? playbackLatencySamples.load() / currentSampleRate : 0.0;
+    }
     // 自動補正 ON/OFF + 手動追加オフセット (ms, +で手前へ)。アプリ全体設定から反映。
     void setRecordingLatencyComp(bool autoComp, double manualMs)
     {
         recLatencyAutoComp.store(autoComp);
         recLatencyManualMs.store(manualMs);
     }
-    // 録音クリップを手前へずらす補正量 (秒) = 自動分 (デバイス報告値) + 手動分
+    // 録音クリップを手前へずらす補正量 (秒) = 自動分 (デバイス報告値 + プラグインの先読み) + 手動分
     double getRecordingLatencyCompSecs() const
     {
-        const double dev = recLatencyAutoComp.load() ? deviceRoundTripSecs.load() : 0.0;
-        return dev + recLatencyManualMs.load() * 0.001;
+        const double automatic = recLatencyAutoComp.load()
+                                     ? deviceRoundTripSecs.load() + getPlaybackLatencySecs() : 0.0;
+        return automatic + recLatencyManualMs.load() * 0.001;
     }
 
     // 遡及録音: 再生中の入力を専用ライターに書き出す (実装は .cpp / 録音 config スナップショット)。
@@ -605,6 +612,7 @@ private:
     std::atomic<bool>   metronomeAccent     { true };
     std::atomic<float>  metronomeRateMul    { 1.0f };  // 1.0=Normal, 0.5=Half, 2.0=Double
     ClickSynth        clickSynth;                   // 再生用 (audio thread 専用。書き出しは自分のものを持つ)
+    int               clickDelayTail { 0 };         // クリックの遅延ラインに残っている量 (audio thread 専用)
     std::atomic<bool> clickResetPending { false };  // stop() (画面側) からの拍カウントのリセット依頼
     // posSecs から始まるブロックのクリック音の条件 (再生と書き出しで共通)
     ClickSynth::Block clickBlockAt(double posSecs, const AppSettings* cfg) const;
@@ -770,6 +778,7 @@ private:
 
     // ── 録音レイテンシ補正 (getRecordingLatencyCompSecs 参照) ──
     std::atomic<double> deviceRoundTripSecs { 0.0 };
+    std::atomic<int>    playbackLatencySamples { 0 };   // getPlaybackLatencySecs 参照
     std::atomic<double> deviceOutputLatencySecs { 0.0 };   // MIDI 録音のタイムスタンプ補正用
     std::atomic<bool>   recLatencyAutoComp  { true };
     std::atomic<double> recLatencyManualMs  { 0.0 };
@@ -858,6 +867,8 @@ private:
         // 呼んでも競合しない (旧: 単一メンバ clipBuffer を共有していた)。preparePlayback で確保。
         std::vector<juce::AudioBuffer<float>>       clipScratch;
         std::vector<TrackDelay>                      trackDelays;
+        // クリック用: マスターを通さず最後に足すので「トラックの最大 + マスター − 自分のチェーン」
+        TrackDelay                                   clickDelay;
         std::vector<std::shared_ptr<InternalSynth>> synths;
         // 遅延破棄: 破棄系編集 (テイク操作/分割/無音カット) で取り除いた AudioClip を、まだそれを
         // 参照しているスナップショットが生きている間は破棄せずここで保持する。これにより再生中編集でも
