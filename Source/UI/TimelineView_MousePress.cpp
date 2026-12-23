@@ -141,13 +141,11 @@ bool TimelineView::openAudioClipMenu(const juce::MouseEvent& e)
         // 同期表示すると、直後の rightMouseUp や別ウィンドウから戻った直後のアクティベート
         // クリックが開いたばかりのモーダルを即閉じし、「右クリックメニューが出たり出なかったり」
         // になる。イベント対を drain してから開くことで安定する (MIDI/ルーラーも同様)
-        juce::MouseEvent me = e;
         juce::MessageManager::callAsync(
-            [safe = juce::Component::SafePointer<TimelineView>(this), rcRef, me]
+            [safe = juce::Component::SafePointer<TimelineView>(this), rcRef]
             {
-                if (auto* tv = safe.getComponent())
-                    if (tv->clipStillExists(rcRef.clip))
-                        tv->showAudioClipContextMenu(rcRef, me);
+                if (safe != nullptr)
+                    if (const auto now = safe->locate(rcRef.clip); now.valid()) safe->showAudioClipContextMenu(now);
             });
         return true;
     }

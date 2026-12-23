@@ -5,6 +5,7 @@
 // MainComponent_Dialogs.cpp から分割。
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
 #include <set>
 #include "Localisation.h"
 #include "Audio/AudioDeviceSettings.h"
@@ -223,11 +224,7 @@ void MainComponent::openBundledHelp(const juce::String& anchor)
         if (juce::URL("https://utawave.com/" + sub + "guide.html").launchInDefaultBrowser())
             return;
 
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"使い方ドキュメント"))
-            .withMessage(tr(u8"ドキュメントファイル (help.html) が見つかりませんでした。"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"使い方ドキュメント"), tr(u8"ドキュメントファイル (help.html) が見つかりませんでした。"));
         return;
     }
 
@@ -590,11 +587,7 @@ void MainComponent::showMidiExportDialog()
     }
     if (midiNoteCount == 0)
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::InfoIcon)
-            .withTitle(tr(u8"MIDI を書き出す"))
-            .withMessage(tr(u8"書き出せる MIDI ノートがありません"))
-            .withButton("OK", 0), nullptr);
+        Notice::info(tr(u8"MIDI を書き出す"), tr(u8"書き出せる MIDI ノートがありません"));
         return;
     }
 
@@ -619,19 +612,11 @@ void MainComponent::showMidiExportDialog()
         const auto result = MidiExporter::save(file, trackManager, appSettings);
         if (result.ok)
         {
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::InfoIcon)
-                .withTitle(tr(u8"書き出し完了"))
-                .withMessage(tr(u8"書き出しが完了しました:\n") + file.getFullPathName())
-                .withButton("OK", 0), nullptr);
+            Notice::info(tr(u8"書き出し完了"), tr(u8"書き出しが完了しました:\n") + file.getFullPathName());
         }
         else
         {
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"書き出し失敗"))
-                .withMessage(result.error.isNotEmpty() ? result.error : tr(u8"書き出しに失敗しました"))
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"書き出し失敗"), result.error.isNotEmpty() ? result.error : tr(u8"書き出しに失敗しました"));
         }
     });
 }

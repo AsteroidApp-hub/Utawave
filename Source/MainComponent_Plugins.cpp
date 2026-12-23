@@ -5,6 +5,7 @@
 // および PianoRollWindow / PluginEditorWindow の実装。
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
 #include "Localisation.h"
 #include "VST/PluginChain.h"
 #include "Audio/builtin/BuiltInFactory.h"  // 内蔵エフェクト (EQ/コンプ/リバーブ) の生成・メニュー注入
@@ -717,11 +718,7 @@ void MainComponent::handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
         if (!instance)
         {
             // 内蔵エフェクトの複製失敗時は err が空なのでフォールバック文言を出す
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"プラグインのコピーに失敗"))
-                .withMessage(err.isNotEmpty() ? err : tr(u8"エフェクトを複製できませんでした"))
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"プラグインのコピーに失敗"), err.isNotEmpty() ? err : tr(u8"エフェクトを複製できませんでした"));
             return;
         }
         // コピー = dst スロットへの追加 (dst が埋まっていれば退避して undo で戻す)。
@@ -790,11 +787,7 @@ void MainComponent::addPluginToMaster(int slotIdx)
 
             if (!instance)
             {
-                juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::WarningIcon)
-                    .withTitle(tr(u8"プラグインの読込に失敗"))
-                    .withMessage(err)
-                    .withButton("OK", 0), nullptr);
+                Notice::warn(tr(u8"プラグインの読込に失敗"), err);
                 return;
             }
 
@@ -892,11 +885,7 @@ void MainComponent::addPluginToTrack(int trackIdx, int slotIdx)
 
             if (!instance)
             {
-                juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                    .withIconType(juce::MessageBoxIconType::WarningIcon)
-                    .withTitle(tr(u8"プラグインの読込に失敗"))
-                    .withMessage(err)
-                    .withButton("OK", 0), nullptr);
+                Notice::warn(tr(u8"プラグインの読込に失敗"), err);
                 return;
             }
 

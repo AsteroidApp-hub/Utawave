@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "ExportDialog.h"
+#include "../UI/Notice.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
 #include "../UI/UtawaveLookAndFeel.h"
@@ -734,11 +735,7 @@ void ExportDialog::doExport()
     double start = 0.0, end = 0.0;
     auto showRangeError = [](const juce::String& msg)
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"範囲エラー"))
-            .withMessage(msg)
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"範囲エラー"), msg);
     };
     if (rangeBarsBtn.getToggleState())
     {
@@ -759,11 +756,7 @@ void ExportDialog::doExport()
     }
     if (!resolveRange(start, end))
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"範囲エラー"))
-            .withMessage(tr(u8"書き出し範囲が無効です"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"範囲エラー"), tr(u8"書き出し範囲が無効です"));
         return;
     }
 
@@ -771,21 +764,13 @@ void ExportDialog::doExport()
     const auto folderText = folderEditor.getText().trim();
     if (folderText.isNotEmpty() && ! juce::File::isAbsolutePath(folderText))
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"出力フォルダ未指定"))
-            .withMessage(tr(u8"出力フォルダを正しく指定してください (「参照...」から選べます)"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"出力フォルダ未指定"), tr(u8"出力フォルダを正しく指定してください (「参照...」から選べます)"));
         return;
     }
     juce::File folder = folderText.isNotEmpty() ? juce::File(folderText) : juce::File();
     if (folder.getFullPathName().isEmpty())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"出力フォルダ未指定"))
-            .withMessage(tr(u8"出力フォルダを指定してください"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"出力フォルダ未指定"), tr(u8"出力フォルダを指定してください"));
         return;
     }
     folder.createDirectory();
@@ -801,20 +786,12 @@ void ExportDialog::doExport()
 
     if (! stems && selected.empty())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"書き出し対象なし"))
-            .withMessage(tr(u8"書き出せるトラックがありません"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"書き出し対象なし"), tr(u8"書き出せるトラックがありません"));
         return;
     }
     if (selected.empty())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"トラック未選択"))
-            .withMessage(tr(u8"書き出すトラックを選択してください"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"トラック未選択"), tr(u8"書き出すトラックを選択してください"));
         return;
     }
 

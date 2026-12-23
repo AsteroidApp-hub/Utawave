@@ -308,7 +308,7 @@ private:
         }, 4.0 });   // 初めの数十回は、描画などの控えが少しずつ埋まる (150 回なら 1 KB ほどに落ち着く)
         actions.push_back({ "key change and stretch", [this]
         {
-            app->timeline().applyClipStretch(track(Vocal), mainClip(track(Vocal)), 1.25, false, 2.0);
+            app->timeline().applyClipStretch(track(Vocal), mainClip(track(Vocal)), 1.25, false, 2);
             settle(); waitForWaveforms(); undoAll();
         } });
         actions.push_back({ "save", [this] { app->saveTo(file); app->autoSave(); } });

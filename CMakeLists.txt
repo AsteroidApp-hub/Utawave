@@ -216,6 +216,7 @@ target_sources(Utawave PRIVATE
     Source/UI/TimelineView_MouseRelease.cpp
     Source/UI/TimelineView_MouseMidi.cpp
     Source/UI/TimelineView_ContextMenu.cpp
+    Source/UI/TimelineView_Ara.cpp
     Source/UI/TimelineView_MidiEdit.cpp
     Source/UI/TimelineView_ClipEdits.cpp
     Source/UI/TimelineView_Clipboard.cpp
@@ -530,6 +531,7 @@ if(UTAWAVE_BUILD_TESTS)
         Source/UI/TimelineView_MouseRelease.cpp
         Source/UI/TimelineView_MouseMidi.cpp
         Source/UI/TimelineView_ContextMenu.cpp
+        Source/UI/TimelineView_Ara.cpp
         Source/UI/TimelineView_MidiEdit.cpp
         Source/UI/TimelineView_ClipEdits.cpp
         Source/UI/TimelineView_Clipboard.cpp

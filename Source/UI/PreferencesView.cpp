@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PreferencesView.h"
+#include "Notice.h"
 #include "../Localisation.h"
 
 namespace
@@ -47,15 +48,10 @@ PreferencesView::~PreferencesView() = default;
 
 void PreferencesView::confirmReset()
 {
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
-        .withTitle(tr(u8"設定リセット"))
-        .withMessage(tr(u8"全ての環境設定をデフォルト値に戻します。よろしいですか？"))
-        .withButton(tr(u8"リセット"), 1)
-        .withButton(tr(u8"キャンセル"), 0),
-        [safe = SafePointer<PreferencesView>(this)](int r)
+    Notice::ask(tr(u8"設定リセット"), tr(u8"全ての環境設定をデフォルト値に戻します。よろしいですか？"), tr(u8"リセット"),
+        [safe = SafePointer<PreferencesView>(this)]
         {
-            if (r == 1 && safe != nullptr && safe->onResetDefaults) safe->onResetDefaults();
+            if (safe != nullptr && safe->onResetDefaults) safe->onResetDefaults();
         });
 }
 

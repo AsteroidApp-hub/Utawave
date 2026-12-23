@@ -5,7 +5,8 @@
 // トラックの選択と並べ替えは TrackHeaderPanel が受け持つ
 
 #include "TrackHeaderView.h"
-#include "ActionMenu.h"
+#include "Notice.h"
+#include "ColourMenu.h"
 #include "../Localisation.h"
 #include "../AppColours.h"
 #include "../VST/PluginChain.h"
@@ -149,19 +150,11 @@ void TrackHeaderView::showTrackMenu()
 
 void TrackHeaderView::addColours(ActionMenu& m)
 {
-    static const std::pair<const char*, juce::uint32> palette[] {
-        { "Blue", 0xff3a6ea5 }, { "Green", 0xff5aa55a }, { "Red", 0xffa55a5a }, { "Orange", 0xffa5925a },
-        { "Purple", 0xff7a5aa5 }, { "Cyan", 0xff5a9ea5 }, { "Pink", 0xffa55a92 }, { "Steel", 0xff5a7aa5 } };
-    for (auto& [name, argb] : palette)
+    addColourItems(m, [this](juce::Colour colour)
     {
-        juce::PopupMenu::Item item(name);
-        item.colour = juce::Colour(argb);
-        m.add(std::move(item), [this, colour = juce::Colour(argb)]
-        {
-            edit([this, colour] { track.setColour(colour); });
-            repaint();
-        });
-    }
+        edit([this, colour] { track.setColour(colour); });
+        repaint();
+    });
 }
 
 void TrackHeaderView::addInsertList(ActionMenu& m)
@@ -250,9 +243,7 @@ void TrackHeaderView::matchLoudness()
     const auto result = LaneLoudness::measure(track.getLane(track.getPlayLaneIndex()), track.getFormatManager());
     const auto warn = [](const juce::String& text)
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"ラウドネス測定")).withMessage(text).withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"ラウドネス測定"), text);
     };
     switch (result.status)
     {
@@ -275,13 +266,10 @@ void TrackHeaderView::askLoudness(double measuredLufs)
     if (std::abs(wanted - next) > 0.05) text += tr(u8"\n※ Vol の上限/下限により制限されました");
     text += tr(u8"\n\n適用しますか?");
 
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
-        .withTitle(tr(u8"ラウドネス調整")).withMessage(text)
-        .withButton(tr(u8"適用"), 1).withButton(tr(u8"キャンセル"), 0),
-        [safe = juce::Component::SafePointer<TrackHeaderView>(this), next](int chosen)
+    Notice::ask(tr(u8"ラウドネス調整"), text, tr(u8"適用"),
+        [safe = juce::Component::SafePointer<TrackHeaderView>(this), next]
         {
-            if (chosen != 1 || safe == nullptr) return;
+            if (safe == nullptr) return;
             auto& t = safe->track;
             safe->edit([&t, next] { t.setVolume((float) next); });
         });

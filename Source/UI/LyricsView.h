@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Localisation.h"
+#include "Notice.h"
 #include "../Project/TextDecode.h"
 
 // 歌詞表示ビュー: テキストをコピペで貼り付け、歌唱中に最前面の窓で読む用途。
@@ -173,11 +174,7 @@ private:
         // 歌詞としてありえない大きさ (誤って選んだ別のファイル) は読まない (読み込みで固まらないように)
         if (file.getSize() > kMaxLyricsFileBytes)
         {
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"歌詞テキストを読み込む"))
-                .withMessage(tr(u8"ファイルが大きすぎるため読み込めません (歌詞は 1MB までのテキストファイルを選んでください)。"))
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"歌詞テキストを読み込む"), tr(u8"ファイルが大きすぎるため読み込めません (歌詞は 1MB までのテキストファイルを選んでください)。"));
             return;
         }
         // 置き換えると入力欄の取り消し履歴も消えるので、入力済みの歌詞があれば確認する
@@ -186,16 +183,11 @@ private:
             replaceWithFile(file);
             return;
         }
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
-            .withTitle(tr(u8"歌詞テキストを読み込む"))
-            .withMessage(tr(u8"今の歌詞を「{FILE}」の内容に置き換えますか？\n今の歌詞は元に戻せません。")
-                             .replace("{FILE}", file.getFileName()))
-            .withButton(tr(u8"置き換える"), 1)
-            .withButton(tr(u8"キャンセル"), 0),
-            [safe = juce::Component::SafePointer<LyricsView>(this), file](int r)
+        Notice::ask(tr(u8"歌詞テキストを読み込む"),
+            tr(u8"今の歌詞を「{FILE}」の内容に置き換えますか？\n今の歌詞は元に戻せません。").replace("{FILE}", file.getFileName()),
+            tr(u8"置き換える"), [safe = juce::Component::SafePointer<LyricsView>(this), file]
             {
-                if (r == 1 && safe != nullptr) safe->replaceWithFile(file);
+                if (safe != nullptr) safe->replaceWithFile(file);
             });
     }
 

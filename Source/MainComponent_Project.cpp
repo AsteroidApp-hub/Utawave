@@ -5,6 +5,9 @@
 // MainComponent.cpp が肥大化したため分割。
 
 #include "MainComponent.h"
+#include "Audio/KeyChange.h"
+#include "UI/Notice.h"
+#include "UI/ProgressJob.h"
 #include "CallLater.h"
 #include "Project/UnusedAudioFiles.h"
 #include "Localisation.h"
@@ -145,37 +148,25 @@ void MainComponent::offerAutoSaveRecoveryIfNeeded(const juce::File& projectFile)
         return;   // 本体が新しい / バックアップ無し = 提案しない。世代は履歴として残す（消さない）
     auto newest = BackupManager::newest(dir, backupBaseName());
 
-    juce::AlertWindow::showAsync(
-        juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
-            .withTitle(tr(u8"自動保存から復旧"))
-            .withMessage(tr(u8"前回終了時に未保存の変更が見つかりました。\n自動保存ファイルから復旧しますか?"))
-            .withButton(tr(u8"復旧"), 1)
-            .withButton(tr(u8"破棄"), 0),
-        [this, projectFile, newest](int result)
-        {
-            if (result == 1)
-            {
-                // 最新バックアップを読み込み、本体ファイルへ保存して確定する。
-                // 本体が最新になるので再プロンプトは出ない。世代バックアップは履歴として残す。
-                if (loadProjectFrom(newest, /*isRecovery=*/true))
-                {
-                    currentProjectFile = projectFile;
-                    // ARA の編集データはバックアップ (Backup/ 内) の横には無いので、本来の
-                    // プロジェクトの分を読み直す。読まずに保存すると、保存が「使っていない分」と
-                    // みなして Melodyne 等の編集データを消してしまう
-                    araHost.loadArchives(araArchiveDirForLoad(projectFile));
-                    saveProjectTo(projectFile, /*announce=*/false);  // 復旧の内部保存は通知しない
-                    restartAutoSaveTimer();
-                }
-            }
-            else
-            {
-                // 破棄: 本体ファイルの内容を維持。再プロンプト防止に更新時刻だけ現在へ進める
-                // （世代バックアップは消さず履歴として残す）。
-                projectFile.setLastModificationTime(juce::Time::getCurrentTime());
-            }
-        });
+    const juce::Component::SafePointer<MainComponent> safe(this);
+    const auto recover = [safe, projectFile, newest]
+    {
+        // 最新のバックアップを読み込み、本体ファイルへ保存して確定する (本体が最新になるので、次からは聞かない)
+        if (safe == nullptr || ! safe->loadProjectFrom(newest, /*isRecovery=*/true)) return;
+        safe->currentProjectFile = projectFile;
+        // ARA の編集データはバックアップ (Backup/ 内) の横には無いので、本来のプロジェクトの分を読み直す。
+        // 読まずに保存すると「使っていない分」とみなされて、Melodyne 等の編集データが消える
+        safe->araHost.loadArchives(araArchiveDirForLoad(projectFile));
+        safe->saveProjectTo(projectFile, /*announce=*/false);
+        safe->restartAutoSaveTimer();
+    };
+    // 本体ファイルのまま使う。次から聞かないように、更新時刻だけを今にする (バックアップは履歴として残す)
+    const auto discard = [projectFile] { projectFile.setLastModificationTime(juce::Time::getCurrentTime()); };
+
+    // 選ばずに閉じた時は何もしない (次に開いた時にまた聞く)
+    Notice::choose(Notice::Icon::QuestionIcon, tr(u8"自動保存から復旧"),
+                   tr(u8"前回終了時に未保存の変更が見つかりました。\n自動保存ファイルから復旧しますか?"),
+                   { { tr(u8"復旧"), recover }, { tr(u8"破棄"), discard } }, /*escape=*/ -1);
 }
 
 // ── プロジェクトフォルダ ────────────────────────────────────────────
@@ -207,7 +198,7 @@ juce::File MainComponent::getProjectExportFolder() const
     return f;
 }
 
-void MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile)
+juce::StringArray MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile)
 {
     auto newProjectDir = newProjectFile.getParentDirectory();
     auto newAudio = newProjectDir.getChildFile("Audio");
@@ -253,8 +244,7 @@ void MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile
     {
         const auto src = clip->getFile();
         // キー変更の元ファイルも一緒に運ぶ (新しいフォルダでも「元の音程」に戻せるように)
-        double semitones = 0.0;
-        migrateFile(TimelineView::findPitchOriginal(src, semitones));
+        migrateFile(KeyChange::originOf(src).file);
 
         auto st = clip->getStretch();
         if (const auto dest = migrateFile(src); dest != src) clip->setFile(dest);
@@ -277,18 +267,7 @@ void MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile
         }
     }
 
-    if (! failed.isEmpty())
-    {
-        const int more = failed.size() - 10;
-        if (more > 0) failed.removeRange(10, more);
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"コピーできなかった音声ファイルがあります"))
-            .withMessage(tr(u8"以下の音声ファイルを新しいフォルダへコピーできませんでした。\n元の場所のファイルを使い続けるので、元のファイルを消さないでください。\n\n")
-                         + failed.joinIntoString("\n")
-                         + (more > 0 ? "\n... +" + juce::String(more) : juce::String()))
-            .withButton("OK", 0), nullptr);
-    }
+    return failed;
 }
 
 // ── 保存 ────────────────────────────────────────────────────────────
@@ -311,8 +290,8 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
     });
     const bool migrated = (currentProjectFile != f) || outside;
     if (outside) araHost.prepareForFileMove();   // Melodyne 等の編集を、移した先のファイルへ引き継ぐ
-    if (migrated)
-        migrateAudioToProjectFolder(f);
+    juce::StringArray notCopied;
+    if (migrated) notCopied = migrateAudioToProjectFolder(f);
 
     ProjectManager::State s;
     s.trackManager   = &trackManager;
@@ -330,11 +309,7 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
     s.pixelsPerBeat  = &currentPpb;
     if (!ProjectManager::save(f, s))
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"保存失敗"))
-            .withMessage(tr(u8"プロジェクトの保存に失敗しました: ") + f.getFullPathName())
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"保存失敗"), tr(u8"プロジェクトの保存に失敗しました: ") + f.getFullPathName());
         return false;
     }
     currentProjectFile = f;
@@ -357,6 +332,16 @@ bool MainComponent::saveProjectTo(const juce::File& f, bool announce)
     // 明示保存 (Cmd+S / 別名で保存 / 閉じる確認の「保存」) のときだけ出す。
     if (announce)
         statusBar.setMessage(tr(u8"保存しました"), 3000);
+
+    if (! notCopied.isEmpty())
+    {
+        const int more = notCopied.size() - 10;
+        if (more > 0) notCopied.removeRange(10, more);
+        // この後アプリを終了することがあるので、読み終わるまで待つ
+        Notice::warnAndWait(tr(u8"コピーできなかった音声ファイルがあります"),
+            tr(u8"以下の音声ファイルを新しいフォルダへコピーできませんでした。\n元の場所のファイルを使い続けるので、元のファイルを消さないでください。\n\n")
+            + notCopied.joinIntoString("\n") + (more > 0 ? "\n... +" + juce::String(more) : juce::String()));
+    }
     return true;
 }
 
@@ -366,11 +351,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     // 今のプロジェクトを片付ける前に、読めるファイルか確かめる (読めない時に今の内容を失わないように)
     if (! ProjectManager::isReadable(f))
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"読み込み失敗"))
-            .withMessage(tr(u8"プロジェクトを読み込めませんでした: ") + f.getFullPathName())
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"読み込み失敗"), tr(u8"プロジェクトを読み込めませんでした: ") + f.getFullPathName());
         return false;
     }
     if (isPlaying) stopTransport();
@@ -425,11 +406,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     if (!ProjectManager::load(f, s))
     {
         pendingPluginRestores.clear();   // 途中まで積まれた遅延復元は破棄
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"読み込み失敗"))
-            .withMessage(tr(u8"プロジェクトを読み込めませんでした: ") + f.getFullPathName())
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"読み込み失敗"), tr(u8"プロジェクトを読み込めませんでした: ") + f.getFullPathName());
         return false;
     }
     currentProjectFile = f;
@@ -528,14 +505,11 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
             list << "  • " << missingFiles[(size_t) i] << "\n";
         if ((int) missingFiles.size() > maxShow)
             list << tr(u8"  ... ほか ") << juce::String((int) missingFiles.size() - maxShow) << tr(u8" 件\n");
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"欠損ファイル"))
-            .withMessage(tr(u8"以下の音声ファイルが見つかりませんでした。\n"
-                            u8"クリップは表示されますが音は出ません。\n"
-                            u8"ファイルを <プロジェクト>/Audio/ に戻すと自動的に復活します。\n\n")
-                         + list)
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"欠損ファイル"),
+            tr(u8"以下の音声ファイルが見つかりませんでした。\n"
+            u8"クリップは表示されますが音は出ません。\n"
+            u8"ファイルを <プロジェクト>/Audio/ に戻すと自動的に復活します。\n\n")
+            + list);
     }
 
     // 音声ファイルと機器のサンプリングレートが合わなければ警告 (変換はユーザーが選んだ時のみ)
@@ -654,46 +628,40 @@ void MainComponent::checkAudioSampleRateMismatch()
                                  .replace("{TARGET}", hz(fileSr))
                                  .replace("{DEV}", hz(deviceSr));
 
-    auto opts = juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::WarningIcon)
-        .withTitle(tr(u8"サンプリングレートが一致していません"))
-        .withMessage(msg);
-    if (openLabel.isNotEmpty()) opts = opts.withButton(openLabel, 2);
-    opts = opts.withButton(tr(u8"{DEV} に変換").replace("{DEV}", hz(deviceSr)), 1)
-               .withButton(tr(u8"変換しない"), 0);
+    // 待っている間に曲や機器が変わることがあるので、選ばれた時に照合し直す
+    const juce::Component::SafePointer<MainComponent> safe(this);
+    const auto openSettings = [safe, fix]
+    {
+        if (safe == nullptr) return;
+        safe->srMismatchPromptOpen = false;
+        if (fix != Fix::AsioPanel) { safe->openOsSoundSettings(); return; }
+        // ASIO は設定画面を閉じた時にはレートが変わっていることが多いので、その場で照合し直す
+        if (auto* dev = safe->audioEngine.getDeviceManager().getCurrentAudioDevice()) dev->showControlPanel();
+        if (safe == nullptr) return;
+        safe->applyProjectSampleRateToDevice();
+        safe->checkAudioSampleRateMismatch();
+    };
+    const auto leaveAsIs = [safe, deviceSr]
+    {
+        if (safe == nullptr) return;
+        safe->srMismatchPromptOpen  = false;
+        safe->srMismatchDismissedFor = deviceSr;
+    };
+    const auto convert = [safe, deviceSr, leaveAsIs]
+    {
+        if (safe == nullptr) return;
+        if (SampleRateCheck::differs(deviceSr, safe->appSettings.projectSampleRate)) { leaveAsIs(); return; }
+        safe->srMismatchPromptOpen = false;
+        safe->convertProjectAudioToSampleRate(deviceSr);
+    };
 
+    std::vector<Notice::Choice> choices;
+    if (openLabel.isNotEmpty()) choices.push_back({ openLabel, openSettings });
+    choices.push_back({ tr(u8"{DEV} に変換").replace("{DEV}", hz(deviceSr)), convert });
+    choices.push_back({ tr(u8"変換しない"), leaveAsIs });
+    const int last = (int) choices.size() - 1;
     srMismatchPromptOpen = true;
-    juce::AlertWindow::showAsync(opts,
-        [safe = juce::Component::SafePointer<MainComponent>(this), deviceSr, fix](int result)
-        {
-            auto* self = safe.getComponent();
-            if (self == nullptr) return;
-            self->srMismatchPromptOpen = false;
-            if (result == 2)
-            {
-                if (fix == Fix::AsioPanel)
-                {
-                    // ASIO は設定画面を閉じた時点でレートが変わっていることが多いので、その場で照合し直す
-                    if (auto* dev = self->audioEngine.getDeviceManager().getCurrentAudioDevice())
-                        dev->showControlPanel();
-                    if (auto* again = safe.getComponent())
-                    {
-                        again->applyProjectSampleRateToDevice();
-                        again->checkAudioSampleRateMismatch();
-                    }
-                }
-                else
-                {
-                    self->openOsSoundSettings();
-                }
-                return;
-            }
-            // 機器のレートが待っている間に変わっていたら変換しない (次の照合でまた聞く)
-            if (result == 1 && ! SampleRateCheck::differs(deviceSr, self->appSettings.projectSampleRate))
-                self->convertProjectAudioToSampleRate(deviceSr);
-            else
-                self->srMismatchDismissedFor = deviceSr;
-        });
+    Notice::choose(Notice::Icon::WarningIcon, tr(u8"サンプリングレートが一致していません"), msg, std::move(choices), last);
 }
 
 void MainComponent::updateSampleRateStatus()
@@ -748,8 +716,7 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
     };
     const auto plan = [&](const juce::File& f, bool usedByClip)
     {
-        double semitones = 0.0;
-        auto original = TimelineView::findPitchOriginal(f, semitones);
+        auto original = KeyChange::originOf(f).file;
         if (original == f || ! needsConversion(original)) original = juce::File();
         if (original != juce::File() && planned.insert(original.getFullPathName()).second)
             sources.push_back({ original, {}, fileRates.count(original.getFullPathName()) != 0 });
@@ -768,78 +735,54 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
         return true;
     });
 
-    // 変換 (I/O のみ) はバックグラウンド。クリップの差し替えはメッセージスレッドで 1 Undo にまとめる
-    struct ConvertTask : juce::ThreadWithProgressWindow
+    // 変換 (ファイルの読み書きだけ) は別のスレッドで行い、クリップの差し替えはここに戻ってから 1 つの Undo にまとめる
+    std::map<juce::String, juce::File> converted;   // 元のパス → 変換後
+    juce::StringArray failed;
+    const auto result = ProgressJob::run(tr(u8"サンプリングレートを変換中..."), [&](ProgressJob& job)
     {
-        MainComponent& mc;
-        std::vector<Source> srcs;
-        double target;
-        std::map<juce::String, juce::File> done;   // 元パス → 変換後
-        juce::StringArray failed;
-        ConvertTask(MainComponent& m, std::vector<Source> s, double t)
-            : juce::ThreadWithProgressWindow(tr(u8"サンプリングレートを変換中..."), true, true, -1)   /* 途中で強制終了しない (書き出しと同じ) */,
-              mc(m), srcs(std::move(s)), target(t) {}
-        void run() override
+        const auto audioDir = getProjectAudioFolder();
+        const int  n = (int) sources.size();
+        for (int i = 0; i < n && ! job.cancelled(); ++i)
         {
-            const auto audioDir = mc.getProjectAudioFolder();
-            const int n = (int) srcs.size();
-            for (int i = 0; i < n && ! threadShouldExit(); ++i)
+            const auto& [src, original, usedByClip] = sources[(size_t) i];
+            job.status(tr(u8"変換中: ") + src.getFileName() + " (" + juce::String(i + 1) + "/" + juce::String(n) + ")");
+            const auto r = fileImporter.importFile(src, targetSr, appSettings.resampleOutputBits,
+                [&job, i, n](double p) { return job.progress((i + juce::jlimit(0.0, 1.0, p)) / (double) n); });
+            if (! r.success || ! r.wasResampled || ! r.file.existsAsFile())
             {
-                const auto& src = srcs[(size_t) i].file;
-                const auto& original = srcs[(size_t) i].original;
-                const bool report = srcs[(size_t) i].usedByClip;
-                setStatusMessage(tr(u8"変換中: ") + src.getFileName()
-                                 + " (" + juce::String(i + 1) + "/" + juce::String(n) + ")");
-                auto r = mc.fileImporter.importFile(src, target, mc.appSettings.resampleOutputBits,
-                    [this, i, n](double p)
-                    {
-                        setProgress((i + juce::jlimit(0.0, 1.0, p)) / (double) n);
-                        return ! threadShouldExit();
-                    });
-                if (! r.success || ! r.wasResampled || ! r.file.existsAsFile())
-                {
-                    if (! r.cancelled && report) failed.add(src.getFileName());
-                    continue;
-                }
-                const auto stem = src.getFileNameWithoutExtension();
-                auto name = stem + "_" + juce::String((int) std::llround(target)) + "Hz.wav";
-                // キー変更したファイルは、変換後の元の音の名前に「_pitch±N」を付ける
-                if (auto o = done.find(original.getFullPathName()); original != juce::File() && o != done.end())
-                    name = o->second.getFileNameWithoutExtension()
-                           + stem.substring(stem.lastIndexOf("_pitch")) + ".wav";
-                auto dest = audioDir.getChildFile(juce::File::createLegalFileName(name));
-                if (dest.existsAsFile()) dest = dest.getNonexistentSibling();
-                if (r.file.moveFileTo(dest) || (r.file.copyFileTo(dest) && r.file.deleteFile()))
-                    done[src.getFullPathName()] = dest;
-                else if (report)
-                    failed.add(src.getFileName());
+                if (! r.cancelled && usedByClip) failed.add(src.getFileName());
+                continue;
             }
+            const auto stem = src.getFileNameWithoutExtension();
+            auto name = stem + "_" + juce::String((int) std::llround(targetSr)) + "Hz.wav";
+            // キー変更したファイルは、変換後の元の音の名前に「_pitch±N」を付ける
+            if (auto o = converted.find(original.getFullPathName()); original != juce::File() && o != converted.end())
+                name = KeyChange::fileFor(o->second, KeyChange::originOf(src).semitones).getFileName();
+            auto dest = audioDir.getChildFile(juce::File::createLegalFileName(name));
+            if (dest.existsAsFile()) dest = dest.getNonexistentSibling();
+            if (r.file.moveFileTo(dest) || (r.file.copyFileTo(dest) && r.file.deleteFile()))
+                converted[src.getFullPathName()] = dest;
+            else if (usedByClip)
+                failed.add(src.getFileName());
         }
-    };
-
-    ConvertTask task(*this, sources, targetSr);
-    const ModalTaskGuard busy;
-    const bool completed = task.runThread();
-    if (! completed)
+        return true;
+    });
+    if (result == ProgressJob::Result::cancelled)
     {
-        // キャンセル: 途中まで作ったファイルは使わずに片付け、プロジェクトは変えない
-        for (auto& [path, f] : task.done) f.deleteFile();
+        // 途中まで作ったファイルは使わずに片付け、プロジェクトは変えない
+        for (auto& [path, f] : converted) f.deleteFile();
         return;
     }
 
-    const int changed = timelineView.replaceClipFilesUndoable(task.done, tr(u8"サンプリングレートを変換"));
+    const int changed = timelineView.replaceClipFilesUndoable(converted, tr(u8"サンプリングレートを変換"));
     audioEngine.invalidatePlayback();
     scheduleWaveformRefresh();
     if (changed > 0)
         statusBar.setMessage(tr(u8"音声を {DEV} に変換しました (元のファイルは残っています)")
                                  .replace("{DEV}", juce::String((int) std::llround(targetSr)) + " Hz"), 6000);
 
-    if (! task.failed.isEmpty())
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"変換できなかったファイル"))
-            .withMessage(tr(u8"以下のファイルは変換できませんでした。\n\n") + task.failed.joinIntoString("\n"))
-            .withButton("OK", 0), nullptr);
+    if (! failed.isEmpty())
+        Notice::warn(tr(u8"変換できなかったファイル"), tr(u8"以下のファイルは変換できませんでした。\n\n") + failed.joinIntoString("\n"));
 }
 
 // ── プラグインの遅延復元 ─────────────────────────────────────────────
@@ -961,14 +904,11 @@ void MainComponent::showMissingPluginsIfAny()
     if (n > maxShow)
         list << tr(u8"  ... ほか ") << juce::String(n - maxShow) << tr(u8" 件\n");
     missingPluginsAtLoad.clear();
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::WarningIcon)
-        .withTitle(tr(u8"読み込めなかったプラグイン"))
-        .withMessage(tr(u8"以下のプラグインを読み込めませんでした (インストールされていない・認証が切れている等)。\n"
-                        u8"この間は音に掛かりませんが、設定はプロジェクトに残しています。"
-                        u8"プラグインを使える状態にしてから開き直すと元に戻ります。\n\n")
-                     + list)
-        .withButton("OK", 0), [](int) {});   // 待たずに戻る (保存の途中からも呼ばれる)
+    Notice::warn(tr(u8"読み込めなかったプラグイン"),
+        tr(u8"以下のプラグインを読み込めませんでした (インストールされていない・認証が切れている等)。\n"
+        u8"この間は音に掛かりませんが、設定はプロジェクトに残しています。"
+        u8"プラグインを使える状態にしてから開き直すと元に戻ります。\n\n")
+        + list);   // 待たずに戻る (保存の途中からも呼ばれる)
 }
 
 // エラーを起こしたプラグインを利用者に知らせる (timerCallback から。どのスレッドで起きても、ここで拾う)
@@ -1015,11 +955,7 @@ void MainComponent::reportPluginTroubles()
     add(tr(u8"次の ARA プラグインは、音の処理中にエラーを起こしたため止めました。このプラグインで編集した波形は鳴りません。"
            u8"曲を保存してから開き直してください。"), ara);
     if (parts.isEmpty()) return;
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::WarningIcon)
-        .withTitle(tr(u8"プラグインでエラーが起きました"))
-        .withMessage(parts.joinIntoString("\n\n"))
-        .withButton("OK", 0), [](int) {});
+    Notice::warn(tr(u8"プラグインでエラーが起きました"), parts.joinIntoString("\n\n"));
 }
 
 void MainComponent::saveProject()
@@ -1113,41 +1049,17 @@ void MainComponent::confirmCloseIfDirty(std::function<void()> onProceed)
     if (isRecording) stopTransport();   // 録音中のテイクを確定してから確認する (未保存扱いになる)
     if (!projectDirty) { if (onProceed) onProceed(); return; }
 
-    juce::AlertWindow::showAsync(
-        juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
-            .withTitle(tr(u8"変更を保存しますか?"))
-            .withMessage(tr(u8"このプロジェクトには未保存の変更があります。\n保存しますか?"))
-            .withButton(tr(u8"保存"), 1)
-            .withButton(tr(u8"保存しない"), 2)
-            .withButton(tr(u8"キャンセル"), 0),
-        [this, onProceed](int result)
-        {
-            // result: 1=Save, 2=Don't Save, 3=Cancel
-            if (result == 1)
-            {
-                if (currentProjectFile.existsAsFile())
-                {
-                    if (saveProjectTo(currentProjectFile))
-                        if (onProceed) onProceed();
-                }
-                else
-                {
-                    // 未保存の新規プロジェクト → Save As ダイアログを経由
-                    saveProjectAs([onProceed](bool savedOk)
-                    {
-                        if (savedOk && onProceed) onProceed();
-                    });
-                }
-            }
-            else if (result == 2)
-            {
-                // 保存しない: 在メモリの変更だけ破棄。世代バックアップは履歴として残す
-                // （本体ファイルは変更していないので次回起動で復旧プロンプトは出ない）。
-                if (onProceed) onProceed();
-            }
-            // result == 3 (Cancel) → 何もしない
-        });
+    const auto save = [safe = juce::Component::SafePointer<MainComponent>(this), onProceed]
+    {
+        if (safe == nullptr) return;
+        const auto proceedIf = [onProceed](bool saved) { if (saved && onProceed) onProceed(); };
+        if (safe->currentProjectFile.existsAsFile()) proceedIf(safe->saveProjectTo(safe->currentProjectFile));
+        else                                         safe->saveProjectAs(proceedIf);   // まだファイルが無い曲
+    };
+    // 保存しない = メモリ上の変更だけを捨てる。バックアップは履歴として残す (本体は変えていないので、次に開いても復旧は聞かない)
+    Notice::choose(Notice::Icon::QuestionIcon, tr(u8"変更を保存しますか?"),
+                   tr(u8"このプロジェクトには未保存の変更があります。\n保存しますか?"),
+                   { { tr(u8"保存"), save }, { tr(u8"保存しない"), onProceed }, { tr(u8"キャンセル"), {} } }, /*escape=*/ 2);
 }
 
 void MainComponent::openProject()
@@ -1194,11 +1106,7 @@ void MainComponent::cleanUpUnusedAudio()
 
     if (unused.isEmpty())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::InfoIcon)
-            .withTitle(tr(u8"使われていない音声ファイルを整理"))
-            .withMessage(tr(u8"使われていない音声ファイルはありません。"))
-            .withButton("OK", 0), nullptr);
+        Notice::info(tr(u8"使われていない音声ファイルを整理"), tr(u8"使われていない音声ファイルはありません。"));
         return;
     }
 
@@ -1219,15 +1127,9 @@ void MainComponent::cleanUpUnusedAudio()
                    + tr(u8"ゴミ箱へ移します (必要ならゴミ箱から戻せます)。\n元に戻す (Undo) の履歴は消えます。");
 
     juce::Component::SafePointer<MainComponent> sp(this);
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::QuestionIcon)
-        .withTitle(tr(u8"使われていない音声ファイルを整理"))
-        .withMessage(msg)
-        .withButton(tr(u8"ゴミ箱へ移す"), 1)
-        .withButton(tr(u8"キャンセル"), 0),
-        [sp, unused](int result)
+    Notice::ask(tr(u8"使われていない音声ファイルを整理"), msg, tr(u8"ゴミ箱へ移す"), [sp, unused]
         {
-            if (result != 1 || sp == nullptr) return;
+            if (sp == nullptr) return;
             auto& mc = *sp;
             if (mc.isRecording || mc.isModalTaskBusy()) return;
             if (mc.isPlaying) mc.stopTransport();
@@ -1252,10 +1154,6 @@ void MainComponent::cleanUpUnusedAudio()
                             .replace("{SIZE}", juce::String((double) movedBytes / (1024.0 * 1024.0), 1) + " MB");
             if (failed > 0)
                 done << "\n" << tr(u8"使用中などで移せなかったファイル: {N} 件").replace("{N}", juce::String(failed));
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(failed > 0 ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon)
-                .withTitle(tr(u8"使われていない音声ファイルを整理"))
-                .withMessage(done)
-                .withButton("OK", 0), nullptr);
+            Notice::show(failed > 0 ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::InfoIcon, tr(u8"使われていない音声ファイルを整理"), done);
         });
 }

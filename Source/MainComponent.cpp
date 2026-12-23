@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
 #include "CallLater.h"
 #include "MIDI/MidiRecorder.h"
 #include "Localisation.h"
@@ -821,16 +822,10 @@ void MainComponent::promptRecordingSetup()
     {
         // 空の録音用トラックがある → アームして録音するか確認 (ワンタップ録音準備)
         Track* t = cand;
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
-            .withTitle(tr(u8"録音の準備"))
-            .withMessage(tr(u8"このトラックを録音状態にして録音を開始しますか？")
-                         + juce::String("\n\n") + t->getName())
-            .withButton(tr(u8"録音する"), 1)
-            .withButton(tr(u8"キャンセル"), 0),
-            [self, t](int r)
+        Notice::ask(tr(u8"録音の準備"), tr(u8"このトラックを録音状態にして録音を開始しますか？") + "\n\n" + t->getName(),
+            tr(u8"録音する"), [self, t]
             {
-                if (r != 1 || self == nullptr) return;
+                if (self == nullptr) return;
                 if (self->trackManager.indexOf(t) < 0) return;   // 表示中に消えた場合に備える
                 t->setRecArmed(true);
                 self->syncInputMonitorStateToEngine();
@@ -842,11 +837,7 @@ void MainComponent::promptRecordingSetup()
 
     // 空の録音用トラックが無い (トラック未作成 / オケしか無い等) → 新規トラック追加をうながすだけ。
     // (自動でトラックを足して録音まで始めるのは大袈裟なので、案内に留めてユーザーに追加させる)
-    juce::ignoreUnused(self);
-    juce::AlertWindow::showMessageBoxAsync(
-        juce::MessageBoxIconType::InfoIcon,
-        tr(u8"録音の準備"),
-        tr(u8"録音できる空のトラックがありません。\n新規トラックを追加してください。"));
+    Notice::info(tr(u8"録音の準備"), tr(u8"録音できる空のトラックがありません。\n新規トラックを追加してください。"));
 }
 
 void MainComponent::startRecording()
@@ -873,12 +864,9 @@ void MainComponent::startRecording()
                 missing.add(t->getName());
         if (! missing.isEmpty())
         {
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"録音を開始できません"))
-                .withMessage(tr(u8"次のトラックの入力が、今のオーディオ機器にありません。\nトラックの入力 (In:) を選び直してください。\n\n")
-                             + missing.joinIntoString("\n"))
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"録音を開始できません"),
+                tr(u8"次のトラックの入力が、今のオーディオ機器にありません。\nトラックの入力 (In:) を選び直してください。\n\n")
+                + missing.joinIntoString("\n"));
             return;
         }
     }
@@ -969,12 +957,9 @@ void MainComponent::startRecording()
     // ディスク満杯・権限エラー等で一部または全トラックが録音できないケース)
     if (const auto& failed = recordingMgr.getLastStartFailures(); !failed.isEmpty())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"録音を開始できないトラックがあります"))
-            .withMessage(tr(u8"以下のトラックの録音ファイルを作成できませんでした。\nディスクの空き容量と書き込み権限を確認してください。\n\n")
-                         + failed.joinIntoString("\n"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"録音を開始できないトラックがあります"),
+            tr(u8"以下のトラックの録音ファイルを作成できませんでした。\nディスクの空き容量と書き込み権限を確認してください。\n\n")
+            + failed.joinIntoString("\n"));
     }
 
     // 空きが少ないまま録り始めたことを知らせる (録音は止めない)
@@ -1005,13 +990,10 @@ void MainComponent::showRecordingProblemIfAny()
 
     // 応答の処理に nullptr を渡すと、閉じるまでここで止まり、その間も 20Hz の見張りが
     // 録音停止を呼び直して案内が重なり続ける。空の処理を渡してすぐ戻る
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::WarningIcon)
-        .withTitle(tr(u8"録音データに問題があります"))
-        .withMessage(problem == Problem::diskError
-            ? tr(u8"録音データをディスクに書き込めませんでした。\nディスクの空き容量と接続を確認してください。\n\n書き込めたところまでは残しています。")
-            : tr(u8"ディスクへの書き込みが間に合わず、録音の一部が欠けた可能性があります。\n録音した音を確認してください。"))
-        .withButton("OK", 0), [](int) {});
+    Notice::warn(tr(u8"録音データに問題があります"),
+        problem == Problem::diskError
+        ? tr(u8"録音データをディスクに書き込めませんでした。\nディスクの空き容量と接続を確認してください。\n\n書き込めたところまでは残しています。")
+        : tr(u8"ディスクへの書き込みが間に合わず、録音の一部が欠けた可能性があります。\n録音した音を確認してください。"));
 }
 
 // 20Hz タイマーから呼ぶ: 録音の書き込み失敗と、オーディオ機器の停止/切り替わりを見張る
@@ -1047,13 +1029,10 @@ void MainComponent::checkAudioHealth()
     if (event == DeviceWatchdog::Event::none) return;
 
     stopTransport();
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(juce::MessageBoxIconType::WarningIcon)
-        .withTitle(tr(u8"オーディオ機器が停止しました"))
-        .withMessage(event == DeviceWatchdog::Event::changed
-            ? tr(u8"録音中にオーディオ機器が切り替わったため、録音を停止しました。\nここまでの録音は残しています。")
-            : tr(u8"オーディオ機器からの応答がなくなったため、停止しました。\n機器の接続とオーディオ設定を確認してください。"))
-        .withButton("OK", 0), [](int) {});
+    Notice::warn(tr(u8"オーディオ機器が停止しました"),
+        event == DeviceWatchdog::Event::changed
+        ? tr(u8"録音中にオーディオ機器が切り替わったため、録音を停止しました。\nここまでの録音は残しています。")
+        : tr(u8"オーディオ機器からの応答がなくなったため、停止しました。\n機器の接続とオーディオ設定を確認してください。"));
 }
 
 void MainComponent::stopRecording(bool takesOnly)

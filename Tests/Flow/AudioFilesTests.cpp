@@ -152,9 +152,8 @@ private:
             if (clips.size() != 2) { expect(false, "clips"); return; }
             const auto used = clips[0]->getFile();
             expectEquals(used.getFileName(), juce::String("a_48000Hz_pitch+2.wav"));
-            double semitones = 0.0;
-            const auto original = TimelineView::findPitchOriginal(used, semitones);
-            expectEquals(original.getFileName(), juce::String("a_48000Hz.wav")); expectEquals(semitones, 2.0);
+            const auto [original, semitones] = KeyChange::originOf(used);
+            expectEquals(original.getFileName(), juce::String("a_48000Hz.wav")); expectEquals(semitones, 2);
             expectEquals(rateOf(original), kSr, "going back to the original key does not bring the old rate back");
             expectWithinAbsoluteError(pitchOf(original, kSr), 440.0, 0.5); expectEquals(rateOf(used), kSr);
             const auto source = clips[1]->getStretch().source;

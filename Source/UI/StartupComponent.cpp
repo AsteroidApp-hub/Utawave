@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "StartupComponent.h"
+#include "Notice.h"
 #include "../Localisation.h"
 #include "../Project/RecentProjects.h"
 #include "../Project/AppPreferences.h"
@@ -424,11 +425,7 @@ void StartupComponent::createNewProject()
     const auto locText = locationEditor.getText().trim();
     if (! juce::File::isAbsolutePath(locText))
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"保存先エラー"))
-            .withMessage(tr(u8"保存先のフォルダを正しく指定してください (右の「…」ボタンから選べます)"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"保存先エラー"), tr(u8"保存先のフォルダを正しく指定してください (右の「…」ボタンから選べます)"));
         return;
     }
     juce::File loc(locText);
@@ -436,11 +433,7 @@ void StartupComponent::createNewProject()
     {
         if (!loc.createDirectory())
         {
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"保存先エラー"))
-                .withMessage(tr(u8"保存先フォルダを作成できませんでした"))
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"保存先エラー"), tr(u8"保存先フォルダを作成できませんでした"));
             return;
         }
     }
@@ -450,20 +443,12 @@ void StartupComponent::createNewProject()
 
     if (projectDir.exists() && !projectDir.isDirectory())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"作成できません"))
-            .withMessage(tr(u8"同名のファイルが既に存在します"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"作成できません"), tr(u8"同名のファイルが既に存在します"));
         return;
     }
     if (projectFile.existsAsFile())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::QuestionIcon)
-            .withTitle(tr(u8"既存のプロジェクト"))
-            .withMessage(tr(u8"同名のプロジェクトが既に存在します。\n別の名前を指定してください。"))
-            .withButton("OK", 0), nullptr);
+        Notice::show(juce::MessageBoxIconType::QuestionIcon, tr(u8"既存のプロジェクト"), tr(u8"同名のプロジェクトが既に存在します。\n別の名前を指定してください。"));
         return;
     }
 
@@ -471,11 +456,7 @@ void StartupComponent::createNewProject()
     // 素通しすると、作ったはずのプロジェクトが保存も録音もできない状態で開いてしまう
     if (! projectDir.createDirectory() || ! projectDir.getChildFile("Audio").createDirectory())
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"保存先エラー"))
-            .withMessage(tr(u8"プロジェクトのフォルダを作成できませんでした。別の名前か保存先を指定してください"))
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"保存先エラー"), tr(u8"プロジェクトのフォルダを作成できませんでした。別の名前か保存先を指定してください"));
         return;
     }
     projectDir.getChildFile("Cache").createDirectory();

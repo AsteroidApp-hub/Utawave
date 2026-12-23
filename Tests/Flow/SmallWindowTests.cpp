@@ -6,6 +6,8 @@
 
 #include "FlowCommon.h"
 #include "../../Source/UI/LyricsView.h"
+#include "../../Source/UI/Notice.h"
+#include "../../Source/UI/ProgressJob.h"
 #include "../../Source/UI/TapTempoDialog.h"
 #include "../../Source/UI/PluginManagerDialog.h"
 #include "../../Source/MIDI/MidiImportDialog.h"
@@ -28,6 +30,7 @@ public:
     {
         std::vector<std::unique_ptr<SmallWindowTests>> v;
         const auto add = [&](const char* name, void (SmallWindowTests::*what)()) { v.push_back(std::make_unique<SmallWindowTests>(name, what)); };
+        add("notices", &SmallWindowTests::testNotices);
         add("lyrics pad", &SmallWindowTests::testLyrics);
         add("tap tempo", &SmallWindowTests::testTapTempo);
         add("plugin manager", &SmallWindowTests::testPluginManager);
@@ -50,6 +53,65 @@ private:
         return false;
     }
     void menu(App& a, int id) { FLOW_GET(a.mc, menuItemSelected)(id, 0); settle(); }
+
+    // ── 案内と確認の画面 ──
+    void testNotices()
+    {
+        App a;
+        create(a, projectPath("Notices"));
+        juce::StringArray chosen;
+        const auto question = [&chosen](int escape)
+        {
+            Notice::choose(Notice::Icon::QuestionIcon, "Q", "text",
+                           { { "Yes", [&chosen] { chosen.add("yes"); Notice::info("From yes", "text"); } }, { "No", [&chosen] { chosen.add("no"); } } }, escape);
+        };
+        const auto escape = [] { if (auto* p = currentDialog()->getPeer()) p->handleKeyPress(juce::KeyPress(juce::KeyPress::escapeKey)); };
+        const auto taken  = [&chosen] { const auto s = chosen.joinIntoString(","); chosen.clear(); return s; };
+
+        beginTest("notices: shown one after another, in the order they came, without waiting");
+        answering({ { "First", "OK" }, { "Q", "Yes" }, { "Last", "OK" }, { "From yes", "OK" } }, [&]
+        {
+            Notice::warn("First", "text");
+            question(1);
+            Notice::info("Last", "text");
+            expect(chosen.isEmpty(), "returns before anything is answered");
+        });
+        expectEquals(taken(), juce::String("yes"));
+
+        beginTest("notices: the escape key is the cancel button, and does nothing where there is none");
+        answering({ { "Q", "Yes", escape } }, [&] { question(1); });
+        expectEquals(taken(), juce::String("no"), "escape came first");
+        answering({ { "Q", "No", escape } }, [&] { question(-1); });
+        expectEquals(taken(), juce::String("no"), "only the button counts");
+        answering({ { "First", "OK", escape }, { "Ask", u8"キャンセル" } }, [&]
+        {
+            Notice::warn("First", "text");
+            Notice::ask("Ask", "text", "Do it", [&] { chosen.add("done"); });
+        });
+        expectEquals(taken(), juce::String(), "cancelled");
+
+        beginTest("notices: one that has to be read before going on");
+        answering({ { "Wait", "OK", [&] { chosen.add("read"); Notice::info("After", "text"); } }, { "After", "OK" } }, [&]
+        {
+            Notice::warnAndWait("Wait", "text");
+            expectEquals(taken(), juce::String("read"), "waited");
+            Notice::warn("Tail", "text");
+            dialogs->expect({ "Tail", "OK", {} });
+        });
+
+        beginTest("progress: done, failed and cancelled; other actions are blocked meanwhile");
+        using Result = ProgressJob::Result;
+        bool blocked = false;
+        expect(ProgressJob::run("Work", [&](ProgressJob& job) { blocked = ModalTaskGuard::active(); return job.progress(0.5); }) == Result::done);
+        expect(blocked && ! ModalTaskGuard::active(), "blocked only while it works");
+        expect(ProgressJob::run("Work", [](ProgressJob&) { return false; }) == Result::failed);
+        bool stopped = false;
+        answering({ { "Work", u8"Cancel" } }, [&]
+        {
+            const auto r = ProgressJob::run("Work", [&](ProgressJob& job) { while (job.progress(0.1)) juce::Thread::sleep(5); stopped = true; return true; });
+            expect(r == Result::cancelled && stopped, "waits until the work has really stopped");
+        });
+    }
 
     // ── 歌詞パッド ──
     void testLyrics()

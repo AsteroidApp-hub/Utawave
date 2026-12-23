@@ -6,6 +6,8 @@
 // MainComponent.cpp が肥大化したため分割。
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
+#include "UI/ProgressJob.h"
 #include "Audio/ImportFormats.h"
 #include "Localisation.h"
 #include "Audio/AudioDeviceSettings.h"
@@ -23,11 +25,7 @@ juce::File MainComponent::doImportConversion(const juce::File& src,
     {
         juce::MessageManager::callAsync([title = tr(u8"インポート失敗"), msg = src.getFileName() + ": " + reason]
         {
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(title)
-                .withMessage(msg)
-                .withButton("OK", 0), nullptr);
+            Notice::warn(title, msg);
         });
     };
 
@@ -105,30 +103,19 @@ MainComponent::convertImportSourcesWithProgress(const juce::Array<juce::File>& s
     if (totalBytes < kProgressMinBytes)
         return convertImportSources(sources, {});
 
-    // 複数ファイルでも「インポート中...」を 1 つだけ出し、全体進捗をまとめて表示する。
-    struct BatchImportTask : juce::ThreadWithProgressWindow
+    // 複数ファイルでも窓は 1 つだけ出し、全体の進み具合をまとめて見せる。
+    // キャンセルしても、終わったファイルまでは取り込む
+    std::vector<ImportedItem> items;
+    ProgressJob::run(tr(u8"インポート中..."), [&](ProgressJob& job)
     {
-        MainComponent& mc;
-        juce::Array<juce::File> srcs;
-        std::vector<ImportedItem> result;
-        BatchImportTask(MainComponent& m, juce::Array<juce::File> s)
-            : juce::ThreadWithProgressWindow(tr(u8"インポート中..."), true, true, -1)   /* 途中で強制終了しない (書き出しと同じ) */,
-              mc(m), srcs(std::move(s)) {}
-        void run() override
+        items = convertImportSources(sources, [&job](double overall, const juce::String& label)
         {
-            result = mc.convertImportSources(srcs,
-                [this](double overall, const juce::String& label)
-                {
-                    setProgress(juce::jlimit(0.0, 1.0, overall));
-                    setStatusMessage(tr(u8"インポート中: ") + label);
-                    return ! threadShouldExit();
-                });
-        }
-    };
-    BatchImportTask task(*this, sources);
-    const ModalTaskGuard busy;
-    task.runThread();   // モーダル進捗。完了 (またはキャンセル) で返る
-    return std::move(task.result);
+            job.status(tr(u8"インポート中: ") + label);
+            return job.progress(overall);
+        });
+        return true;
+    });
+    return items;
 }
 
 void MainComponent::importAudioFilesAtDrop(const juce::Array<juce::File>& sources,
@@ -304,11 +291,7 @@ void MainComponent::importMidiFromFile(const juce::File& file, double dropTimeOv
     auto result = MidiImporter::load(file);
     if (!result.ok)
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"読み込み失敗"))
-            .withMessage(result.error)
-            .withButton("OK", 0), nullptr);
+        Notice::warn(tr(u8"読み込み失敗"), result.error);
         return;
     }
     auto sharedResult = std::make_shared<MidiImporter::ImportResult>(std::move(result));

@@ -5,85 +5,55 @@
 // 伸縮後のファイルは元ファイルの「クリップ区間 + 前後余白」だけを PitchCore でキー変更と同時に
 // 1 回レンダーしたもの。再ストレッチ / 100% 戻しは常に元ファイルから作り直す。
 
-#include "ModalTaskGuard.h"
 #include "TimelineView.h"
+#include "Notice.h"
+#include "ProgressJob.h"
+#include "../Audio/KeyChange.h"
 #include "../Audio/PitchEngine.h"
 #include "../Edit/ClipStretchMath.h"
 
 namespace
 {
-    // 変換をモーダル進捗ウィンドウで実行する (キャンセル可)。work は進捗コールバックを受け取る
-    class StretchJob : public juce::ThreadWithProgressWindow
-    {
-    public:
-        StretchJob(const juce::String& title,
-                   std::function<bool(const std::function<bool(double)>&)> w)
-            : juce::ThreadWithProgressWindow(title, true, true, -1), work(std::move(w)) {}
+namespace Math = ClipStretchMath;
 
-        void run() override
-        {
-            ok = work([this](double p) { setProgress(p); return ! threadShouldExit(); });
-        }
-        bool ok { false };
+// クリップが鳴らしている元の音 (伸縮・キー変更する前のファイル) と、その中の範囲
+struct Original
+{
+    juce::File       file;
+    Math::SourceSpan span;
+    double           ratio;
+    int              semitones;
+};
 
-    private:
-        std::function<bool(const std::function<bool(double)>&)> work;
-    };
-
-    bool stretchJobCancelled = false;   // 直前の runStretchJob がキャンセルで終わったか
-
-    bool runStretchJob(const juce::String& title,
-                       std::function<bool(const std::function<bool(double)>&)> work)
-    {
-        StretchJob job(title, std::move(work));
-        const ModalTaskGuard busy;
-        const bool finished = job.runThread();
-        stretchJobCancelled = ! finished;
-        return finished && job.ok;
-    }
-
-    juce::String semitoneSuffix(double semis)
-    {
-        const int s = juce::roundToInt(semis);
-        return (s > 0 ? juce::String("+") : juce::String()) + juce::String(s);
-    }
-
-    void showStretchError(const juce::String& msg)
-    {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"タイムストレッチ"))
-            .withMessage(msg)
-            .withButton("OK", 0), nullptr);
-    }
+Original originalOf(const AudioClip& c)
+{
+    const auto& st = c.getStretch();
+    if (st.isActive())
+        return { st.source, Math::spanOf(c.getFileOffset(), c.getDuration(), true, st.ratio, st.srcStart),
+                 st.ratio, juce::roundToInt(st.semitones) };
+    const auto origin = KeyChange::originOf(c.getFile());
+    return { origin.file, { c.getFileOffset(), c.getDuration() }, 1.0, origin.semitones };
 }
 
-juce::File TimelineView::findPitchOriginal(const juce::File& f, double& semitonesOut)
+// 作った (または前に作ってあった) ファイルと、クリップがその中のどこを鳴らすか
+struct Rendered
 {
-    semitonesOut = 0.0;
-    const auto stem = f.getFileNameWithoutExtension();
-    const int at = stem.lastIndexOf("_pitch");
-    if (at < 0) return f;
+    juce::File      file;
+    ClipStretch     stretch;   // 伸縮しない時は空
+    Math::Placement place;
+};
 
-    const auto suffix = stem.substring(at + 6);
-    // アプリが付ける名前は必ず符号つき。利用者が付けた "song_pitch2.wav" 等は対象にしない
-    const auto digits = suffix.substring(1);
-    if (! (suffix.startsWithChar('+') || suffix.startsWithChar('-'))
-        || digits.isEmpty() || ! digits.containsOnly("0123456789"))
-        return f;
-
-    const auto base = stem.substring(0, at);
-    static const char* exts[] = { ".wav", ".aif", ".aiff", ".mp3", ".m4a", ".flac", ".ogg", ".opus" };
-    for (auto* e : exts)
-    {
-        auto cand = f.getParentDirectory().getChildFile(base + e);
-        if (cand.existsAsFile())
-        {
-            semitonesOut = suffix.getDoubleValue();
-            return cand;
-        }
-    }
-    return f;
+// 同じ名前のファイルが既にあれば使い回す。失敗は案内し、キャンセルなら黙って false
+bool makeFile(const juce::File& file, const juce::String& progressTitle, const juce::String& failTitle,
+              const juce::String& failText, const std::function<bool(const std::function<bool(double)>&)>& render)
+{
+    if (file.existsAsFile()) return true;
+    const auto result = ProgressJob::run(progressTitle, [&](ProgressJob& job) { return render(job.progressFn()); });
+    if (result == ProgressJob::Result::done) return true;
+    file.deleteFile();
+    if (result == ProgressJob::Result::failed) Notice::warn(failTitle, failText);
+    return false;
+}
 }
 
 int TimelineView::replaceClipFilesUndoable(const std::map<juce::String, juce::File>& fileMap,
@@ -107,135 +77,78 @@ int TimelineView::replaceClipFilesUndoable(const std::map<juce::String, juce::Fi
 }
 
 bool TimelineView::applyClipStretch(Track* track, AudioClip* clip, double ratio, bool anchorEnd,
-                                    double semitones)
+                                    std::optional<int> newKey)
 {
     if (track == nullptr || clip == nullptr) return false;
-    namespace CSM = ClipStretchMath;
+    const auto original  = originalOf(*clip);
+    const int  semitones = newKey.value_or(original.semitones);
+    const auto title     = newKey.has_value() ? tr(u8"キー変更") : tr(u8"タイムストレッチ");
+    ratio = Math::clampRatio(std::round(ratio * 10000.0) / 10000.0);
 
-    // 元ファイルと「元ファイル上の区間」を解決 (伸縮済みは記録から、未伸縮はキー変更の命名から)
-    const auto& cur = clip->getStretch();
-    juce::File source;
-    double curSemis = 0.0;
-    CSM::SourceSpan span;
-    if (cur.isActive())
-    {
-        source   = cur.source;
-        curSemis = cur.semitones;
-        span     = CSM::spanOf(clip->getFileOffset(), clip->getDuration(), true, cur.ratio, cur.srcStart);
-    }
-    else
-    {
-        source = findPitchOriginal(clip->getFile(), curSemis);
-        span   = { clip->getFileOffset(), clip->getDuration() };
-    }
-    if (std::isnan(semitones)) semitones = curSemis;
-    semitones = (double) juce::roundToInt(semitones);
-    ratio = CSM::clampRatio(std::round(ratio * 10000.0) / 10000.0);
+    auto& formats = track->getFormatManager();
+    const double start = clip->getStartPosition(), end = clip->getEndPosition(), oldLength = clip->getDuration();
+    const auto missing = [&title] { Notice::warn(title, tr(u8"元の音声ファイルが見つかりませんでした。")); return false; };
+    if (! original.file.existsAsFile()) return missing();
 
-    if (! source.existsAsFile())
+    Rendered made;
+    if (Math::isUnity(ratio))
     {
-        showStretchError(tr(u8"元の音声ファイルが見つかりませんでした。"));
-        return false;
-    }
-
-    const double oldStart = clip->getStartPosition();
-    const double oldEnd   = clip->getEndPosition();
-    const double oldDur   = clip->getDuration();
-    auto& fmt = track->getFormatManager();
-
-    juce::File newFile;
-    ClipStretch newStretch;
-    CSM::Placement pl;
-
-    if (CSM::isUnity(ratio))
-    {
-        // 伸縮なし: 元ファイル (またはそのキー変更版 = 既存の _pitch±N 命名) を直接参照する
-        pl = CSM::placeUnstretched(span, oldStart, oldEnd, anchorEnd);
-        if (semitones == 0.0)
-            newFile = source;
-        else
-        {
-            newFile = source.getParentDirectory().getChildFile(
-                source.getFileNameWithoutExtension() + "_pitch" + semitoneSuffix(semitones) + ".wav");
-            if (! newFile.existsAsFile())
-            {
-                const bool ok = runStretchJob(tr(u8"キーを変換中..."),
-                    [&](const std::function<bool(double)>& prog)
-                    {
-                        return PitchEngine::processFile(source, newFile, fmt, semitones, 32,
-                                                        prog);
-                    });
-                if (! ok)
-                {
-                    newFile.deleteFile();
-                    if (! stretchJobCancelled) showStretchError(tr(u8"ピッチシフト処理に失敗しました。"));
-                    return false;
-                }
-            }
-        }
-    }
-    else
-    {
-        double sr = 0.0, srcLen = 0.0;
-        if (std::unique_ptr<juce::AudioFormatReader> r { fmt.createReaderFor(source) }; r && r->sampleRate > 0.0)
-        {
-            sr     = r->sampleRate;
-            srcLen = (double) r->lengthInSamples / sr;
-        }
-        if (sr <= 0.0)
-        {
-            showStretchError(tr(u8"元の音声ファイルが見つかりませんでした。"));
+        // 元の音をそのまま、またはキーだけを変えたファイルを使う
+        made.place = Math::placeUnstretched(original.span, start, end, anchorEnd);
+        made.file  = semitones == 0 ? original.file : KeyChange::fileFor(original.file, semitones);
+        if (! makeFile(made.file, tr(u8"キーを ") + KeyChange::signedText(semitones) + tr(u8" へ変換中..."),
+                       title, tr(u8"ピッチシフト処理に失敗しました。"), [&](const auto& progress)
+                       { return PitchEngine::processFile(original.file, made.file, formats, semitones, 32, progress); }))
             return false;
-        }
-
-        auto region = CSM::renderRegion(span, srcLen);
-        const auto startSample = (juce::int64) std::llround(region.start * sr);
-        const auto numSamples  = (juce::int64) std::llround(region.duration * sr);
-        region.start    = (double) startSample / sr;   // サンプル境界に揃えて配置と一致させる
-        region.duration = (double) numSamples / sr;
-
-        newFile = source.getParentDirectory().getChildFile(
-            source.getFileNameWithoutExtension()
-            + "_st" + juce::String(juce::roundToInt(ratio * 10000.0))
-            + (semitones != 0.0 ? "_k" + semitoneSuffix(semitones) : juce::String())
-            + "_" + juce::String(startSample) + "_" + juce::String(numSamples) + ".wav");
-
-        if (! newFile.existsAsFile())
+    }
+    else
+    {
+        double rate = 0.0, sourceLength = 0.0;
+        if (std::unique_ptr<juce::AudioFormatReader> r { formats.createReaderFor(original.file) }; r != nullptr && r->sampleRate > 0.0)
         {
-            const bool ok = runStretchJob(tr(u8"タイムストレッチ中..."),
-                [&](const std::function<bool(double)>& prog)
-                {
-                    return PitchEngine::renderRegion(source, newFile, fmt, startSample, numSamples,
-                                                     semitones, ratio, prog);
-                });
-            if (! ok)
-            {
-                newFile.deleteFile();
-                // 失敗は案内する (メモリ不足等で何も起きないように見えないように)。キャンセルは黙って戻る
-                if (! stretchJobCancelled)
-                    showStretchError(tr(u8"タイムストレッチの処理に失敗しました。"));
-                return false;
-            }
+            rate         = r->sampleRate;
+            sourceLength = (double) r->lengthInSamples / rate;
         }
+        if (rate <= 0.0) return missing();
 
-        pl = CSM::place(span, ratio, region, oldStart, oldEnd, anchorEnd);
-        newStretch.ratio     = ratio;
-        newStretch.source    = source;
-        newStretch.srcStart  = region.start;
-        newStretch.semitones = semitones;
+        // クリップの範囲と前後の余白だけを作る。範囲はサンプルの境目に揃えて、クリップの位置と一致させる
+        auto region = Math::renderRegion(original.span, sourceLength);
+        const auto from  = (juce::int64) std::llround(region.start * rate);
+        const auto count = (juce::int64) std::llround(region.duration * rate);
+        region = { (double) from / rate, (double) count / rate };
+
+        made.place   = Math::place(original.span, ratio, region, start, end, anchorEnd);
+        made.stretch.ratio     = ratio;
+        made.stretch.source    = original.file;
+        made.stretch.srcStart  = region.start;
+        made.stretch.semitones = semitones;
+        made.file = original.file.getSiblingFile(original.file.getFileNameWithoutExtension()
+            + "_st" + juce::String(juce::roundToInt(ratio * 10000.0))
+            + (semitones != 0 ? "_k" + KeyChange::signedText(semitones) : juce::String())
+            + "_" + juce::String(from) + "_" + juce::String(count) + ".wav");
+        if (! makeFile(made.file, tr(u8"タイムストレッチ中..."), title, tr(u8"タイムストレッチの処理に失敗しました。"), [&](const auto& progress)
+                       { return PitchEngine::renderRegion(original.file, made.file, formats, from, count, semitones, ratio, progress); }))
+            return false;
     }
 
     editClips({ clip }, [&](AudioClip& c)
     {
-        if (c.getFile() != newFile) c.replaceFile(newFile);
-        c.setStretch(newStretch);
-        c.setStartPosition(pl.startPos);
-        c.setDuration(pl.duration);
-        c.setFileOffset(pl.fileOffset);
-        if (oldDur > 0.0)   // 音量の線も同じ比率で伸び縮みさせる
-            for (auto& gp : c.getGainPointsRW()) gp.time *= pl.duration / oldDur;
-    }, "Time stretch");
+        if (c.getFile() != made.file) c.replaceFile(made.file);
+        c.setStretch(made.stretch);
+        c.setStartPosition(made.place.startPos);
+        c.setDuration(made.place.duration);
+        c.setFileOffset(made.place.fileOffset);
+        if (oldLength > 0.0)   // 音量の線も同じ比率で伸び縮みさせる
+            for (auto& point : c.getGainPointsRW()) point.time *= made.place.duration / oldLength;
+    }, newKey.has_value() ? "Change key" : "Time stretch");
     return true;
+}
+
+// 伸縮の倍率はそのままで、キーだけを変える。必ず元の音から作る (変えた音をさらに変えると劣化が重なる)
+void TimelineView::changeClipKey(const ClipRef& ref, int semitones)
+{
+    if (const auto now = originalOf(*ref.clip); now.semitones != semitones)
+        applyClipStretch(ref.track, ref.clip, now.ratio, /*anchorEnd*/ false, semitones);
 }
 
 // ── 下側の角のドラッグ ──

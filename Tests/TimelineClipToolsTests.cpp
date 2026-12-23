@@ -302,7 +302,7 @@ public:
         renderAhead(s, src, 0.5, 4.0, 1.2, 3.0, 6.0);
         renderAhead(s, src, 0.5, 4.0, 0.8, 3.0, 6.0);
         s.tv.applyClipStretch(s.track(), c, 1.2, false);
-        edit(s, "+3", [&] { s.tv.applyClipStretch(s.track(), c, 1.2, false, 3.0); });
+        edit(s, "+3", [&] { s.tv.applyClipStretch(s.track(), c, 1.2, false, 3); });
         expectEquals(c->getStretch().semitones, 3.0, "key is remembered");
         expectWithinAbsoluteError(c->getDuration(), 4.8, 1.0e-9, "length does not change with the key");
         expectMarks(render(s, 7.0), { 1.0 + 0.6, 1.0 + 3.0 }, "+3 keeps the timing");
@@ -315,10 +315,10 @@ public:
         expect(PitchEngine::processFile(src, up, s.fmt, 2.0, 32, {}), "setup: key changed file");
         Scene k;
         auto* d = k.add(src, 0.0, 4.0, 0.5);
-        edit(k, "key", [&] { k.tv.setClipFileUndoable(d, up); });
+        edit(k, "key", [&] { k.tv.changeClipKey(refTo(k, d), 2); });
         expect(d->getFile() == up, "file swapped");
         const int steps = k.undo.getUndoDescriptions().size();
-        k.tv.setClipFileUndoable(d, up);
+        k.tv.changeClipKey(refTo(k, d), 2);
         expectEquals(k.undo.getUndoDescriptions().size(), steps, "same file: no undo step");
         // キー変更済みを伸ばすと、元のファイルから一度に作り直す
         renderAhead(k, src, 0.5, 4.0, 1.5, 2.0, 6.0);
@@ -342,19 +342,20 @@ public:
         expectEquals(m.tv.replaceClipFilesUndoable({ { "/nowhere.wav", conv } }, "none"), 0, "nothing to replace");
     }
 
-    // 画面の「適用」と同じ手順
+    ClipRef refTo(Scene& s, AudioClip* c)
+    {
+        ClipRef r;
+        r.track = s.track(); r.lane = s.track()->getLane(0); r.clip = c; r.trackIdx = 0; r.laneIdx = 0;
+        return r;
+    }
+    // 画面の「適用」を押した時と同じ。見つからない時は案内の画面が開くので、先に確かめる
     int strip(Scene& s, AudioClip* c, float thresholdDb, double minSilence, double pad, double fade)
     {
         const auto silence = SilenceDetector::detect(c->getFile(), c->getFileOffset(), c->getDuration(),
                                                      juce::Decibels::decibelsToGain(thresholdDb), minSilence, s.fmt);
         const auto keep = SilenceDetector::regionsToKeep(silence, c->getDuration(), pad, pad);
         if (silence.empty() || keep.empty()) return 0;
-        std::vector<EditActions::StripSilenceAction::Segment> segs;
-        for (auto& r : keep) segs.push_back({ r.start, r.end });
-        s.undo.beginNewTransaction();
-        s.undo.perform(new EditActions::StripSilenceAction(s.track()->getLane(0), c, std::move(segs), fade, s.track()->getFormatManager(),
-                                                           s.track()->getThumbnailCache(), [] {},
-                                                           [&s] (std::vector<std::unique_ptr<AudioClip>>&& gone) { for (auto& g : gone) s.deferred.push_back(std::move(g)); }));
+        s.tv.stripSilence(refTo(s, c), thresholdDb, minSilence, pad, pad, fade);
         return (int) keep.size();
     }
     void testStripSilence()

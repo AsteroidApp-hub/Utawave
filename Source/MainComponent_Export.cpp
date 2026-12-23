@@ -5,6 +5,8 @@
 // 1 件ずつ書き出す → 結果の案内。流れ全体のテストは Tests/Flow/ExportFlowTests.cpp
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
+#include "UI/ProgressJob.h"
 #include "Localisation.h"
 #include "Export/ExportDialog.h"
 #include "Export/ExportJobs.h"
@@ -12,12 +14,6 @@
 namespace
 {
 using ExportJobs::Job;
-
-void showExportMessage(juce::MessageBoxIconType icon, const juce::String& title, const juce::String& text)
-{
-    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-        .withIconType(icon).withTitle(title).withMessage(text).withButton("OK", 0), nullptr);
-}
 
 // 実時間の書き出し (Options::realtime。画面の項目は今は出していない) は、鳴っている音をそのまま写す。
 // 1 件ごとに対象のトラックだけを鳴らすため、ミュート / 音量 / パンを変えて、終わったら元に戻す
@@ -64,44 +60,39 @@ private:
     std::vector<State> saved;
 };
 
-// 進み具合の窓を出して、別のスレッドで 1 件ずつ書き出す
-struct ExportTask : juce::ThreadWithProgressWindow
+// 1 件ずつ書き出す (進み具合の窓の中で動く)
+struct ExportOutcome
 {
-    ExportTask(AudioEngine& e, TrackManager& t, const std::vector<Job>& j)
-        // -1 = キャンセル時は書き出しが止まるまで待つ。既定の 10 秒だと、重いプラグインの
-        // 処理中にスレッドが強制終了され、ロックや書き出しモードが戻らず壊れる
-        : juce::ThreadWithProgressWindow(tr(u8"書き出し中..."), true, true, -1), engine(e), tm(t), jobs(j) {}
+    int          completed { 0 };   // 書き終えた件数
+    juce::String error;             // 全部終わっていないのに空なら、利用者がやめた
+};
 
-    void run() override
+ExportOutcome writeAll(AudioEngine& engine, TrackManager& tracks, const std::vector<Job>& jobs)
+{
+    ExportOutcome out;
+    ProgressJob::run(tr(u8"書き出し中..."), [&](ProgressJob& progress)
     {
         std::unique_ptr<RealtimeTrackStates> realtime;
         if (std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.opts.realtime; }))
-            realtime = std::make_unique<RealtimeTrackStates>(tm);
+            realtime = std::make_unique<RealtimeTrackStates>(tracks);
 
-        const auto total = jobs.size();
+        const auto total = (int) jobs.size();
         for (const auto& job : jobs)
         {
-            if (threadShouldExit()) return;
-            setStatusMessage(tr(u8"書き出し中: ") + job.label
-                             + " (" + juce::String(completed + 1) + "/" + juce::String(total) + ")");
+            if (progress.cancelled()) return false;
+            progress.status(tr(u8"書き出し中: ") + job.label
+                            + " (" + juce::String(out.completed + 1) + "/" + juce::String(total) + ")");
             if (job.opts.realtime) realtime->solo(job);
             if (! ExportEngine::render(engine, job.opts,
-                                       [this, total](double p) { setProgress((completed + p) / (double) total); },
-                                       [this] { return threadShouldExit(); }, &error))
-                return;
-            ++completed;
+                                       [&](double p) { progress.progress((out.completed + p) / total); },
+                                       [&] { return progress.cancelled(); }, &out.error))
+                return false;
+            ++out.completed;
         }
-    }
-    bool finishedAll() const { return completed == (int) jobs.size(); }
-
-    juce::String error;              // 空のまま終わっていなければ、利用者がやめた
-    int          completed { 0 };
-
-private:
-    AudioEngine&            engine;
-    TrackManager&           tm;
-    const std::vector<Job>& jobs;
-};
+        return true;
+    });
+    return out;
+}
 
 // 完了の案内。「次回から表示しない」付き
 class ExportDoneContent : public juce::Component
@@ -222,8 +213,8 @@ void MainComponent::showExportDialog()
         onAraRenderersChanged();
     if (araHost.isAnalysisPending())
     {
-        showExportMessage(juce::MessageBoxIconType::InfoIcon, tr(u8"書き出し"),
-                          tr(u8"ARA プラグインの解析が終わっていません。少し待ってからもう一度お試しください。"));
+        Notice::info(tr(u8"書き出し"),
+                     tr(u8"ARA プラグインの解析が終わっていません。少し待ってからもう一度お試しください。"));
         return;
     }
 
@@ -276,21 +267,21 @@ void MainComponent::runExport(const ExportEngine::Options& chosenIn)
                                    : ExportJobs::forMix(trackManager, chosen, names, projectName);
     if (jobs.empty())
     {
-        showExportMessage(juce::MessageBoxIconType::WarningIcon, tr(u8"書き出し対象なし"),
-                          chosen.stems ? tr(u8"書き出せるトラックがありません")
+        Notice::warn(tr(u8"書き出し対象なし"),
+                     chosen.stems ? tr(u8"書き出せるトラックがありません")
                                        : tr(u8"選択されたトラックがすべてミュートされています。\nミュートを解除するか、他のトラックを選択してください。"));
         return;
     }
 
-    ExportTask task(audioEngine, trackManager, jobs);
+    ExportOutcome outcome;
     {
         // 書き出し中はキー / メニュー操作 (再生・Undo・別の曲を開く) を無視する。進み具合の窓が出ていても
         // GlobalKeyMonitor とメニューのショートカットは素通りするため (MainComponent.h の exportInProgress 参照)
         const juce::ScopedValueSetter<bool> exportGuard(exportInProgress, true);
-        task.runThread();
+        outcome = writeAll(audioEngine, trackManager, jobs);
     }
-    if (task.finishedAll())            showExportDone(chosen, jobs.back().opts.file, task.completed);
-    else if (task.error.isNotEmpty())  showExportMessage(juce::MessageBoxIconType::WarningIcon, tr(u8"書き出し失敗"), task.error);
+    if (outcome.completed == (int) jobs.size()) showExportDone(chosen, jobs.back().opts.file, outcome.completed);
+    else if (outcome.error.isNotEmpty())        Notice::warn(tr(u8"書き出し失敗"), outcome.error);
 }
 
 void MainComponent::showExportDone(const ExportEngine::Options& chosen, const juce::File& lastWritten, int count)

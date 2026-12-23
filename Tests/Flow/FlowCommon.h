@@ -9,6 +9,7 @@
 #include <thread>
 #include <typeinfo>
 #include "../../Source/MainComponent.h"
+#include "../../Source/Audio/KeyChange.h"
 #include "../../Source/Localisation.h"
 #include "../../Source/Project/BackupManager.h"
 #include "../../Source/Project/RecentProjects.h"

@@ -4,6 +4,7 @@
 // メイン画面の組み立て: 各部品を作ってつなぎ、音の機器やタイマーを動かし始める
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
 #include "CallLater.h"
 #include "MIDI/MidiRecorder.h"
 #include "Localisation.h"
@@ -772,11 +773,7 @@ void MainComponent::connectAra()
     araHost.onEdited = [this] { markProjectDirty(); };   // 自動保存と閉じる確認の対象にする
     araHost.onError = [](const juce::String& msg)
     {
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle("ARA")
-            .withMessage(msg)
-            .withButton("OK", 0), nullptr);
+        Notice::warn("ARA", msg);
     };
 }
 

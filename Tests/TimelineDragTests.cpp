@@ -12,6 +12,7 @@
 
 #include <JuceHeader.h>
 #include "../Source/UI/TimelineView.h"
+#include "../Source/Audio/KeyChange.h"
 #include "../Source/UI/TrackSelection.h"
 #include "../Source/UI/GridSnapMath.h"
 #include "../Source/Tracks/TrackManager.h"
@@ -338,16 +339,21 @@ public:
         dir.createDirectory();
         for (auto* n : { "my.wav", "my_pitch_song.wav", "my_pitch2.wav", "my_pitch-3.wav", "lost_pitch+2.wav" })
             dir.getChildFile(n).replaceWithText("x");
-        auto resolve = [&dir](const char* n, double& st)
-        { return TimelineView::findPitchOriginal(dir.getChildFile(n), st).getFileName(); };
-        double st = 0.0;
+        auto resolve = [&dir](const char* n, int& st)
+        {
+            const auto origin = KeyChange::originOf(dir.getChildFile(n));
+            st = origin.semitones;
+            return origin.file.getFileName();
+        };
+        int st = 0;
         expectEquals(resolve("my_pitch-3.wav", st), juce::String("my.wav"));
-        expectEquals(st, -3.0);
+        expectEquals(st, -3);
+        expectEquals(KeyChange::fileFor(dir.getChildFile("my.wav"), -3).getFileName(), juce::String("my_pitch-3.wav"), "and back");
         expectEquals(resolve("my_pitch_song.wav", st), juce::String("my_pitch_song.wav"), "user's own name is kept");
-        expectEquals(st, 0.0);
+        expectEquals(st, 0);
         expectEquals(resolve("my_pitch2.wav", st), juce::String("my_pitch2.wav"), "no sign = not ours");
         expectEquals(resolve("lost_pitch+2.wav", st), juce::String("lost_pitch+2.wav"), "original is gone");
-        expectEquals(st, 0.0);
+        expectEquals(st, 0);
         dir.deleteRecursively();
     }
 

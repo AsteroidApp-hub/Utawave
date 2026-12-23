@@ -4,6 +4,7 @@
 // MainComponent の環境設定ダイアログ (showPreferences) と、配信ミラー / MIDI 入力の設定の反映。
 
 #include "MainComponent.h"
+#include "UI/Notice.h"
 #include "Localisation.h"
 #include "Audio/StreamMirrorOutput.h"
 #include "UI/PreferencesView.h"
@@ -114,11 +115,7 @@ private:
                   [] { return (int) Localisation::getSavedLanguage(); },
                   [](int id) {
                       Localisation::saveLanguage((Lang) id);
-                      juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                          .withIconType(juce::MessageBoxIconType::InfoIcon)
-                          .withTitle(tr(u8"言語設定"))
-                          .withMessage(tr(u8"言語の変更は次回起動時に反映されます。"))
-                          .withButton("OK", 0), nullptr);
+                      Notice::info(tr(u8"言語設定"), tr(u8"言語の変更は次回起動時に反映されます。"));
                   });
 
         // 一度も選んでいない間は、画面の大きさから自動で決めた倍率を表示する
@@ -337,11 +334,7 @@ void MainComponent::applyStreamMirrorFromPrefs(bool showErrors)
     {
         DBG("StreamMirror start failed: " << err);
         if (showErrors)
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"配信ミラー出力"))
-                .withMessage(tr(u8"配信ミラー出力を開始できませんでした。") + "\n" + err)
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"配信ミラー出力"), tr(u8"配信ミラー出力を開始できませんでした。") + "\n" + err);
     }
 }
 
@@ -367,11 +360,7 @@ void MainComponent::applyMidiInputFromPrefs(bool showErrors)
         if (midiKeyboardInput != nullptr)
             midiKeyboardInput->start();
         else if (showErrors)
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"MIDI入力"))
-                .withMessage(tr(u8"MIDIキーボードを開けませんでした。デバイスの接続を確認してください。"))
-                .withButton("OK", 0), nullptr);
+            Notice::warn(tr(u8"MIDI入力"), tr(u8"MIDIキーボードを開けませんでした。デバイスの接続を確認してください。"));
     }
     // 接続中だけ MIDI トラックに R (録音アーム) ボタンを出す
     trackHeaderPanel.setMidiInputAvailable(midiKeyboardInput != nullptr);

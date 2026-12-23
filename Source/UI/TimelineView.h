@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
+#include <optional>
 #include <JuceHeader.h>
 #include "../Localisation.h"
 #include <algorithm>
@@ -420,6 +421,7 @@ public:
     void consolidateSelectedClips();
     std::function<juce::File()> getAudioFolder;   // プロジェクトの Audio フォルダ (結合した音声の保存先)
     void showStripSilenceDialog(const ClipRef& ref);
+    void stripSilence(const ClipRef& ref, double thresholdDb, double minSilence, double padBefore, double padAfter, double fade);
     // F = fade-in / fade-out のみ、X = crossfade のみ
     enum class FadeOpMode { FadesOnly, CrossfadeOnly };
     void applyCrossfadeToSelection(FadeOpMode mode = FadeOpMode::CrossfadeOnly);
@@ -497,19 +499,15 @@ public:
     // タイムストレッチ (環境設定・既定 OFF)。OFF の間は下側の角のドラッグ / ホバー表示を出さない
     void setTimeStretchEnabled(bool on) { timeStretchEnabled = on; if (! on) stretchActive = false; repaint(); }
 
-    // クリップのタイムストレッチ / キー変更を適用する (元ファイルから 1 回でレンダー・Undo 対応)。
-    // ratio は元の尺に対する倍率 (0.5〜2.0)。anchorEnd=true で右端固定。semitones に NaN を
-    // 渡すと現在のキー変更量を保つ。失敗/キャンセルで false
+    // クリップを伸縮する / キーを変える (元の音から 1 回で作り直す・Undo 対応)。ratio は元の長さに対する
+    // 倍率 (0.5〜2.0)、anchorEnd = true で右端を固定。newKey を省くと今のキーを保つ。失敗 / キャンセルで false
     bool applyClipStretch(Track* track, AudioClip* clip, double ratio, bool anchorEnd,
-                          double semitones = std::numeric_limits<double>::quiet_NaN());
-    // クリップの音声ファイルを差し替える (キー変更)
-    void setClipFileUndoable(AudioClip* clip, const juce::File& f) { editClips({ clip }, [&f](AudioClip& c) { if (c.getFile() != f) c.replaceFile(f); }, "Change key"); }
+                          std::optional<int> newKey = {});
+    void changeClipKey(const ClipRef& ref, int semitones);
     // 参照ファイル (再生ファイル / 伸縮の元ファイル) を対応表どおりに一括で差し替え、1 つの
     // Undo にまとめる (サンプリングレート変換用)。キーは getFullPathName()。差し替えた数を返す
     int replaceClipFilesUndoable(const std::map<juce::String, juce::File>& fileMap,
                                  const juce::String& transactionName);
-    // <stem>_pitch±N.<ext> から元ファイルとキー変更量を求める (見つからなければ f 自身・0)
-    static juce::File findPitchOriginal(const juce::File& f, double& semitonesOut);
     // フォーカスレーンの Solo をトグル（lane 1 以降のみ有効）
     bool toggleFocusLaneSolo();
     TimelineRuler& getRuler() { return ruler; }
@@ -924,9 +922,11 @@ private:
     void beginClipStretch(const ClipRef& ref, bool anchorEnd);
     void updateClipStretch(const juce::MouseEvent& e);
     void finishClipStretch();
-    void handleAraMenuResult(const ClipRef& rcRef, int result,
-                             const std::vector<std::pair<juce::String, juce::String>>& choices);
-    void renderAraClips(const std::vector<ClipRef>& targets);
+    std::vector<ClipRef> araTargets(const ClipRef& clicked) const;
+    std::vector<ClipRef> changeAra(const ClipRef& clicked, const std::function<void(const ClipRef&, ClipAra&)>& change);
+    void applyAra(const ClipRef& clicked, const juce::String& pluginId);
+    void toggleAraBypass(const ClipRef& clicked);
+    void renderAraClips(const ClipRef& clicked);
     void drawStretchPreview(juce::Graphics& g);
     void finishSwipeComp();
     void swipeRange(double& t1, double& t2) const;
@@ -941,8 +941,14 @@ private:
         return [this](juce::int64 uid) { return findClipByUid(uid); };
     }
     AudioClip* findClipByUid(juce::int64 uid) const;
-    // 波形クリップの右クリックメニュー (構築 + 結果ハンドラ。mouseDown から抽出)
-    void showAudioClipContextMenu(const ClipRef& rcRef, const juce::MouseEvent& e);
+    // 波形クリップの右クリックメニュー
+    void showAudioClipContextMenu(const ClipRef& ref);
+    void addKeyItems(class ActionMenu& menu, const AudioClip& clip);
+    void addAraItems(class ActionMenu& menu, const ClipRef& ref);
+    std::function<void()> forClip(const AudioClip& clip, std::function<void(const ClipRef&)> action);
+    void detectClipTempo(const ClipRef& ref);
+    void matchClipLoudness(const ClipRef& ref);
+    bool hasJointInSelectionRange() const;
     bool midiClipStillExists(const MidiClip* clip, const Track* owner) const { return owner != nullptr && ownerOfMidiClip(clip) == owner; }
     void clearAllSelections();
     // 選択変化を owner へ通知 (callback only。各サイトの repaint() は据え置き)

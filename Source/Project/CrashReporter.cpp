@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "CrashReporter.h"
+#include "../UI/Notice.h"
 #include "../Localisation.h"
 
 #if JUCE_WINDOWS
@@ -373,63 +374,38 @@ void CrashReporter::offerPendingReports()
         for (const auto& f : pending) markHandled(f);
     };
 
+    const auto title = tr(u8"前回終了時に問題が発生しました");
     if (!reportingCompiledIn())
     {
         // 送信先が無いビルド (公開ソースの既定): ローカル確認のみ提示
-        juce::AlertWindow::showAsync(
-            juce::MessageBoxOptions()
-                .withIconType(juce::MessageBoxIconType::WarningIcon)
-                .withTitle(tr(u8"前回終了時に問題が発生しました"))
-                .withMessage(tr(u8"クラッシュログが保存されています。内容を確認しますか？"))
-                .withButton(tr(u8"ログを表示"), 1)
-                .withButton(tr(u8"閉じる"), 0),
-            [newest, markAllHandled](int result)
-            {
-                if (result == 1) newest.revealToUser();
-                markAllHandled();
-            });
+        const auto look = [newest, markAllHandled] { newest.revealToUser(); markAllHandled(); };
+        Notice::choose(Notice::Icon::WarningIcon, title, tr(u8"クラッシュログが保存されています。内容を確認しますか？"),
+                       { { tr(u8"ログを表示"), look }, { tr(u8"閉じる"), markAllHandled } }, /*escape=*/ 1);
         return;
     }
 
-    juce::AlertWindow::showAsync(
-        juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle(tr(u8"前回終了時に問題が発生しました"))
-            .withMessage(tr(u8"アプリの改善のため、エラーログを開発者に送信してもよろしいですか？\n"
-                            u8"ログにはクラッシュ時の技術情報 (スタックトレース・アプリのバージョン・OS) のみが含まれ、\n"
-                            u8"音声データや個人情報は含まれません。"))
-            .withButton(tr(u8"送信する"), 1)
-            .withButton(tr(u8"送信しない"), 2)
-            .withButton(tr(u8"ログを表示"), 3),
-        [newest, markAllHandled](int result)
+    // 「送信する」「送信しない」のどちらでも、同じログについては二度と聞かない
+    const auto send = [newest, markAllHandled]
+    {
+        const auto log     = newest.loadFileAsString();
+        // アプリ更新後の起動で送ることがあるため、落ちた時の版をログから取る
+        const auto version = versionFromLog(log);
+        const auto json = buildReportJson(version.isNotEmpty() ? version : currentAppVersion(),
+                                          osDescription(), newest.getFileName(), log);
+        sendAsync(defaultReportUrl(), json, [](bool ok)
         {
-            if (result == 3)   // ログを表示 (処理はまだ確定しない → 次回また聞く)
-            {
-                newest.revealToUser();
-                return;
-            }
-            if (result != 1 && result != 2) return;   // 選ばずに閉じた (次回また聞く)
-            if (result == 1)   // 送信する
-            {
-                const auto log     = newest.loadFileAsString();
-                // アプリ更新後の起動で送ることがあるため、落ちた時の版をログから取る
-                const auto version = versionFromLog(log);
-                const auto json = buildReportJson(version.isNotEmpty() ? version : currentAppVersion(),
-                                                  osDescription(), newest.getFileName(), log);
-                sendAsync(defaultReportUrl(), json, [](bool ok)
-                {
-                    if (ok) return;   // 成功時は静かに完了
-                    juce::AlertWindow::showAsync(
-                        juce::MessageBoxOptions()
-                            .withIconType(juce::MessageBoxIconType::InfoIcon)
-                            .withTitle(tr(u8"送信できませんでした"))
-                            .withMessage(tr(u8"エラーログを送信できませんでした。\n"
-                                            u8"インターネット接続を確認してください (ログはローカルに残っています)。"))
-                            .withButton("OK", 0),
-                        nullptr);
-                });
-            }
-            // 「送信する」(送信試行後) /「送信しない」とも処理済みにして再ナグしない
-            markAllHandled();
+            if (! ok)   // 成功した時は何も出さない
+                Notice::info(tr(u8"送信できませんでした"),
+                             tr(u8"エラーログを送信できませんでした。\n"
+                                u8"インターネット接続を確認してください (ログはローカルに残っています)。"));
         });
+        markAllHandled();
+    };
+    // ログを見ただけの時と、選ばずに閉じた時は、次回また聞く
+    Notice::choose(Notice::Icon::WarningIcon, title,
+                   tr(u8"アプリの改善のため、エラーログを開発者に送信してもよろしいですか？\n"
+                      u8"ログにはクラッシュ時の技術情報 (スタックトレース・アプリのバージョン・OS) のみが含まれ、\n"
+                      u8"音声データや個人情報は含まれません。"),
+                   { { tr(u8"送信する"), send }, { tr(u8"送信しない"), markAllHandled },
+                     { tr(u8"ログを表示"), [newest] { newest.revealToUser(); } } }, /*escape=*/ -1);
 }

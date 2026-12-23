@@ -16,7 +16,7 @@ namespace UnusedAudioFiles
         return f.hasFileExtension("wav;aif;aiff;mp3;m4a;aac;flac;ogg;opus;caf;wma");
     }
 
-    // キー変更で作ったファイル名 (<元の名前>_pitch±N) なら元の名前を返す (TimelineView::findPitchOriginal と同じ規則)。
+    // キー変更で作ったファイル名 (<元の名前>_pitch±N) なら元の名前を返す (KeyChange::originOf と同じ規則)。
     // 違えば空
     inline juce::String pitchBaseStem(const juce::String& stem)
     {

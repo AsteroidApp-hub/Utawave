@@ -656,7 +656,8 @@ private:
     juce::File getProjectCacheFolder() const;
     juce::File getProjectExportFolder() const;
     // 全クリップの音声ファイルを新プロジェクトの Audio フォルダへ移動
-    void migrateAudioToProjectFolder(const juce::File& newProjectFile);
+    // 音声を新しいフォルダへ写す。写せなかったファイルの名前を返す (元の場所のファイルを使い続ける)
+    juce::StringArray migrateAudioToProjectFolder(const juce::File& newProjectFile);
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 

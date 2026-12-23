@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include "../Source/Audio/LufsMeter.h"
+#include "../Source/Audio/LaneLoudness.h"
 
 namespace
 {
@@ -47,6 +48,53 @@ public:
         return f;
     }
 
+    // レーンの測定 (トラックの「ラウドネスを合わせる」)。1 つのファイルを測った値と比べる
+    void testLane(juce::AudioFormatManager& fmt)
+    {
+        using LaneLoudness::Status;
+        juce::AudioThumbnailCache cache(4);
+        const auto loud  = writeSine("lane_loud.wav",  48000.0, 6.0, 1000.0, 0.5,   1);
+        const auto quiet = writeSine("lane_quiet.wav", 48000.0, 6.0, 1000.0, 0.25,  1);
+        const auto other = writeSine("lane_other.wav", 44100.0, 6.0, 1000.0, 0.05,  1);
+        const auto wide  = writeSine("lane_wide.wav",  48000.0, 6.0, 1000.0, 0.05,  2);
+        const auto still = writeSine("lane_still.wav", 48000.0, 6.0, 1000.0, 0.0,   1);
+        const double one = LufsMeter::measureFileSegment(loud, fmt, 0.0, 6.0);
+        const auto measure = [&](std::vector<std::tuple<juce::File, double, double, double, float>> clips)   // ファイル, 開始, 長さ, ファイル内の位置, ゲイン
+        {
+            Lane lane;
+            for (auto& [file, start, length, offset, gain] : clips)
+            {
+                auto* c = lane.addClip(file, start, length, fmt, cache);
+                c->setFileOffset(offset);
+                c->setGain(gain);
+            }
+            return LaneLoudness::measure(&lane, fmt);
+        };
+
+        beginTest("lane: one clip is the same as its file, wherever it is placed");
+        auto r = measure({ { loud, 3.0, 6.0, 0.0, 1.0f } });
+        expect(r.status == Status::measured); expectWithinAbsoluteError(r.lufs, one, 0.05);
+        r = measure({ { loud, 0.0, 2.0, 1.0, 1.0f }, { loud, 9.0, 3.0, 0.0, 1.0f } });
+        expectWithinAbsoluteError(r.lufs, one, 0.1, "the gap between clips is not counted");
+
+        beginTest("lane: clip gain counts, and different levels are averaged");
+        expectWithinAbsoluteError(measure({ { loud, 0.0, 6.0, 0.0, 0.5f } }).lufs, one - 6.02, 0.05);
+        r = measure({ { loud, 0.0, 6.0, 0.0, 1.0f }, { quiet, 6.0, 6.0, 0.0, 1.0f } });
+        expectWithinAbsoluteError(r.lufs, one + 10.0 * std::log10((1.0 + 0.25) / 2.0), 0.1);
+
+        beginTest("lane: files of another kind are left out, unreadable ones are skipped");
+        expectWithinAbsoluteError(measure({ { loud, 0.0, 6.0, 0.0, 1.0f }, { other, 6.0, 6.0, 0.0, 1.0f }, { wide, 12.0, 6.0, 0.0, 1.0f } }).lufs, one, 0.05);
+        expectWithinAbsoluteError(measure({ { dir.getChildFile("gone.wav"), 0.0, 6.0, 0.0, 1.0f }, { loud, 6.0, 6.0, 0.0, 1.0f } }).lufs, one, 0.05);
+
+        beginTest("lane: what cannot be measured says why");
+        expect(LaneLoudness::measure(nullptr, fmt).status == Status::noClips);
+        expect(measure({}).status == Status::noClips);
+        expect(measure({ { dir.getChildFile("gone.wav"), 0.0, 1.0, 0.0, 1.0f } }).status == Status::unreadable);
+        expect(measure({ { still, 0.0, 6.0, 0.0, 1.0f } }).status == Status::tooQuiet);
+        expect(measure({ { loud, 0.0, 0.2, 0.0, 1.0f } }).status == Status::tooQuiet, "too short");
+        expect(measure({ { loud, 0.0, 3.0, 20.0, 1.0f } }).status == Status::tooQuiet, "past the end of the file");
+    }
+
     static bool isNegInf(double v) { return std::isinf(v) && v < 0.0; }
 
     void runTest() override
@@ -62,6 +110,7 @@ public:
         testGating(fmt);
         testAbsoluteSanity(fmt);
         testProgressAndCancel(fmt);
+        testLane(fmt);
 
         dir.deleteRecursively();
     }

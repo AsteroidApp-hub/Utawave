@@ -1,629 +1,87 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// TimelineView の波形クリップ右クリックメニュー (構築 + showMenuAsync 結果ハンドラ)。
-// TimelineView_Mouse.cpp の mouseDown から抽出した showAudioClipContextMenu の実体。
-// メニュー項目を追加する時はここを編集する (ID 体系はメソッド先頭のコメント参照)。
+// 波形クリップの右クリックメニュー。項目と、選ばれた時に呼ぶ処理を並べるだけにして、処理の中身は
+// TimelineView_EditOps (結合 / 無音カット / テンポ / ラウドネス)・TimelineView_Stretch (キー変更 / 伸縮)・
+// TimelineView_Ara (ARA) に置く。項目を足したら Tests/Flow/ContextMenuTests.cpp の一覧にも足すこと
 
-#include "ModalTaskGuard.h"
 #include "TimelineView.h"
-#include "../Localisation.h"
-#include "../AppColours.h"
-#include "../Edit/SilenceDetector.h"
-#include "../Audio/BpmDetector.h"
-#include "../Audio/LufsMeter.h"
-#include "../Audio/PitchEngine.h"
-#include <set>
+#include "ColourMenu.h"
+#include "../Audio/KeyChange.h"
 
-// 波形クリップの右クリックメニュー (mouseDown から抽出)。メニュー構築と showMenuAsync の
-// 結果ハンドラ一式。項目 ID 体系: 100-107=色 / 300 番台=編集操作 / 500 番台=キー変更 / 400=削除
-void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::MouseEvent& e)
+// メニューを開いている間に、録音の停止や Undo でクリップが消えたり別の行へ移ったりすることがある。
+// 選ばれた時に今の場所を探し直し、もう無ければ何もしない
+std::function<void()> TimelineView::forClip(const AudioClip& clip, std::function<void(const ClipRef&)> action)
+{
+    return [this, uid = clip.getUid(), action = std::move(action)]
+    {
+        if (const auto ref = locate(findClipByUid(uid)); ref.valid()) action(ref);
+    };
+}
+
+void TimelineView::showAudioClipContextMenu(const ClipRef& ref)
 {
     if (isShowing() || isOnDesktop()) grabKeyboardFocus();
-    // 右クリックしたクリップを選択
-    if (!isClipInSelection(rcRef.clip))
+    if (! isClipInSelection(ref.clip))   // 選んでいないクリップなら、それだけを選ぶ
     {
         clearAllSelections();
-        selectedClip = rcRef;
+        selectedClip = ref;
         repaint();
-        notifySelectionChanged();  // 右クリック選択確定 → 採用ボタン活性を更新
+        notifySelectionChanged();
     }
+    const auto& clip = *ref.clip;
 
-    juce::PopupMenu m;
-    // J ラムダはこの関数の後段で定義されているため、ここでローカルに用意する
-
-    // Take レーン (laneIdx > 0) のクリップ → 右クリックメニューからの「このテイクを使う」(ID 321) は
-    // 一時的に非表示にしている。「選択範囲 + 波形クリップを選択中」にこのメニューから採用すると、
-    // 採用自体と Undo 記録 (LaneSnapshotAction) はデータ上正しく行われるのに、まれに Undo しても
-    // 見た目が戻らない (再現条件が不安定) 不具合があったため。テイク採用はトラックヘッダの ↑ ボタンと
-    // Shift+↑ ショートカット (どちらも promoteTakeLane 経由・この症状が出ない) に一本化する。
-    // 原因を特定できたら m.addItem(321, ...) を復活させる (result==321 のハンドラは残してある)。
-
-    // 色変更サブメニュー
-    juce::PopupMenu colourMenu;
-    const std::array<std::pair<const char*, juce::Colour>, 8> palette = {{
-        {"Blue",   juce::Colour(0xff3a6ea5)},
-        {"Green",  juce::Colour(0xff5aa55a)},
-        {"Red",    juce::Colour(0xffa55a5a)},
-        {"Orange", juce::Colour(0xffa5925a)},
-        {"Purple", juce::Colour(0xff7a5aa5)},
-        {"Cyan",   juce::Colour(0xff5a9ea5)},
-        {"Pink",   juce::Colour(0xffa55a92)},
-        {"Steel",  juce::Colour(0xff5a7aa5)}
-    }};
-    for (size_t i = 0; i < palette.size(); ++i)
+    // 「このテイクを使う」は置かない。採用はトラックヘッダの ↑ ボタンと Shift+↑ に絞っている
+    ActionMenu m;
+    m.sub("Clip Colour", [&](ActionMenu& colours)
     {
-        juce::PopupMenu::Item item;
-        item.itemID = 100 + (int)i;
-        item.text = palette[i].first;
-        item.colour = palette[i].second;
-        colourMenu.addItem(item);
-    }
-    m.addSubMenu("Clip Colour", colourMenu);
-
-    // フェードカーブは初心者向けに既定 (リニア = 綺麗な直線の X) に固定し、
-    // 種別選択 UI (リニア/対数/等パワー/S字) は出さない (細かい設定を隠す)。
-
-    m.addSeparator();
-    int extraCount = (int)extraSelections.size() + (selectedClip.valid() ? 1 : 0);
-    m.addItem(300, tr(u8"クリップ結合 (Consolidate)"),
-              extraCount >= 2);
-    // クロスフェードを描く: 「範囲選択あり」かつ「その範囲内で 2 つのクリップが
-    // 重なり/接触している (= クロスフェード可能な箇所がある)」時だけメニューに出す。
-    // (クリップを選んだだけ・範囲選択なしのときは出さない)
-    if (hasSelectionRange())
-    {
-        const double selS = loopStartTV;
-        const double selE = loopEndTV;
-        const double tol  = 0.005;
-        bool junction = false;
-        for (auto& [track, lane] : getSelectionTargetLanes())
+        addColourItems(colours, [this, uid = clip.getUid()](juce::Colour colour)
         {
-            if (junction) break;
-            {
-                for (size_t a = 0; a < lane->clips.size() && !junction; ++a)
-                {
-                    auto* ca = lane->clips[a].get();
-                    for (size_t b = 0; b < lane->clips.size(); ++b)
-                    {
-                        if (b == a) continue;
-                        auto* cb = lane->clips[b].get();
-                        if (cb->getStartPosition() < ca->getStartPosition()) continue; // ca を左に
-                        // 接触/重なり (ca.end + tol >= cb.start)
-                        if (ca->getEndPosition() + tol < cb->getStartPosition()) continue;
-                        // 境界/重なり区間が選択範囲と交差するか
-                        const double jS = juce::jmin(ca->getEndPosition(), cb->getStartPosition());
-                        const double jE = juce::jmax(ca->getEndPosition(), cb->getStartPosition());
-                        if (juce::jmax(selS, jS) <= juce::jmin(selE, jE) + tol)
-                            { junction = true; break; }
-                    }
-                }
-            }
-        }
-        if (junction)
-            m.addItem(320, tr(u8"クロスフェードを描く"));
-    }
-    m.addItem(310, tr(u8"無音区間をカット..."));
-    m.addItem(330, tr(u8"テンポを検出"));
-    m.addItem(340, tr(u8"ラウドネスを ") + juce::String(appSettings.loudnessTargetLufs, 1)
-                      + tr(u8" LUFS に合わせる"));
-
-    // ── キー変更 (-6 〜 +6 半音) サブメニュー ──
-    // 現在のキー値はチェックマークで明示。 ★ は処理済みキャッシュあり。
-    juce::PopupMenu pitchMenu;
-    auto srcFileForMenu = rcRef.clip ? rcRef.clip->getFile() : juce::File();
-    auto curStem        = srcFileForMenu.getFileNameWithoutExtension();
-    int  currentSemis   = 0;
-    juce::String srcStem = curStem;
-    const bool clipStretched = rcRef.clip && rcRef.clip->getStretch().isActive();
-    if (clipStretched)
-    {
-        // 伸縮済みは元ファイルから毎回レンダーし直すので ★ (キャッシュ) は出さない
-        currentSemis = juce::roundToInt(rcRef.clip->getStretch().semitones);
-        srcFileForMenu = juce::File();
-    }
-    else if (rcRef.clip)
-    {
-        double st = 0.0;
-        srcStem = findPitchOriginal(srcFileForMenu, st).getFileNameWithoutExtension();
-        currentSemis = juce::roundToInt(st);
-    }
-    for (int s = -6; s <= 6; ++s)
-    {
-        juce::String label;
-        if (s == 0) label = tr(u8"0 (元の音程)");
-        else        label = (s > 0 ? juce::String("+") : juce::String()) + juce::String(s) + tr(u8" 半音");
-
-        // キャッシュ判定
-        if (s != 0 && srcFileForMenu.existsAsFile())
-        {
-            const juce::String suffix = (s > 0 ? juce::String("+") : juce::String()) + juce::String(s);
-            auto cached = srcFileForMenu.getParentDirectory().getChildFile(srcStem + "_pitch" + suffix + ".wav");
-            if (cached.existsAsFile())
-                label += "  \xe2\x98\x85";  // ★ (UTF-8)
-        }
-
-        juce::PopupMenu::Item it;
-        it.itemID  = 500 + 6 + s;
-        it.text    = label;
-        it.isTicked = (s == currentSemis);
-        pitchMenu.addItem(it);
-        if (s == 0) pitchMenu.addSeparator();
-    }
-    // ARA 適用中はファイルを差し替える処理 (キー変更/伸縮) を出さない (差し替えると ARA の修正が外れる)
-    const bool clipAra = rcRef.clip && rcRef.clip->getAra().isActive();
-    m.addSubMenu(tr(u8"キーを変更..."), pitchMenu, ! clipAra);
-    if (clipStretched)
-        m.addItem(520, tr(u8"元の長さに戻す (100%)"), ! clipAra);
-
-    // ── ARA (Melodyne 等をクリップ単位で使う) ──
-    std::vector<std::pair<juce::String, juce::String>> araChoices;
-    if (getAraPluginChoices) araChoices = getAraPluginChoices();
-    {
-        const bool running = isTransportRunning && isTransportRunning();
-        juce::PopupMenu araMenu;
-        if (clipAra)
-        {
-            araMenu.addItem(600, tr(u8"ARA エディタを開く"));
-            araMenu.addItem(601, tr(u8"バイパス"), ! running, rcRef.clip->getAra().bypass);
-            araMenu.addSeparator();
-            araMenu.addItem(602, tr(u8"レンダー (修正した音を音声ファイルにする)"),
-                            ! running && rcRef.clip->getAra().isRendered() && renderAraClip != nullptr);
-            araMenu.addItem(603, tr(u8"解除 (元の音に戻す)"), ! running);
-        }
-        else if (rcRef.track != nullptr && rcRef.lane != rcRef.track->getLane(rcRef.track->getPlayLaneIndex()))
-        {
-            // ARA は再生するレーンのクリップだけ扱う (テイクは採用すると ARA ごと移る)
-            araMenu.addItem(697, tr(u8"テイクレーンでは使えません (テイクを採用してから適用してください)"), false);
-        }
-        else if (araChoices.empty())
-        {
-            araMenu.addItem(699, tr(u8"ARA 対応プラグインがありません (プラグインの管理 →「全て再スキャン」)"), false);
-        }
-        else
-        {
-            for (int i = 0; i < (int) araChoices.size() && i < 80; ++i)
-                araMenu.addItem(610 + i, araChoices[(size_t) i].second, ! running);
-        }
-        const bool onTakeLane = rcRef.track != nullptr
-                             && rcRef.lane != rcRef.track->getLane(rcRef.track->getPlayLaneIndex());
-        if (running && (clipAra || (! araChoices.empty() && ! onTakeLane)))
-        {
-            araMenu.addSeparator();
-            araMenu.addItem(698, tr(u8"再生中は変更できません (停止してから操作してください)"), false);
-        }
-        m.addSeparator();
-        juce::String araTitle = "ARA";
-        if (clipAra)
-            for (auto& c : araChoices)
-                if (c.first == rcRef.clip->getAra().pluginId) { araTitle << " (" << c.second << ")"; break; }
-        m.addSubMenu(araTitle, araMenu);
-    }
-
-    m.addSeparator();
-    m.addItem(400, tr(u8"削除"));
-
-    // メニュー表示中に view/クリップが破棄されることがあるため、SafePointer で
-    // 自身の生存を、clipStillExists で rcRef.clip の生存を確認してから処理 (UAF 防止)
-    m.showMenuAsync(juce::PopupMenu::Options(),
-        [this, safe = juce::Component::SafePointer<TimelineView>(this), rcRef, araChoices](int result) {
-            if (safe.getComponent() == nullptr) return;
-            if (result <= 0) return;
-            if (!clipStillExists(rcRef.clip)) return;
-            if (result >= 600 && result < 700)
-            {
-                handleAraMenuResult(rcRef, result, araChoices);
-                return;
-            }
-            if (result >= 100 && result <= 107)
-            {
-                // 色変更
-                const std::array<juce::Colour, 8> palette2 = {
-                    juce::Colour(0xff3a6ea5), juce::Colour(0xff5aa55a),
-                    juce::Colour(0xffa55a5a), juce::Colour(0xffa5925a),
-                    juce::Colour(0xff7a5aa5), juce::Colour(0xff5a9ea5),
-                    juce::Colour(0xffa55a92), juce::Colour(0xff5a7aa5)
-                };
-                juce::Colour newCol = palette2[result - 100];
-                // 選択中のクリップ全てに適用 (Undo 対応)
-                std::vector<AudioClip*> clips;
-                for (auto& r : selectedClips()) clips.push_back(r.clip);
-                if (clips.empty()) clips.push_back(rcRef.clip);
-                editClips(clips, [newCol](AudioClip& c) { c.setColour(newCol); });
-                return;
-            }
-            if (result == 300)
-            {
-                consolidateSelectedClips();
-                return;
-            }
-            if (result == 320)
-            {
-                applyCrossfadeToSelection(FadeOpMode::CrossfadeOnly);
-                return;
-            }
-            if (result == 321)
-            {
-                // 「このテイクを使う」: 右クリックしたテイクレーンから Lane 0 へ採用。
-                // 選択範囲があればその範囲、無ければ右クリックしたクリップ全体を当てる
-                // (= Shift+↑ / ↑ ボタンと同じ promoteTakeLane)。範囲が無いときは
-                // 右クリッククリップを選択状態にして promoteTakeLane の「選択クリップ」
-                // 経路を満たす。promoteRangeToLane0 が editChangeCb
-                // (markProjectDirty / refresh / invalidatePlayback) を呼ぶので追加処理は不要。
-                if (!hasSelectionRange())
-                {
-                    clearAllSelections();
-                    selectedClip = rcRef;
-                    notifySelectionChanged();
-                }
-                promoteTakeLane(rcRef.trackIdx, rcRef.laneIdx);
-                return;
-            }
-            if (result == 310)
-            {
-                showStripSilenceDialog(rcRef);
-                return;
-            }
-            if (result == 330)
-            {
-                // テンポを検出
-                if (rcRef.valid() && rcRef.track && rcRef.clip)
-                {
-
-                    // 検出は重い (全ファイル走査) ので進捗ウィンドウ付きで別スレッド実行。
-                    // モーダル実行中はクリップが破棄されないため参照キャプチャで安全。
-                    struct DetectJob : juce::ThreadWithProgressWindow
-                    {
-                        juce::File file; juce::AudioFormatManager& fmt;
-                        double off, dur; double result = 0.0;
-                        DetectJob (juce::File f, juce::AudioFormatManager& fm, double o, double d,
-                                   const juce::String& title, const juce::String& status)
-                            : juce::ThreadWithProgressWindow (title, true, true, -1),
-                              file (f), fmt (fm), off (o), dur (d)
-                        { setStatusMessage (status); }
-                        void run() override
-                        {
-                            result = BpmDetector::detect (file, fmt, off, dur,
-                                [this] (double frac) { setProgress (frac); return ! threadShouldExit(); });
-                        }
-                    };
-                    DetectJob job (rcRef.clip->getFile(),
-                                   rcRef.track->getFormatManager(),
-                                   rcRef.clip->getFileOffset(),
-                                   rcRef.clip->getDuration(),
-                                   tr(u8"テンポ検出"), tr(u8"テンポを検出中…"));
-                    const ModalTaskGuard busy;
-                    if (! job.runThread()) return;   // ユーザーがキャンセル
-                    const double bpm = job.result;
-                    if (bpm <= 0.0)
-                    {
-                        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                            .withIconType(juce::MessageBoxIconType::WarningIcon)
-                            .withTitle(tr(u8"テンポ検出"))
-                            .withMessage(tr(u8"テンポを検出できませんでした。\nクリップが短すぎるか、明確なビートが見つかりません。"))
-                            .withButton("OK", 0), nullptr);
-                    }
-                    else
-                    {
-                        const juce::String msg = tr(u8"検出されたテンポ: ")
-                            + juce::String((int) std::round(bpm)) + " BPM\n\n"
-                            + tr(u8"プロジェクトに適用しますか?");
-                        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                            .withIconType(juce::MessageBoxIconType::QuestionIcon)
-                            .withTitle(tr(u8"テンポ検出"))
-                            .withMessage(msg)
-                            .withButton(tr(u8"適用"), 1)
-                            .withButton(tr(u8"キャンセル"), 0),
-                            [safe, bpm](int r) {
-                                if (r == 1 && safe != nullptr && safe->onApplyDetectedBpm)
-                                    safe->onApplyDetectedBpm(bpm);
-                            });
-                    }
-                }
-                return;
-            }
-            if (result == 340)
-            {
-                // ラウドネスを -18 LUFS に合わせる (クリップゲインを調整)
-                if (rcRef.valid() && rcRef.track && rcRef.clip)
-                {
-                    const float  oldGain     = rcRef.clip->getGain();
-                    const double oldGainDb   = 20.0 * std::log10(juce::jmax(1.0e-12f, oldGain));
-                    const double measuredLufs = LufsMeter::measureFileSegment(
-                        rcRef.clip->getFile(),
-                        rcRef.track->getFormatManager(),
-                        rcRef.clip->getFileOffset(),
-                        rcRef.clip->getDuration(),
-                        oldGain);
-                    if (!std::isfinite(measuredLufs))
-                    {
-                        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                            .withIconType(juce::MessageBoxIconType::WarningIcon)
-                            .withTitle(tr(u8"ラウドネス測定"))
-                            .withMessage(tr(u8"ラウドネスを測定できませんでした。\nクリップが短すぎるか、無音が多すぎます。"))
-                            .withButton("OK", 0), nullptr);
-                        return;
-                    }
-
-                    const double targetLufs   = (double) appSettings.loudnessTargetLufs;
-                    const double adjustmentDb = targetLufs - measuredLufs;
-                    const float  newGain      = oldGain * (float) std::pow(10.0, adjustmentDb / 20.0);
-                    const double newGainDb    = oldGainDb + adjustmentDb;
-
-                    auto fmt2 = [](double v) {
-                        return (v >= 0.0 ? juce::String("+") : juce::String())
-                               + juce::String(v, 1);
-                    };
-                    const juce::String msg = tr(u8"現在のラウドネス: ")
-                        + juce::String(measuredLufs, 1) + " LUFS\n"
-                        + tr(u8"ターゲット: ") + juce::String(targetLufs, 1) + " LUFS\n"
-                        + tr(u8"クリップゲイン: ") + fmt2(oldGainDb) + " dB → "
-                        + fmt2(newGainDb) + " dB ("
-                        + fmt2(adjustmentDb) + " dB)\n\n"
-                        + tr(u8"適用しますか?");
-
-                    juce::Component::SafePointer<TimelineView> safe(this);
-                    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                        .withIconType(juce::MessageBoxIconType::QuestionIcon)
-                        .withTitle(tr(u8"ラウドネス調整"))
-                        .withMessage(msg)
-                        .withButton(tr(u8"適用"), 1)
-                        .withButton(tr(u8"キャンセル"), 0),
-                        [safe, rcRef, newGain](int r)
-                        {
-                            if (r != 1) return;
-                            auto* tv = safe.getComponent();
-                            if (!tv || ! tv->clipStillExists(rcRef.clip)) return;
-                            tv->editClips({ rcRef.clip }, [newGain](AudioClip& c) { c.setGain(newGain); });
-                        });
-                }
-                return;
-            }
-            if (result == 520)
-            {
-                if (rcRef.valid() && rcRef.track && rcRef.clip)
-                    applyClipStretch(rcRef.track, rcRef.clip, 1.0, /*anchorEnd*/ false);
-                return;
-            }
-            // キー変更: ID 500..512 (= -6..+6 半音, 506 = 0)
-            if (result >= 500 && result <= 512)
-            {
-                const int semis = result - 500 - 6;
-                if (!rcRef.valid() || !rcRef.track || !rcRef.clip) return;
-                auto* clip = rcRef.clip;
-                auto srcFile = clip->getFile();
-
-                // 伸縮済みクリップは倍率を保ったまま、元ファイルからキー変更と合成して作り直す
-                // (伸縮結果にさらにキー変更を掛けると劣化が重なるため)
-                if (clip->getStretch().isActive())
-                {
-                    if (juce::roundToInt(clip->getStretch().semitones) != semis)
-                        applyClipStretch(rcRef.track, clip, clip->getStretch().ratio,
-                                         /*anchorEnd*/ false, (double) semis);
-                    return;
-                }
-
-                // xxx_pitch±N なら元の xxx に戻して変換する (元が無ければ今のファイルを元とみなす)
-                double currentShift = 0.0;
-                const juce::File origFile = findPitchOriginal(srcFile, currentShift);
-
-                // semis == 0 (元の音程に戻す) の場合は元ファイルへ差し替えるだけ
-                if (semis == 0)
-                {
-                    if (origFile == clip->getFile()) return;  // 既に元の状態
-                    if (!origFile.existsAsFile())
-                    {
-                        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                            .withIconType(juce::MessageBoxIconType::WarningIcon)
-                            .withTitle(tr(u8"キー変更"))
-                            .withMessage(tr(u8"元の音程のファイルが見つかりませんでした。"))
-                            .withButton("OK", 0), nullptr);
-                        return;
-                    }
-                    setClipFileUndoable(clip, origFile);
-                    return;
-                }
-
-                // 変換目標ファイル名 = <元ステム>_pitch<符号><量>.wav
-                srcFile = origFile;
-                const juce::String suffix = (semis > 0 ? juce::String("+") : juce::String()) + juce::String(semis);
-                auto outFile = srcFile.getParentDirectory().getChildFile(
-                    srcFile.getFileNameWithoutExtension() + "_pitch" + suffix + ".wav");
-
-                // 既存キャッシュがあれば即時切り替え
-                if (outFile.existsAsFile())
-                {
-                    setClipFileUndoable(clip, outFile);
-                    return;
-                }
-
-                // ── プログレスウィンドウ付きで変換 ──
-                class PitchJob : public juce::ThreadWithProgressWindow
-                {
-                public:
-                    PitchJob(const juce::File& in, const juce::File& out,
-                             juce::AudioFormatManager& fmt, double sem)
-                        : juce::ThreadWithProgressWindow(
-                            /*title*/ makeTitle(sem),
-                            /*hasProgressBar*/ true,
-                            /*hasCancelButton*/ true,
-                            /*timeOut*/ -1),   // 途中で強制終了しない (書き出しと同じ)
-                          inFile(in), outFile(out), formatManager(fmt), semitones(sem) {}
-
-                    static juce::String makeTitle(double sem)
-                    {
-                        const juce::String semStr = (sem > 0 ? juce::String("+") : juce::String())
-                                                  + juce::String((int) sem);
-                        return tr(u8"キーを ")
-                             + semStr
-                             + tr(u8" へ変換中...");
-                    }
-
-                    void run() override
-                    {
-                        ok = PitchEngine::processFile(inFile, outFile, formatManager,
-                                                      semitones, 32,
-                            [this](double p) { setProgress(p); return ! threadShouldExit(); });
-                    }
-                    bool ok { false };
-                private:
-                    juce::File inFile, outFile;
-                    juce::AudioFormatManager& formatManager;
-                    double semitones;
-                };
-
-                auto job = std::make_unique<PitchJob>(
-                    srcFile, outFile, rcRef.track->getFormatManager(), (double) semis);
-                const ModalTaskGuard busy;
-                if (! job->runThread()) return;   // キャンセル: 元の音のまま (書きかけのファイルは残らない)
-                if (! job->ok)
-                {
-                    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                        .withIconType(juce::MessageBoxIconType::WarningIcon)
-                        .withTitle(tr(u8"キー変更"))
-                        .withMessage(tr(u8"ピッチシフト処理に失敗しました。"))
-                        .withButton("OK", 0), nullptr);
-                    return;
-                }
-                setClipFileUndoable(clip, outFile);
-                return;
-            }
-            // (「このテイクを使う」は ID 321 で上の方で処理済み。以前ここに ID 320 の
-            //  ハンドラがあったが、320 は「クロスフェードを描く」と衝突して到達不能だった)
-            if (result == 400)
-            {
-                deleteSelectedClips();
-                return;
-            }
+            std::vector<AudioClip*> clips;
+            for (auto& r : selectedClips()) clips.push_back(r.clip);
+            if (clips.empty()) if (auto* c = findClipByUid(uid)) clips.push_back(c);
+            editClips(clips, [colour](AudioClip& c) { c.setColour(colour); });
         });
+    });
+    m.separator();
+    m.add(tr(u8"クリップ結合 (Consolidate)"), [this] { consolidateSelectedClips(); }, selectedClips().size() >= 2);
+    if (hasJointInSelectionRange())
+        m.add(tr(u8"クロスフェードを描く"), [this] { applyCrossfadeToSelection(FadeOpMode::CrossfadeOnly); });
+    m.add(tr(u8"無音区間をカット..."), forClip(clip, [this](const ClipRef& r) { showStripSilenceDialog(r); }));
+    m.add(tr(u8"テンポを検出"),        forClip(clip, [this](const ClipRef& r) { detectClipTempo(r); }));
+    m.add(tr(u8"ラウドネスを ") + juce::String(appSettings.loudnessTargetLufs, 1) + tr(u8" LUFS に合わせる"),
+          forClip(clip, [this](const ClipRef& r) { matchClipLoudness(r); }));
+    addKeyItems(m, clip);
+    m.separator();
+    addAraItems(m, ref);
+    m.separator();
+    m.add(tr(u8"削除"), forClip(clip, [this](const ClipRef&) { deleteSelectedClips(); }));
+    m.show(*this, juce::PopupMenu::Options());
 }
 
-// ── ARA メニュー (600: エディタ / 601: バイパス / 602: レンダー / 603: 解除 / 610+: 適用するプラグイン) ──
-// 対象は選択中の全クリップ (無ければ右クリックしたクリップ)。適用/バイパス/解除は Undo に積まない。
-void TimelineView::handleAraMenuResult(const ClipRef& rcRef, int result,
-                                       const std::vector<std::pair<juce::String, juce::String>>& choices)
+// キー変更 (-6 〜 +6 半音)。今のキーに印を付け、変換済みのファイルがあるもの (すぐ切り替わる) に ★ を付ける
+void TimelineView::addKeyItems(ActionMenu& m, const AudioClip& clip)
 {
-    if (result == 600)
-    {
-        if (onOpenAraEditor) onOpenAraEditor(rcRef.track, rcRef.clip);
-        return;
-    }
+    // ARA を使っているクリップではファイルを差し替えない (差し替えると ARA の修正が外れる)
+    const bool allowed   = ! clip.getAra().isActive();
+    const bool stretched = clip.getStretch().isActive();
+    const auto origin    = KeyChange::originOf(clip.getFile());
+    const int  now       = stretched ? juce::roundToInt(clip.getStretch().semitones) : origin.semitones;
 
-    // メニューを開いた後に再生が始まった場合も変更しない
-    if (isTransportRunning && isTransportRunning()) return;
-
-    std::vector<ClipRef> targets;
-    if (isClipInSelection(rcRef.clip))
+    m.sub(tr(u8"キーを変更..."), [&](ActionMenu& keys)
     {
-        targets = selectedClips();
-    }
-    if (targets.empty()) targets.push_back(rcRef);
-
-    if (result == 602)
-    {
-        renderAraClips(targets);
-        return;
-    }
-
-    juce::String applyId;
-    if (result >= 610)
-    {
-        const int idx = result - 610;
-        if (idx < 0 || idx >= (int) choices.size()) return;
-        applyId = choices[(size_t) idx].first;
-    }
-    const bool newBypass = ! rcRef.clip->getAra().bypass;
-
-    // 1 トラックで使える ARA プラグインは 1 種類 (内部インスタンスがトラックに 1 つのため)
-    auto trackHasOtherAra = [&](Track* t, const juce::String& pid)
-    {
-        for (int li = 0; li < t->getLaneCount(); ++li)
-            for (auto& c : t->getLane(li)->clips)
-                if (c->getAra().isActive() && c->getAra().pluginId != pid)
-                    return true;
-        return false;
-    };
-
-    bool changed = false, skippedOther = false;
-    ClipRef appliedRef;   // 適用したクリップ (右クリックしたものを優先) → 適用後に編集画面を開く
-    for (auto& r : targets)
-    {
-        if (! clipStillExists(r.clip)) continue;
-        auto ara = r.clip->getAra();
-        if (result >= 610)
+        for (int semitones = -6; semitones <= 6; ++semitones)
         {
-            // 複数選択にテイクレーンのクリップが混ざっていても、再生するレーンのものだけに適用
-            if (r.track == nullptr || r.lane != r.track->getLane(r.track->getPlayLaneIndex())) continue;
-            if (trackHasOtherAra(r.track, applyId)) { skippedOther = true; continue; }
-            ara.pluginId = applyId;
-            ara.bypass = false;
+            auto label = semitones == 0 ? tr(u8"0 (元の音程)") : KeyChange::signedText(semitones) + tr(u8" 半音");
+            // 伸縮したクリップは毎回作り直すので ★ は付かない
+            if (semitones != 0 && ! stretched && KeyChange::fileFor(origin.file, semitones).existsAsFile())
+                label += juce::String::fromUTF8(u8"  ★");
+            keys.add(label, forClip(clip, [this, semitones](const ClipRef& r) { changeClipKey(r, semitones); }),
+                     true, semitones == now);
+            if (semitones == 0) keys.separator();
         }
-        else if (result == 601)
-        {
-            if (! ara.isActive()) continue;
-            ara.bypass = newBypass;
-        }
-        else if (result == 603)
-        {
-            ara = {};
-        }
-        if (ara == r.clip->getAra()) continue;
-
-        r.clip->setAra(ara);
-        changed = true;
-        if (result >= 610 && (! appliedRef.valid() || r.clip == rcRef.clip))
-            appliedRef = r;
-    }
-
-    // 適用/バイパス/解除は Undo に積まない (ARA は Undo の対象外: 元に戻すで ARA が外れて
-    // プラグイン側の編集が消えたように見えるのを防ぐ・ユーザー決定 2026-12)。
-    // 解除しても同じトラック/ファイルに掛け直せばプラグイン側の編集は戻る
-    if (changed && editChangeCb) editChangeCb();
-    repaint();
-
-    // プラグインを選んだらそのまま編集画面を開く (ダブルクリックしなくても読み込みが始まる)
-    if (appliedRef.valid() && onOpenAraEditor)
-        onOpenAraEditor(appliedRef.track, appliedRef.clip);
-
-    if (skippedOther)
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::InfoIcon)
-            .withTitle("ARA")
-            .withMessage(tr(u8"1 つのトラックで使える ARA プラグインは 1 種類です。別のプラグインを使うクリップは別のトラックに置いてください。"))
-            .withButton("OK", 0), nullptr);
-}
-
-// ── ARA レンダー: 修正した音を新しい WAV に書き出してクリップを差し替え、ARA を外す ──
-// 位置・長さ・フェード・ゲインはそのまま。新しいファイルはクリップの範囲ちょうどなので fileOffset は 0。
-// 全クリップで 1 つの Undo (戻すと ARA 適用中に戻る)。
-void TimelineView::renderAraClips(const std::vector<ClipRef>& targets)
-{
-    if (renderAraClip == nullptr) return;
-    // 書き出している間は画面が動き、クリップが作り直されることがある。全部書き出してから差し替える
-    std::map<AudioClip*, juce::File> rendered;
-    juce::String firstError;
-    int failed = 0;
-    for (auto& r : targets)
-    {
-        if (! clipStillExists(r.clip) || ! r.clip->getAra().isRendered()) continue;
-        juce::String error;
-        if (const auto f = renderAraClip(r.track, r.clip, error); f != juce::File()) rendered[r.clip] = f;
-        else if (++failed == 1) firstError = error;
-    }
-    std::vector<AudioClip*> clips;
-    for (auto& [clip, file] : rendered) if (clipStillExists(clip)) clips.push_back(clip);
-    editClips(clips, [&](AudioClip& c)
-    {
-        c.replaceFile(rendered[&c]);
-        c.setFileOffset(0.0);
-        c.setStretch({});
-        c.setAra({});
-    }, "ARA render");
-
-    if (failed > 0)
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle("ARA")
-            .withMessage(tr(u8"レンダーできなかったクリップがあります。") + "\n" + firstError)
-            .withButton("OK", 0), nullptr);
+    }, allowed);
+    if (stretched)
+        m.add(tr(u8"元の長さに戻す (100%)"),
+              forClip(clip, [this](const ClipRef& r) { applyClipStretch(r.track, r.clip, 1.0, /*anchorEnd*/ false); }), allowed);
 }

@@ -265,9 +265,9 @@ struct Session
                 Track* t = nullptr; auto* c = anyClip(t);
                 if (c == nullptr || app.playing()) return {};
                 const double ratio = chance(0.3) ? 1.0 : rnd(0.5, 2.0); const bool end = chance(0.5);
-                const double semis = chance(0.5) ? std::numeric_limits<double>::quiet_NaN() : (double) (r.nextInt(7) - 3);
+                const auto semis = chance(0.5) ? std::optional<int>() : std::optional<int>(r.nextInt(7) - 3);
                 tv().applyClipStretch(t, c, ratio, end, semis);
-                return "stretch x" + juce::String(ratio, 4) + " key " + juce::String(semis);
+                return "stretch x" + juce::String(ratio, 4) + " key " + juce::String(semis.value_or(99));
             }
             case 48: case 49:   // 無音カット (画面の「適用」と同じ手順)
             {

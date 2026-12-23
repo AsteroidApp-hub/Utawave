@@ -100,6 +100,14 @@ void crossfade(AudioClip& left, AudioClip& right, double shortest, bool atZeroCr
 }
 }
 
+bool TimelineView::hasJointInSelectionRange() const
+{
+    if (! hasSelectionRange()) return false;
+    std::vector<FadeJob> joints;
+    for (auto& [track, lane] : getSelectionTargetLanes()) findJointsInRange(*lane, loopStartTV, loopEndTV, joints);
+    return ! joints.empty();
+}
+
 void TimelineView::applyCrossfadeToSelection(FadeOpMode mode)
 {
     const double from = loopStartTV, to = loopEndTV;
