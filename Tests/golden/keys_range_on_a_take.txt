@@ -1,0 +1,119 @@
+# What each key does here. Regenerate: UTAWAVE_UPDATE_GOLDEN=1 UTAWAVE_TEST_FILTER="every key" UtawaveFlowTests
+B: position
+F: nothing
+L: nothing
+N: position
+P: loop, unsaved
+R: asks 録音の準備
+S: nothing
+X: nothing
+0: position
+[: height, unsaved
+]: height, unsaved
+;: nothing
++: nothing
+-: nothing
+Space: play
+Return: position
+Delete: song, unsaved
+Backspace: song, unsaved
+Up: nothing
+Down: track
+Home: position
+Num0: position
+Num2: track
+Num8: nothing
+Num+: nothing
+Num-: nothing
+Shift+B: position
+Shift+F: view
+Shift+I: arm, unsaved
+Shift+M: song, unsaved
+Shift+N: position
+Shift+R: arm, unsaved
+Shift+S: song, unsaved
+Shift+T: height, range
+Shift+0: grid, unsaved
+Shift+1: grid, unsaved
+Shift+2: grid, unsaved
+Shift+3: nothing
+Shift+4: grid, unsaved
+Shift+5: grid, unsaved
+Shift+6: grid, unsaved
+Shift+7: grid, unsaved
+Shift+8: grid, unsaved
+Shift+9: grid, unsaved
+Shift+;: nothing
+Shift++: nothing
+Shift+-: nothing
+Shift+!: grid, unsaved
+Shift+": grid, unsaved
+Shift+#: nothing
+Shift+$: grid, unsaved
+Shift+%: grid, unsaved
+Shift+&: grid, unsaved
+Shift+': grid, unsaved
+Shift+(: grid, unsaved
+Shift+): grid, unsaved
+Shift+*: grid, unsaved
+Shift+^: grid, unsaved
+Shift+@: grid, unsaved
+Shift+Return: range
+Shift+Up: song, unsaved
+Shift+Num+: nothing
+Shift+Num-: nothing
+Cmd+A: track, selection
+Cmd+C: nothing
+Cmd+D: nothing
+Cmd+E: window 書き出し
+Cmd+S: nothing
+Cmd+V: song, unsaved
+Cmd+X: song, unsaved
+Cmd+Y: nothing
+Cmd+Z: nothing
+Cmd+,: window 環境設定
+Cmd+/: window ショートカット一覧
+Cmd+?: window ショートカット一覧
+Cmd+Shift+E: window 書き出し
+Cmd+Shift+F: view
+Cmd+Shift+M: song, unsaved
+Cmd+Shift+R: nothing
+Cmd+Shift+T: height, range
+Cmd+Shift+Z: nothing
+Cmd+Shift+,: window 環境設定
+Cmd+Shift+/: window ショートカット一覧
+Cmd+Shift+?: window ショートカット一覧
+Cmd+Shift+Up: song, unsaved
+Alt+C: click
+Alt+Up: range
+Alt+Down: range
+Alt+Shift+F: view
+Alt+Shift+I: arm, unsaved
+Alt+Shift+M: song, unsaved
+Alt+Shift+R: arm, unsaved
+Alt+Shift+S: song, unsaved
+Alt+Shift+T: height, range
+Alt+Shift+Return: range
+Alt+Shift+Up: song, unsaved
+Cmd+Alt+A: track, selection
+Cmd+Alt+C: nothing
+Cmd+Alt+D: nothing
+Cmd+Alt+E: window 書き出し
+Cmd+Alt+S: nothing
+Cmd+Alt+V: song, unsaved
+Cmd+Alt+X: song, unsaved
+Cmd+Alt+Y: nothing
+Cmd+Alt+Z: nothing
+Cmd+Alt+,: window 環境設定
+Cmd+Alt+/: window ショートカット一覧
+Cmd+Alt+?: window ショートカット一覧
+Cmd+Alt+Shift+E: window 書き出し
+Cmd+Alt+Shift+F: view
+Cmd+Alt+Shift+M: song, unsaved
+Cmd+Alt+Shift+R: nothing
+Cmd+Alt+Shift+T: height, range
+Cmd+Alt+Shift+Z: nothing
+Cmd+Alt+Shift+,: window 環境設定
+Cmd+Alt+Shift+/: window ショートカット一覧
+Cmd+Alt+Shift+?: window ショートカット一覧
+Cmd+Alt+Shift+Up: song, unsaved

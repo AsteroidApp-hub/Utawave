@@ -135,6 +135,7 @@ target_sources(Utawave PRIVATE
     Source/Main.cpp
     Source/MainComponent.cpp
     Source/MainComponent_Commands.cpp
+    Source/MainComponent_Keys.cpp
     Source/MainComponent_Plugins.cpp
     Source/MainComponent_Project.cpp
     Source/MainComponent_Dialogs.cpp
@@ -640,6 +641,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/ContextMenuTests.cpp
         Tests/Flow/SmallWindowTests.cpp
         Tests/Flow/AudioFilesTests.cpp
+        Tests/Flow/KeyMatrixTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)

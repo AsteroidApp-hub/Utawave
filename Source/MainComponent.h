@@ -692,6 +692,22 @@ private:
     double      playPosition      { 0.0 };
     double      playStartPos      { 0.0 };
     int         selectedTrackIndex { -1 };
+    Track*      selectedTrack() { return trackManager.getTrack(selectedTrackIndex); }   // 無ければ nullptr
+
+    // ── キーボードショートカット (MainComponent_Keys.cpp)。自分のキーなら処理して true ──
+    struct PressedKey;
+    bool keyUndoRedo(const PressedKey&, bool dragging);
+    bool keyAllowedWhileDragging(const PressedKey&) const;
+    bool keyFilesAndWindows(const PressedKey&);
+    bool keyTransport(const PressedKey&);
+    bool keyRangeAndLoop(const PressedKey&);
+    bool keyClips(const PressedKey&);
+    bool keyTakes(const PressedKey&);
+    bool keySelectedTrack(const PressedKey&);
+    bool keyMovePlayhead(const PressedKey&);
+    bool keyGridAndView(const PressedKey&);
+    void selectNextVisibleTrack(int dir);
+    bool toggleSelectedTrackHeight(int extreme);
     AppSettings appSettings;
     // アプリ全体設定 (プロジェクト非依存)。MIDI 書き出しメニューの表示可否などを保持
     AppPreferences appPrefs { AppPreferences::load() };
