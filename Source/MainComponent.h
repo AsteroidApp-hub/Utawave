@@ -107,7 +107,6 @@ private:
 
     void timerCallback() override;
 
-    void addTrack();
     void addMidiTrack();   // 空の MIDI トラックを作成 (ハモリ/ガイド打ち込み用)
     void addFolderTrack(); // フォルダトラック (グループバス) を作成 (環境設定で有効化)
     // 右クリック「フォルダへ移動 (folderIdx) / フォルダから出す (-1)」(FolderAssignAction で Undo 可)。

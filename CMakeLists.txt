@@ -202,6 +202,7 @@ target_sources(Utawave PRIVATE
     Source/UI/Toolbar.cpp
     Source/UI/TapTempoDialog.cpp
     Source/UI/TrackHeaderPanel.cpp
+    Source/UI/TrackHeaderPanel_Reorder.cpp
     Source/UI/InsertRack.cpp
     Source/UI/TrackHeaderView.cpp
     Source/UI/TrackHeaderView_Draw.cpp
@@ -607,6 +608,7 @@ if(UTAWAVE_BUILD_TESTS)
         ${UTAWAVE_TIMELINE_SOURCES}
         Tests/TrackHeaderTests.cpp
         Source/UI/TrackHeaderPanel.cpp
+        Source/UI/TrackHeaderPanel_Reorder.cpp
         Source/UI/InsertRack.cpp
         Source/UI/TrackHeaderView.cpp
         Source/UI/TrackHeaderView_Draw.cpp

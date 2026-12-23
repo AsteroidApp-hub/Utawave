@@ -237,7 +237,6 @@ void MainComponent::connectTrackHeader()
 {
     trackManager.onChanged = [this] { refreshTracks(); };
 
-    trackHeaderPanel.onAddTrack            = [this] { addTrack(); markProjectDirty(); };
     trackHeaderPanel.onAddTrackWithMode    = [this](bool stereo, bool appendAtBottom) {
         const int insertAfter = appendAtBottom ? -1 : newTrackInsertAfter();
         pushTrackAddUndo(trackManager.addTrack({}, stereo, insertAfter));

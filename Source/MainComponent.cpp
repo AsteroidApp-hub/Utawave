@@ -344,12 +344,6 @@ int MainComponent::newTrackInsertAfter() const
     return *std::max_element(sel.begin(), sel.end());  // 選択の最下段の直後へ
 }
 
-void MainComponent::addTrack()
-{
-    pushTrackAddUndo(trackManager.addTrack({}, /*stereo=*/false, newTrackInsertAfter()));
-    markProjectDirty();
-}
-
 void MainComponent::syncInputMonitorStateToEngine()
 {
     bool  anyMonitoring = false;
