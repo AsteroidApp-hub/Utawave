@@ -38,7 +38,6 @@ public:
         testKeysAndBoxes();
         testHover();
         testPainting();
-        testWithoutSharedUndo();
     }
 
 private:
@@ -663,18 +662,6 @@ private:
         for (auto size : { juce::Point<int> { 60, 60 }, { 200, 150 }, { 1, 1 }, { 2600, 1400 } }) { s.ed->setSize(size.x, size.y); if (size.x > 1) s.picture(); }
         s.ed->setSize(1400, 560);
         for (double z : { 20.0, 4000.0 }) { ROLL_GET(*s.ed, pixelsPerSec) = z; s.picture(); }
-    }
-
-    void testWithoutSharedUndo()
-    {
-        beginTest("an editor on its own keeps its own undo");
-        Song s; s.ed->setUndoManager(nullptr);
-        const auto before = s.notes();
-        s.key('Z', kCmd); s.key('Y', kCmd); expect(s.notes() == before, "nothing to undo yet");
-        s.click(s.middle(s.note(62))); s.key(juce::KeyPress::deleteKey); s.settle();
-        const auto after = s.notes(); expectEquals((int) after.size(), (int) before.size() - 1);
-        s.key('Z', kCmd); expect(s.notes() == before);
-        s.key('Z', kCmd | kShift); expect(s.notes() == after);
     }
 };
 

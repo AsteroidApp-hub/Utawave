@@ -8,6 +8,7 @@
 
 #include "MainComponent.h"
 #include "Localisation.h"
+#include "UI/GridKeys.h"
 
 // 押されたキー。文字のキーは大文字・小文字を区別しない (Shift / CapsLock で変わるため)
 struct MainComponent::PressedKey
@@ -371,36 +372,12 @@ bool MainComponent::keyMovePlayhead(const PressedKey& k)
         || k.code == juce::KeyPress::numberPadAdd || k.code == juce::KeyPress::numberPadSubtract;
 }
 
-// Shift+数字キーの数字 (0〜9)。数字でなければ -1。
-// Windows は WM_CHAR から Shift で変換された記号 (!"#$%&'() 等) が来るので、
-// JIS / US 両配列の Shift+数字 → 元の数字 を逆引きする。
-static int digitOfShiftedKey(int code)
-{
-    if (code >= '0' && code <= '9') return code - '0';   // macOS / JIS Windows はここで拾える (0 含む)
-    switch (code)
-    {
-        case '!':  return 1;   // JIS=US
-        case '"':  return 2;   // JIS
-        case '@':  return 2;   // US
-        case '#':  return 3;
-        case '$':  return 4;
-        case '%':  return 5;
-        case '&':  return 6;   // JIS (US は Shift+7 だが優先度低)
-        case '^':  return 6;   // US
-        case '\'': return 7;   // JIS
-        case '(':  return 8;   // JIS (US は Shift+9 だが優先度低)
-        case '*':  return 8;   // US
-        case ')':  return 9;   // JIS (US は Shift+0 だが優先度低)
-        default:   return -1;
-    }
-}
-
 // GRID の切り替えと全体表示
 bool MainComponent::keyGridAndView(const PressedKey& k)
 {
     if (! k.shift) return false;
     // Shift+0〜9: グリッド (Snap) モードを切替 (0=Off, 1=1/1, 2=1/2, ..., 9=1/16 三連)
-    if (const int digit = digitOfShiftedKey(k.code); digit >= 0 && ! k.cmd && ! k.alt && ! k.ctrl)
+    if (const int digit = GridKeys::digitOfShiftedKey(k.code); digit >= 0 && ! k.cmd && ! k.alt && ! k.ctrl)
     {
         if (toolbar.onSnapModeSelected) toolbar.onSnapModeSelected(digit);
         return true;

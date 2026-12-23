@@ -222,6 +222,10 @@ target_sources(Utawave PRIVATE
     Source/UI/TimelineView_Stretch.cpp
     Source/UI/MasterPanel.cpp
     Source/UI/PianoRollEditor.cpp
+    Source/UI/PianoRollEditor_Mouse.cpp
+    Source/UI/PianoRollEditor_Edit.cpp
+    Source/UI/PianoRollEditor_Lane.cpp
+    Source/UI/PianoRollEditor_Draw.cpp
     Source/UI/PreferencesView.cpp
     Source/UI/BuiltInEffectEditor.cpp
     Source/UI/ModernEffectEditor.cpp
@@ -449,6 +453,10 @@ if(UTAWAVE_BUILD_TESTS)
     # テスト/ファザーが共通でリンクする本体コード (GUI 非依存の部分 + テストで駆動する一部 UI)
     set(UTAWAVE_HEADLESS_SOURCES
         Source/UI/PianoRollEditor.cpp
+        Source/UI/PianoRollEditor_Mouse.cpp
+        Source/UI/PianoRollEditor_Edit.cpp
+        Source/UI/PianoRollEditor_Lane.cpp
+        Source/UI/PianoRollEditor_Draw.cpp
         Source/Audio/AudioFileImporter.cpp
         Source/Audio/FileStreamVoice.cpp
         Source/Audio/AudioWorkerPool.cpp

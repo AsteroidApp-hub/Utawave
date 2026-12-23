@@ -7,21 +7,13 @@
 #include "../AppSettings.h"
 #include "GridSnapMath.h"
 
-// MIDI クリップ用ピアノロール エディタ
-// 標準的な機能:
-//   - ノートの追加 (空エリアダブルクリック / ペンモード中はクリック+ドラッグ・D でトグル) /
-//     削除 (Delete) / 移動 (ドラッグ) / リサイズ (端ドラッグ) / 分割 (Option+クリック)
-//   - 追従 (自動ページング) は F でトグル (ボタンと同一経路)
-//   - ステップ入力は I でトグル (MIDI キーボードでカーソル位置へ順にノートを置く。
-//     長さは STEP コンボ = GRID と同じ音価から選択・←/→ でカーソル移動 = 休符送り。
-//     S は macOS の GlobalKeyMonitor が「停止」として消費するため使えない)
-//   - L でレガート (選択ノートを次のノートの開始位置まで伸ばす)
-//   - Q でクォンタイズ (選択ノート / 未選択なら全ノートの開始を GRID の最寄りへスナップ)
-//   - 範囲選択 (空エリアドラッグ) / Shift / Cmd で複数選択
-//   - Cmd+C / Cmd+V / Cmd+X コピー・ペースト・カット
-//   - Cmd+A 全選択
-//   - Cmd+Z / Cmd+Shift+Z Undo / Redo (内部 UndoManager)
-//   - 下部に Velocity バー (ドラッグで個別調整)
+// MIDI クリップを編集する画面 (ピアノロール)。操作の一覧はショートカット一覧とヘルプを参照。
+// 実装は役目ごとに 5 つのファイルに分けてある:
+//   PianoRollEditor.cpp        組み立て / 位置と時刻の換算 / クリップとの読み書き / 追従 / ステップ入力
+//   PianoRollEditor_Mouse.cpp  押す・動かす・離す・ホイール
+//   PianoRollEditor_Edit.cpp   キー / ノートへの命令 / 元に戻す
+//   PianoRollEditor_Lane.cpp   下の欄 (強さ・ピッチベンド・コントロールチェンジ)
+//   PianoRollEditor_Draw.cpp   描画
 class PianoRollEditor : public juce::Component,
                         public juce::ScrollBar::Listener
 {
@@ -91,8 +83,7 @@ public:
     // 編集後、MidiClip の MidiMessageSequence へ反映するコールバック
     std::function<void()> onChanged;
 
-    // メイン UndoManager との統合 (set すれば Cmd+Z/Cmd+Shift+Z が main 側で動く)。
-    // nullptr のままなら従来通り内部スタックを使用 (後方互換)。
+    // メイン画面と共通の Undo の履歴。渡すまでは Undo できない
     void setUndoManager(juce::UndoManager* um) { externalUndoManager = um; }
 
     // undo/redo で MidiClip が書き換わったときに、現在開いている
@@ -163,9 +154,9 @@ public:
 private:
     struct Note
     {
-        int   pitch    { 60 };
-        float velocity { 0.8f };
-        double startSec { 0.0 };
+        int    pitch    { 60 };
+        float  velocity { 0.8f };
+        double startSec { 0.0 };        // 時刻はすべてクリップの先頭からの秒
         double durationSec { 0.25 };
         bool operator==(const Note& o) const
         {
@@ -175,280 +166,264 @@ private:
                 && std::abs(durationSec - o.durationSec) < 1e-9;
         }
     };
+    static constexpr double kMinNoteSec  { 0.01 };
+    static constexpr float  kMinVelocity { 0.01f };
+    static constexpr int    minPitch = 0, maxPitch = 127;
 
-    // ─ 座標変換 ─
-    int     pitchToY(int pitch) const;
-    int     yToPitch(int y) const;
-    int     timeToX(double secs) const;
-    double  xToTime(int x) const;
+    MidiClip&         clip;
+    AppSettings       timing;     // テンポと拍子だけを使う (setTiming)
+    std::vector<Note> notes;
+    std::set<int>     selected;   // notes の番号
+    std::vector<juce::MidiMessage> ctrlMsgs;         // ノート以外のイベント (時刻順)
+    // クリップの端を縮めて隠れたノート (頭が範囲の外 = 鳴らない) の on/off。編集の対象にせず、そのまま書き戻す
+    // (全選択して動かすと、範囲の中へ入って鳴り出すため)
+    std::vector<juce::MidiMessage> hiddenNoteMsgs;
 
-    // ─ ヒットテスト ─
+    void   rebuildNotesFromClip();
+    void   writeNotesToClip();
+    double clipEndSec() const;    // クリップの長さ (決まっていなければ、とても大きい値)
+
+    // ── 組み立て ──
+    void buildGridBox();
+    void buildFollowAndPen();
+    void buildStepInput();
+    void buildLaneButton();
+    void showInitialPlace(double timeSec);
+
+    // ── 画面の位置 ──
+    // 上から ボタンの段 / 小節番号の段 / ノートの面 (左に鍵盤) / 下の欄 (左に見出し) / 横スクロールバー
+    enum class Zone { Toolbar, Ruler, LaneEdge, Keyboard, LaneHeader, Lane, Corner, Grid };
+    Zone   zoneAt(juce::Point<int> p) const;
+    bool   inGrid(juce::Point<int> p) const;
+    int    topH() const       { return toolbarH + rulerH; }
+    int    laneTop() const    { return getHeight() - velocityH; }
+    int    laneBottom() const { return getHeight() - kScrollBarH; }
+    int    pitchToY(int pitch) const;
+    int    yToPitch(int y) const;
+    int    timeToX(double secs) const;
+    double xToTime(int x) const;
+    double pixelsToSecs(int dx) const { return dx / juce::jmax(1e-9, pixelsPerSec); }
+
+    static constexpr int kScrollBarH = 12;
+    int    toolbarH     { 26 };
+    int    rulerH       { 22 };
+    int    keyboardW    { 48 };
+    double pixelsPerSec { 200.0 };
+    int    pitchHeight  { 14 };
+    int    scrollX      { 0 };
+    int    scrollY      { 0 };
+    juce::Point<double> wheelRest;       // ホイールの 1 ピクセル未満の残り
+    bool   zoomTime(double newPixelsPerSec, double keepTime, int x);
+    void   zoomPitch(int newPitchHeight, int y);
+    juce::ScrollBar hScrollBar { false };
+    double contentSeconds() const;       // 横スクロールで動ける長さ
+    int    maxScrollX() const;
+    void   updateScrollBarRange();
+
+    // ── グリッド ──
+    // 線はタイムラインの小節線に合わせる (クリップの位置とテンポ・拍子の変化を含む)
+    SnapMode       snapMode { SnapMode::Sixteenth };
+    juce::ComboBox snapBox;
+    bool   gridOn() const { return snapMode != SnapMode::Off; }
+    double snapTimeSecs(double secs) const;              // 最寄りのグリッド線 (Off ならそのまま)
+    double nextGridLine(double secs) const;              // secs より後の最初のグリッド線
+    double beatsBetween(double a, double b) const;
+    double moveByBeats(double secs, double beats) const; // 拍で進める / 戻す
+    double stepBeats(SnapMode mode, double secs) const;  // 音価の拍数 (1/1 は secs のある小節の長さ)
+    void   drawGridLines(const std::function<void(int x, GridSnapMath::Line, int bar1)>& draw) const;
+
+    // ── マウス ──
     enum class HitKind { None, NoteBody, NoteLeftEdge, NoteRightEdge };
     struct HitResult { int noteIdx { -1 }; HitKind kind { HitKind::None }; };
+    enum class DragMode { None, MoveNotes, ResizeLeft, ResizeRight, RubberBand, AdjustVelocity,
+                          CreateNote, ResizeVelocityArea, DrawCtrl, SelectCtrlRange, RulerDrag,
+                          AuditionKey, VelocityRamp, MoveCtrlPoint };
+    static constexpr int kNoteDragStartPx = 3;   // これ未満の動きはクリックの手ぶれとみなす
+    DragMode         dragMode { DragMode::None };
+    juce::Point<int> dragStart;
+    bool             dragMoved { false };        // 押してから手ぶれ以上に動いたか
     HitResult hitTestNote(juce::Point<int> p) const;
-    bool      inGrid(juce::Point<int> p) const;   // ノートを置く領域か (鍵盤・ルーラー・下のレーンを除く)
-    int       hitTestVelocityBar(juce::Point<int> p) const;  // noteIdx, -1 = none
+    void updateHoverCursor(juce::Point<int> pos, const juce::ModifierKeys& mods);
 
-    // ─ シーケンス変換 ─
-    void rebuildNotesFromClip();
-    void writeNotesToClip();
+    void openMenuAt(juce::Point<int> pos);
+    void pressRuler(int x);
+    void pressKeyboard(int y);
+    void pressLane(const juce::MouseEvent& e);
+    void pressGrid(const juce::MouseEvent& e);
+    void pressNote(HitResult hit, const juce::ModifierKeys& mods);
+    void beginVelocityDrag(int noteIdx, bool fromGrid, juce::Point<int> pos);
+    void beginVelocityRamp(juce::Point<int> pos);
 
-    // ─ 編集操作 ─
-    int  createNoteAt(juce::Point<int> pos);        // 新規ノート作成 (index / -1)。undo snapshot 込み
-    void splitNoteAt(int noteIdx, double rawSecs);  // Option+クリックのノート分割 (クリック位置ちょうど)
-    void deleteSelected();
+    bool dragLostItsNotes() const;
+    void dragNotes(int dx, int dy);
+    void dragNoteEdges(int dx);
+    void dragNewNote(juce::Point<int> pos);
+    void dragRubberBand(juce::Point<int> pos);
+    void dragVelocity(juce::Point<int> pos, int dy);
+    void dragVelocityRamp(juce::Point<int> pos);
+    void dragCtrlPoint(juce::Point<int> pos, const juce::ModifierKeys& mods);
+    void dragAudition(int y);
+    void dragRuler(int dx, int dy);
+    void dropCtrlPoint();
+
+    std::vector<Note>    dragOrigNotes;          // 動かす前の選んだノート (selected と同じ順)
+    juce::Rectangle<int> rubberBand;
+    std::set<int>        rubberBaseSelection;    // 範囲選択を始めた時の選択 (Shift で足す時)
+    int    createdNoteIdx  { -1 };               // ペンで作っている途中のノート
+    double createdStartSec { 0.0 };
+    int    velocityIdx     { -1 };               // 強さを変えている棒
+    std::vector<std::pair<int, float>> velDragOrig;   // (ノートの番号, もとの強さ)
+    bool   velDragFromGrid { false };            // ノートの面で掴んだ (動かした量だけ増減する)
+    double rampT0 { 0.0 }, rampT1 { 0.0 };       // 強さをまとめて付ける線
+    float  rampV0 { 0.0f }, rampV1 { 0.0f };
+    int    velResizeStartH { 80 };
+    int    auditionPitch   { -1 };               // 押している鍵
+    // 小節番号の段: クリック = シーク (離した時) / 縦ドラッグ = 横の拡大縮小
+    bool   rulerSeekArmed      { false };
+    bool   rulerZooming        { false };
+    double rulerZoomStartPps   { 200.0 };
+    double rulerZoomAnchorTime { 0.0 };
+    int    rulerZoomAnchorX    { 0 };
+
+    // ── キーとノートへの命令 ──
+    bool keyWithCommand(const juce::KeyPress& k);
+    bool keyArrow(const juce::KeyPress& k);
+    bool keyAlone(const juce::KeyPress& k);
+    std::vector<int> targetNotes() const;
+    void changeNotes(const std::function<void()>& change);
+    void eraseNotes(const std::set<int>& indices);
+    int  addSelectedNote(const Note& n);
+    void setNoteLength(Note& n, double secs) const;
+    void addCopies(const std::vector<Note>& copies);
+    void extendClipToFit(double noteEndSec);
+    void clampGroupMove(const std::vector<Note>& origs, double& dt, int& dPitch) const;
+    int  createNoteAt(juce::Point<int> pos);
+    void splitNoteAt(int noteIdx, double secs);
     void selectAll();
+    void deleteSelected();
     void copySelected();
     void cutSelected();
     void pasteAtPlayhead();
-    void extendClipToFit(double noteEndSec);
-    // notes[firstIdx..] (今足したノート) をクリップ範囲へ収める (はみ出しは短く・外は捨てる)
-    void fitNewNotesToClip(int firstIdx);
     void nudgeSelected(double secs, int semis);
-    void legatoSelected();  // L: 選択ノートを次のノートの開始位置まで伸ばす (レガート)
-    void quantizeSelected(); // Q: 選択ノート (未選択なら全ノート) の開始を GRID にスナップ
-    void showNoteContextMenu();  // ノート/選択の右クリックメニュー (終端クォンタイズ・重なり解消等)
-    // ノート名 ("C4" 等)。鍵盤ラベルと同じ表記 (オクターブ = pitch/12 - 1)
-    static juce::String noteNameFor(int pitch);
-    void snapshotForUndo();  // 状態を内部 Undo スタックへ保存
+    void legatoSelected();
+    void quantizeSelected();
+    void showNoteContextMenu();
+    double            defaultNoteDurSec { 0.25 };   // グリッドが Off の時に作るノートの長さ
+    std::vector<Note> clipboard;
+    double            clipboardMinStart { 0.0 };
 
-    // ─ 描画ヘルパー ─
-    void drawKeyboard(juce::Graphics&) const;
-    void drawGrid(juce::Graphics&) const;
-    void drawNotes(juce::Graphics&) const;
-    void drawVelocityArea(juce::Graphics&) const;
-    void drawCtrlLane(juce::Graphics&) const;      // Velocity 以外の下部レーン (CC / PB)
-    void drawValueReadout(juce::Graphics&) const;  // ドラッグ/ホバー中の数値表示
+    // ── 元に戻す ──
+    juce::UndoManager* externalUndoManager { nullptr };
+    std::function<void(MidiClip*)> externalReloadCallback;
+    std::function<void()>          externalUndoRedoCallback;
+    juce::MidiMessageSequence pendingBeforeSeq;      // 編集前の中身
+    double                    pendingBeforeDur { 0.0 };
+    bool                      pendingCommit { false };
+    bool                      gestureActive { false };   // ドラッグ中 (離すまで確定しない)
+    void snapshotForUndo();
+    void commitPendingUndoAction();
+    void undoOrRedo(bool redo);
 
-    // ── 下部レーン (Velocity / MIDI コントロール) ──────────────────────────
-    // Velocity 以外は MidiClip シーケンス内のイベント (ピッチベンド / CC) を直接編集する。
-    // ノート以外のイベントは ctrlMsgs に保持し、writeNotesToClip がノートと一緒に書き戻す
-    // (旧実装は書き戻しでノート以外を全て失っていた = SMF 由来の CC も編集で消えていた)。
+    // ── 下の欄 ──
     enum class CtrlLane { Velocity = 0, PitchBend, Modulation, Expression, Pan, Sustain };
-    CtrlLane        ctrlLane { CtrlLane::Velocity };
-    // レーン選択: 左ヘッダセル (鍵盤列と同じ幅) に収まる小型ボタン (短縮名 + ▾)。
-    // クリックで正式名称のポップアップから選ぶ (幅 44px に正式名称は入らないため)
-    juce::TextButton laneBtn;
-    void selectCtrlLane(CtrlLane lane);            // 切替の実処理 (ボタンラベル/選択解除/repaint)
+    CtrlLane         ctrlLane { CtrlLane::Velocity };
+    juce::TextButton laneBtn;                        // 欄の種類を選ぶ (短い名前。押すと正式な名前の一覧)
+    void selectCtrlLane(CtrlLane lane);
     void showLaneMenu();
-    static const char* laneShortName(CtrlLane lane);
-    void layoutLaneBox();                          // velocityH に追従して置き直す
-    // レーンの枠 (背景 / 左ヘッダセル / 目盛りラベル / 拍グリッド)。Velocity・コントロール共用
-    void drawLaneFrame(juce::Graphics&) const;
-    std::vector<juce::MidiMessage> ctrlMsgs;       // ノート以外の全イベント (時刻順・クリップ相対秒)
-    // クリップの端を縮めて隠れたノート (先頭が範囲外 = 鳴らない) の note-on/off。編集の対象にせず
-    // そのまま書き戻す (全選択して動かす/クオンタイズすると範囲内へ入って鳴り出すため)
-    std::vector<juce::MidiMessage> hiddenNoteMsgs;
+    void layoutLaneBox();
+    // 高さは境目のドラッグで変えられ、アプリ全体の設定として覚える
+    static constexpr int kVelMinH        { 40 };
+    static constexpr int kVelMaxH        { 400 };
+    static constexpr int kGridMinH       { 100 };    // ノートの面を最低これだけ残す
+    static constexpr int kVelResizeHitPx { 4 };
+    int  velocityH       { 80 };
+    int  wantedVelocityH { 80 };                     // 利用者が決めた高さ。窓が低い間は velocityH だけを縮める
+    void fitVelocityArea();
 
-    static bool msgMatchesLane(const juce::MidiMessage& m, CtrlLane lane);
-    juce::MidiMessage makeLaneMessage(CtrlLane lane, int value, double t) const;
-    juce::String laneName(CtrlLane lane) const;
-    static juce::String laneValueText(CtrlLane lane, int value);  // PB は ±表示 / Pan は L/C/R / Sustain は ON/OFF
-    int  laneValueFromY(int y, CtrlLane lane) const;   // レーン内 y → 値 (PB 0..16383 / CC 0..127)
-    int  laneValueToY(int value, CtrlLane lane) const;
-    int  laneEffectiveValueAt(double t, CtrlLane lane) const;  // t 時点の実効値 (直前イベント / 既定値)
-    void removeLaneEventsBetween(double t1, double t2, CtrlLane lane);
-    int  insertLaneEvent(const juce::MidiMessage& m);  // 時刻順を保って挿入 (挿入 index を返す)
-    // 既存イベント点の掴み調整 (素のクリックで点を掴んで値/時刻をドラッグ)。-1 = 非ヒット
-    int  hitTestCtrlPoint(juce::Point<int> p) const;
-    int  ctrlPointIdx { -1 };                          // ドラッグ中の ctrlMsgs index
-    static constexpr int kCtrlPointHitPx { 6 };
-    // ドラッグ 1 点を適用 (前回点から線形補間で埋める)。erase=true は範囲の消去のみ
-    void applyCtrlDragPoint(juce::Point<int> pos, bool erase);
+    int   hitTestVelocityBar(juce::Point<int> p) const;   // ノートの番号。無ければ -1
+    float velocityFromY(int y) const;
+    static juce::String velocityText(float velocity);
+
+    static bool         msgMatchesLane(const juce::MidiMessage& m, CtrlLane lane);
+    static int          laneMessageValue(const juce::MidiMessage& m, CtrlLane lane);
+    static const char*  laneShortName(CtrlLane lane);
+    static juce::String laneValueText(CtrlLane lane, int value);
+    juce::String        laneName(CtrlLane lane) const;
+    juce::MidiMessage   makeLaneMessage(CtrlLane lane, int value, double t) const;
+    int    laneValueFromY(int y, CtrlLane lane) const;    // ピッチベンド 0..16383 / その他 0..127
+    int    laneValueToY(int value, CtrlLane lane) const;
+    int    laneEffectiveValueAt(double t, CtrlLane lane) const;   // その時刻に効いている値
+    double lastLaneSec() const { return clip.getDuration() > 0.0 ? juce::jmax(0.0, clip.getDuration() - 1e-4) : 1.0e9; }
+    void   removeLaneEventsBetween(double t1, double t2, CtrlLane lane);
+    int    insertLaneEvent(const juce::MidiMessage& m);   // 時刻順に入れる。入った場所を返す
+
+    static constexpr int    kCtrlPointHitPx { 6 };
+    static constexpr double kCtrlStepSec    { 0.01 };     // グリッドに合わせずに描く時の、点の間隔
+    int    hitTestCtrlPoint(juce::Point<int> p) const;    // ctrlMsgs の番号。無ければ -1
+    int    ctrlPointIdx  { -1 };                          // 掴んでいる点
+    void   applyCtrlDragPoint(juce::Point<int> pos, bool erase);
     double ctrlDragLastT { -1.0 };
     int    ctrlDragLastV { 0 };
     bool   ctrlErasing   { false };
-    bool   ctrlFreeDraw  { false };   // Cmd+Option: GRID を一時解除して可変 (フリー) 描画
-    static constexpr double kCtrlStepSec { 0.01 };  // GRID:Off 時の補間の最小間隔 (10ms)
-
-    // レーンの時間範囲選択 (通常ドラッグ)。Delete で範囲内のレーンイベントを一括削除する
+    bool   ctrlFreeDraw  { false };
+    // 時間の範囲選択 (Delete でまとめて消す)
     bool   ctrlSelActive  { false };
     double ctrlSelT1      { 0.0 };
     double ctrlSelT2      { 0.0 };
     double ctrlSelAnchorT { 0.0 };
     void   deleteCtrlSelection();
-
-    // ダブルクリックの数値直接入力 (小さな TextEditor を出す。Enter 確定 / Esc・フォーカス喪失で取消)
+    // ダブルクリックした所の値を数字で入れる
     std::unique_ptr<juce::TextEditor> ctrlValueEditor;
     double ctrlValueEditT { 0.0 };
     void beginCtrlValueEdit(juce::Point<int> pos);
     void applyCtrlValueEdit(const juce::String& text);
     void closeCtrlValueEditor(bool apply, bool backToRoll);
-
-    // 数値の見える化: ドラッグ / ホバー中に「レーン名 値」をカーソル脇に表示する
+    // カーソルの脇に出す今の値
     juce::String     ctrlReadout;
     juce::Point<int> ctrlReadoutPos;
     void setReadout(const juce::String& text, juce::Point<int> pos);
     void clearReadout();
 
-    MidiClip&           clip;
-    AppSettings         timing;   // テンポと拍子だけを使う (setTiming)
-    std::vector<Note>   notes;
-    std::set<int>       selected;
+    // ── 描画 ──
+    void drawRulerAndGrid(juce::Graphics&) const;
+    void drawOutsideClip(juce::Graphics&, int top, int bottom) const;
+    void drawKeyboard(juce::Graphics&) const;
+    void drawNotes(juce::Graphics&) const;
+    void drawLaneFrame(juce::Graphics&) const;
+    void drawVelocityBars(juce::Graphics&) const;
+    void drawCtrlLane(juce::Graphics&) const;
+    void drawCursors(juce::Graphics&) const;
+    void drawDragGuides(juce::Graphics&) const;
+    void drawValueReadout(juce::Graphics&) const;
+    void clipToLane(juce::Graphics&) const;
+    void repaintKeyboard() { repaint(0, topH(), keyboardW, getHeight()); }
+    juce::Colour noteColour(int noteIdx) const;
+    static juce::String noteNameFor(int pitch);
 
-    // ビュー状態
-    double pixelsPerSec { 200.0 };
-    int    pitchHeight  { 14 };
-    int    scrollX      { 0 };
-    int    scrollY      { 0 };
-    juce::Point<double> wheelRest;   // ホイールの 1 ピクセル未満の残り
-    int    keyboardW    { 48 };
-    // Velocity 領域の高さ。上端の境界を上下ドラッグで調整できる (kVelMinH〜、上限は
-    // グリッド域を最低 kGridMinH 残す)。値はアプリ全体設定 (AppPreferences::pianoRollVelocityH)
-    // として記憶し、次に開くピアノロールにも引き継ぐ
-    int    velocityH    { 80 };
-    int    wantedVelocityH { 80 };   // 利用者が決めた高さ。窓が低い間は velocityH だけを縮める
-    void   fitVelocityArea();
-    static constexpr int kVelMinH        { 40 };
-    static constexpr int kVelMaxH        { 400 };
-    static constexpr int kGridMinH       { 100 };  // 調整中もノートグリッドを最低これだけ残す
-    static constexpr int kVelResizeHitPx { 4 };    // 境界の掴み判定 (±px)
-    int    velResizeStartH { 80 };                 // ドラッグ開始時の velocityH
-    int    rulerH       { 22 };
-    // ルーラーの上のツールバー段 (ステップ入力/追従/ペン/GRID 等のボタン置き場)。
-    // 以前は小節番号バーにボタンを重ねていたが、機能が増えて番号と被り見づらくなった
-    // ため段を分離した。グリッド域の上端は topH() = toolbarH + rulerH
-    int    toolbarH     { 26 };
-    int    topH() const { return toolbarH + rulerH; }
-
-    // ピッチ表示範囲 (常時)
-    static constexpr int minPitch = 0;
-    static constexpr int maxPitch = 127;
-
-    // ドラッグ状態
-    enum class DragMode { None, MoveNotes, ResizeLeft, ResizeRight, RubberBand, AdjustVelocity,
-                          CreateNote, ResizeVelocityArea, DrawCtrl, SelectCtrlRange, RulerDrag,
-                          AuditionKey, VelocityRamp, MoveCtrlPoint };
-
-    // 左鍵盤クリックの試聴 (押している間鳴らす・縦ドラッグでグリッサンド)。-1 = 非試聴
-    int auditionPitch { -1 };
-
-    // ベロシティ一括編集: バードラッグ開始時の (index, 元 velocity)。ドラッグしたバーが
-    // 複数選択に含まれていれば選択全体へ同じ増減を適用する
-    std::vector<std::pair<int, float>> velDragOrig;
-    // ノートグリッド上の Cmd+Shift+ドラッグでのベロシティ調整 (和音でバーが重なっていても
-    // ノート自体を掴めば個別に調整できる)。true の間は絶対 y でなく相対 dy で増減する
-    bool velDragFromGrid { false };
-    // ベロシティのランプ描画 (バーの無い空きをドラッグ → 範囲内のノートに直線の値を適用)
-    double rampT0 { 0.0 }, rampT1 { 0.0 };
-    float  rampV0 { 0.0f }, rampV1 { 0.0f };
-    void   applyVelocityRamp();   // [rampT0..T1] のノートへ線形補間値を適用 (ドラッグ中毎回)
-
-    // ルーラー (小節番号バー) のドラッグ: クリック = mouseUp で確定シーク / 縦ドラッグ = 横ズーム
-    // (メインタイムラインの TimelineRuler::beginSeekDrag と同じ操作感。ズーム中に再生バーが
-    // 飛ばないようシークは方向が確定するまで保留する)
-    bool   rulerSeekArmed      { false };
-    bool   rulerZooming        { false };
-    double rulerZoomStartPps   { 200.0 };
-    double rulerZoomAnchorTime { 0.0 };   // クリック位置の時刻 (ズームの支点・シーク先)
-    int    rulerZoomAnchorX    { 0 };
-    DragMode          dragMode { DragMode::None };
-    juce::Point<int>  dragStart;
-    bool              dragMoved { false };   // 押してから手ぶれ以上に動いたか
-    int               draggedIdx { -1 };
-    int               velocityIdx { -1 };
-    std::vector<Note> dragOrigNotes;
-    juce::Rectangle<int> rubberBand;
-    std::set<int>     rubberBaseSelection;   // 範囲選択を始めた時の選択 (Shift で追加選択)
-    static constexpr int kNoteDragStartPx = 3;   // これ未満の横移動では時刻・長さを変えない
-    void clampGroupMove(const std::vector<Note>& origs, double& dt, int& dPitch) const;
-
-    // ノート作成中の状態
-    int    createdNoteIdx { -1 };
-    double createdStartSec { 0.0 };
-
-    // クリップボード
-    std::vector<Note> clipboard;
-    double            clipboardMinStart { 0.0 };
-
-    // 内部 Undo スタック (シンプルなノートリスト snapshot)。
-    // externalUndoManager が設定されていればそちらを優先使用する (#36)。
-    std::vector<std::vector<Note>> undoStack;
-    std::vector<std::vector<Note>> redoStack;
-    static constexpr int kUndoMax = 100;
-
-    // メイン UndoManager (main 統合用)。nullptr なら内部スタック動作。
-    juce::UndoManager* externalUndoManager { nullptr };
-    // MidiClip が undo/redo で書き換わったときに該当エディタを更新するコールバック。
-    // MainComponent 側で pianoRollWindows を走査して reloadNotesFromClip() を呼ぶ。
-    std::function<void(MidiClip*)> externalReloadCallback;
-    std::function<void()>          externalUndoRedoCallback;
-    // snapshotForUndo() で保存した「編集前のシーケンス」。
-    // 編集が完了したタイミング (callAsync) で MidiNotesAction として確定する。
-    juce::MidiMessageSequence pendingBeforeSeq;
-    double                     pendingBeforeDur { 0.0 };   // Cmd+D のクリップ自動延長を undo で戻すため
-    bool                       pendingCommit { false };
-    // ドラッグ (ジェスチャ) 中は true。commit を mouseUp まで保留してドラッグ全体を
-    // 1 つの Undo アクションにまとめる (callAsync 頼みだとドラッグイベントの合間に
-    // commit が発火して微小トランザクションに分割されうる)
-    bool                       gestureActive { false };
-    void commitPendingUndoAction();
-
-    // 既定値
-    double defaultNoteDurSec { 0.25 };  // 新規作成時のデフォルト長 (約 16 分音符 @ 120bpm)
-
-    // プレビュー中のノートと note-off スケジューラ
-    int previewActiveNote { -1 };
+    // ── 試聴 / 再生バー / 追従 ──
+    int  previewActiveNote { -1 };
     void firePreview(int note, float velocity, double durationSec);
-
-    // 再生バー位置 (クリップ先頭からの秒)
-    // 既定値 -1e9 = 未設定 (描画スキップ)。-1.0 等の通常の負値は「クリップより前」を意味し
-    // ピアノロール左端にクランプ表示する。
-    double playheadSec { -1e9 };
-
-    // 自動ページング (再生バーがビュー外へ出たら次ページへ横スクロール)。MainComponent が設定。
-    bool pagingEnabled { false };
-    // 手動横スクロールで再生バーがビュー外に出ている間はページングを一時停止する
-    // (「スクロールすると追従に引き戻される」防止)。再生バーがビュー内へ戻ると自動再開。
-    bool followSuspended { false };
-    void noteManualHScroll();  // 手動横スクロール後に一時停止状態を更新する
-
-    // ペンツール (ON 中は空きエリアのクリックでノート作成 + ドラッグで長さ調整)。
-    // Cmd を押している間は penMode に依らず一時的にペンとして振る舞う (penActive)。
-    bool penMode { false };
-
-    // ホバー時のカーソルを位置と修飾キーから決める (mouseMove / modifierKeysChanged 共用)
-    void updateHoverCursor(juce::Point<int> pos, const juce::ModifierKeys& mods);
-
-    // ルーラー右上のツールボタン (追従 = プレイヘッド追従アイコン / ペン = 鉛筆アイコン)
-    // 追従はテキスト "追従" だと Windows で潰れて読みにくいためアイコン化した
+    double playheadSec { -1e9 };       // -1e9 = 未設定 (描かない)。それ以外の負の値は「クリップより前」
+    bool   pagingEnabled { false };
+    bool   followSuspended { false };  // 自分で横へスクロールして再生バーが見えなくなった間は、追わない
+    void   noteManualHScroll();
+    bool   penMode { false };
     juce::DrawableButton followBtn { "follow", juce::DrawableButton::ImageOnButtonBackground };
-    juce::DrawableButton penBtn { "pen", juce::DrawableButton::ImageOnButtonBackground };
-
-    // ステップ入力 (階段アイコン)。ON 中は stepLenBox (ノート長) を隣に出す。
-    // ボタン自体は MIDI キーボード接続中のみ表示 (setMidiInputAvailable)
-    juce::DrawableButton stepBtn { "step", juce::DrawableButton::ImageOnButtonBackground };
-    bool           midiInputAvailable { false };
-    bool           stepMode { false };
-    SnapMode       stepLenMode { SnapMode::Eighth };   // ステップで置くノートの長さ
-    bool           stepLenUserSet { false };           // 一度も触っていなければ ON 時に GRID から引き継ぐ
-    juce::ComboBox stepLenBox;                         // GRID と同じ音価の選択肢 (Off は除く)
-    double         stepPosSec { 0.0 };                 // 入力カーソル (クリップ先頭からの秒)
-    std::set<int>  stepHeldKeys;                       // 押下中の鍵 (全て離れたら 1 ステップ進む)
-    double         stepChordPos { 0.0 };               // いま置いている和音の開始位置
-    void   moveStepCursor(double newPos);              // クランプ + スクロール追従 + repaint
-
-    // この窓専用のツールチップ表示 (setTooltipsEnabled で生成/破棄)
+    juce::DrawableButton penBtn    { "pen",    juce::DrawableButton::ImageOnButtonBackground };
     std::unique_ptr<juce::TooltipWindow> tooltipWin;
 
-    // グリッド (スナップ) 設定
-    SnapMode       snapMode { SnapMode::Sixteenth };
-    juce::ComboBox snapBox;
-    // 時刻はすべてクリップ先頭からの秒。グリッドはタイムラインの小節線に合わせる
-    bool   gridOn() const { return snapMode != SnapMode::Off; }
-    double snapTimeSecs(double secs) const;              // 最寄りのグリッド線 (Off ならそのまま)
-    void   drawGridLines(const std::function<void(int x, GridSnapMath::Line, int bar1)>& draw) const;
-    double nextGridLine(double secs) const;              // secs より後の最初のグリッド線
-    double beatsBetween(double a, double b) const;
-    double moveByBeats(double secs, double beats) const; // 拍で進める / 戻す
-    double stepBeats(SnapMode mode, double secs) const;  // 音価の拍数 (1/1 は secs のある小節の長さ)
-
-    // 横スクロールバー (底部)
-    juce::ScrollBar hScrollBar { false };  // false = 横方向
-    static constexpr int kScrollBarH = 12;
-    double contentSeconds() const;         // 横スクロールで動ける長さ
-    int  maxScrollX() const;
-    void updateScrollBarRange();           // 内容幅と現在のビュー幅をスクロールバーに反映
+    // ── ステップ入力 ──
+    juce::DrawableButton stepBtn { "step", juce::DrawableButton::ImageOnButtonBackground };
+    juce::ComboBox stepLenBox;
+    bool           midiInputAvailable { false };
+    bool           stepMode { false };
+    SnapMode       stepLenMode { SnapMode::Eighth };
+    bool           stepLenUserSet { false };       // 選んでいなければ、始める時に GRID から引き継ぐ
+    double         stepPosSec { 0.0 };             // 次に置く位置
+    std::set<int>  stepHeldKeys;                   // 押している鍵 (全部離すと 1 つ進む)
+    double         stepChordPos { 0.0 };           // 今置いている和音の位置
+    void stepModeChanged();
+    void moveStepCursor(double newPos);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollEditor)
 };
