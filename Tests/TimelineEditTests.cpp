@@ -351,6 +351,7 @@ public:
         testDragCrossfade();
         testRandomEdits();
         testTakesAndFadesEverywhere();
+        testCutsAndMovesEverywhere();
 
         dir.deleteRecursively();
     }
@@ -1072,18 +1073,12 @@ public:
         }
         return s;
     }
-    void rangeRun(int seed, juce::String& trace)
+    // でたらめな並び (トラック 1 の本体とテイク 2 つ、トラック 2 の本体)。すき間・重なり・分けた録音を混ぜる
+    void scatterClips(Scene& s, juce::Random& r)
     {
-        juce::Random r(seed);
-        Scene s(2);
         auto rnd = [&r] (double a, double b) { return a + (b - a) * r.nextDouble(); };
-        AppSettings settings;
-        settings.snapMode = SnapMode::Off;
-        settings.playheadFollowsSelection = false;
-        settings.zeroCrossingFade = r.nextInt(3) == 0;
-        s.tv.setAppSettings(settings);
         const juce::File files[] = { fileA, fileB, shortFile, waveFile };
-        for (int row = 0; row < 4; ++row)   // トラック 1 の本体とテイク 2 つ、トラック 2 の本体
+        for (int row = 0; row < 4; ++row)
         {
             double pos = rnd(0.0, 1.0);
             while (pos < 8.0)
@@ -1109,6 +1104,95 @@ public:
                 pos += len + (next < 2 ? rnd(0.001, 0.6) : next == 2 ? -rnd(0.005, len * 0.9) : next == 3 ? -0.03 : 0.0);
             }
         }
+    }
+    // 範囲削除・コピー・カット・貼り付け・複製・ナッジ・結合・別の行への移動・分割を、でたらめな並びで動かす。
+    // UTAWAVE_CUT_SEEDS="開始,個数"、UTAWAVE_CUT_TRACE=ファイル で結果を全部書き出す
+    void testCutsAndMovesEverywhere()
+    {
+        beginTest("cutting, pasting and moving on any arrangement stays inside the files and can be undone");
+        const auto seeds = juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("UTAWAVE_CUT_SEEDS", "1,40"), ",", "");
+        juce::String trace;
+        for (int i = 0; i < seeds[1].getIntValue(); ++i) cutRun(seeds[0].getIntValue() + i, trace);
+        const auto out = juce::SystemStats::getEnvironmentVariable("UTAWAVE_CUT_TRACE", {});
+        if (out.isNotEmpty()) juce::File(out).replaceWithText(trace);
+    }
+    static juce::String nameOnly(const juce::String& text)   // 結合した音声の名前は時刻が入る
+    {
+        auto lines = juce::StringArray::fromLines(text);
+        for (auto& l : lines)
+            if (l.startsWith("  Consolidated_")) l = "  Consolidated" + l.fromFirstOccurrenceOf(" Consolidated ", false, false);
+        return lines.joinIntoString("\n");
+    }
+    void cutRun(int seed, juce::String& trace)
+    {
+        juce::Random r(seed);
+        Scene s(2);
+        auto rnd = [&r] (double a, double b) { return a + (b - a) * r.nextDouble(); };
+        s.tv.getAudioFolder = [this] { return dir; };
+        scatterClips(s, r);
+        const Song first = s.song();
+        for (int step = 0; step < 14; ++step)
+        {
+            const Song before = s.song();
+            const int  stepsBefore = s.undo.getUndoDescriptions().size(), row = r.nextInt(4), op = r.nextInt(10);
+            const int  track = row / 3, lane = row % 3;
+            double a = rnd(0.0, 8.0), b = a + (r.nextInt(5) == 0 ? rnd(0.0005, 0.08) : rnd(0.1, 4.0));
+            if (const auto l = s.lane(track, lane); r.nextBool() && ! l.empty())
+            {
+                const auto& c = l[(size_t) r.nextInt((int) l.size())];
+                a = c.start; if (r.nextBool()) b = c.end();
+                if (b <= a) b = a + 0.5;
+            }
+            const auto what = "cut seed " + juce::String(seed) + " step " + juce::String(step) + " op " + juce::String(op) + " row " + juce::String(row);
+            s.tv.clearSelectionsAfterExternalEdit();
+            s.noRange();
+            auto pick = [&] (int n) { for (int i = 0; i < n; ++i) s.select(track, lane, rnd(0.0, 9.0)); };
+            s.tv.setPlayheadPosition(r.nextInt(9000) / 1000.0);
+            switch (op)
+            {
+                case 0: case 1: s.range(track, lane, a, b); s.tv.deleteSelectionRange(); break;
+                case 2: s.range(track, lane, a, b); s.tv.copySelectedClips(); s.noRange(); s.tv.pasteAtPlayhead(r.nextBool() ? s.tm.getTrack(r.nextInt(2)) : nullptr); break;
+                case 3: s.range(track, lane, a, b); s.tv.cutSelectedClips(); break;
+                case 4: pick(3); s.tv.copySelectedClips(); s.tv.pasteAtPlayhead(r.nextBool() ? s.tm.getTrack(r.nextInt(2)) : nullptr); break;
+                case 5: pick(3); s.tv.duplicateSelectedClips(); break;
+                case 6: pick(3); s.tv.nudgeSelectedClips(rnd(-1.0, 1.0)); break;
+                case 7: pick(2); if (r.nextInt(3) == 0) s.tv.consolidateSelectedClips(); else s.tv.deleteSelectedClips(); break;
+                case 8:   // 選んだ中の 1 つを掴んで、どこかの行へ
+                {
+                    pick(2);
+                    const int to = r.nextInt(4);
+                    s.drag({ s.x(a + 0.05), s.y(track, lane, 0.7) }, { s.x(rnd(0.0, 8.0)), s.y(to / 3, to % 3, 0.7) });
+                    break;
+                }
+                case 9: s.click({ s.x(a + 0.2), s.y(track, lane, 0.7) }, juce::ModifierKeys::altModifier); break;
+            }
+            const Song after = s.song();
+            trace << what << " undo " << s.undo.getUndoDescriptions().size() << "\n";
+            for (int t = 0; t < 2; ++t) for (int l = 0; l < s.tm.getTrack(t)->getLaneCount(); ++l) trace << " " << t << "/" << l << "\n" << nameOnly(everything(*s.tm.getTrack(t)->getLane(l)));
+            for (auto& t : after) for (auto& l : t) for (auto& c : l)
+                expect(c.start >= -1.0e-9 && c.dur > 0.0 && c.offset >= -1.0e-9 && c.fadeIn + c.fadeOut <= c.dur + 1.0e-9,
+                       what + ": a valid clip: " + describe({ c }));
+            const int added = s.undo.getUndoDescriptions().size() - stepsBefore;
+            if (op != 3 && op != 2 && op != 4) expect(added == (after == before ? 0 : 1), what + ": undo steps " + juce::String(added));
+            if (added == 0) continue;
+            s.undoOnce(); expect(same(s.song(), before), what + ": undo");
+            s.redoOnce(); expect(same(s.song(), after),  what + ": redo");
+        }
+        while (s.undo.canUndo()) s.undoOnce();
+        expect(same(s.song(), first), "undoing everything restores the start, cut seed " + juce::String(seed));
+    }
+
+    void rangeRun(int seed, juce::String& trace)
+    {
+        juce::Random r(seed);
+        Scene s(2);
+        auto rnd = [&r] (double a, double b) { return a + (b - a) * r.nextDouble(); };
+        AppSettings settings;
+        settings.snapMode = SnapMode::Off;
+        settings.playheadFollowsSelection = false;
+        settings.zeroCrossingFade = r.nextInt(3) == 0;
+        s.tv.setAppSettings(settings);
+        scatterClips(s, r);
         const Song first = s.song();
         for (int step = 0; step < 14; ++step)
         {
