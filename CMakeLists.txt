@@ -620,6 +620,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/FlowTests.cpp
         Tests/Flow/SessionTests.cpp
         Tests/Flow/PokeTests.cpp
+        Tests/Flow/PreferencesTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)
