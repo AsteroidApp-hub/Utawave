@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cmath>
 #include <algorithm>
+#include "../RacePoint.h"
 
 // ── 配信ミラー出力のリングバッファ (SPSC・上書き許容・JUCE 非依存) ──
 // writer = メインの audio thread (最終ミックスを push・確保/ロック無し)、
@@ -34,6 +35,7 @@ public:
             bufL[idx] = L[i];
             bufR[idx] = (R != nullptr) ? R[i] : L[i];
         }
+        UTAWAVE_RACE_POINT("mirror.written");
         writePos.store(w + (std::uint64_t) n, std::memory_order_release);
     }
 
@@ -118,8 +120,9 @@ public:
 
         double avail = (double) w - readPos;
 
-        // 大幅な取り残し (reader 一時停止等) は目標水位までスキップして追いつく
-        if (avail > (double) ring.getCapacity() - 64.0)
+        // 読む側の機器が一時止まる等で取り残されたら、目標の遅れまで飛ばす。レートの調整 (±0.5%) だけに
+        // 任せると、1 秒の遅れを取り戻すのに 3 分以上かかり、その間ずっと配信の音が映像より遅れる
+        if (avail > std::min(target + srcRate * kMaxExtraSecs, (double) ring.getCapacity() * 0.5))
         {
             readPos = (double) w - target;
             avail   = target;
@@ -140,6 +143,7 @@ public:
             return;
         }
 
+        UTAWAVE_RACE_POINT("mirror.read");
         double pos = readPos;
         for (int i = 0; i < nOut; ++i)
         {
@@ -165,6 +169,7 @@ public:
     }
 
 private:
+    static constexpr double kMaxExtraSecs = 0.2;
     double        targetFillSecs;   // 非 const (再初期化 reader = StreamMirrorReader() を許すため)
     double        readPos   { 0.0 };
     std::uint64_t primeFrom { 0 };

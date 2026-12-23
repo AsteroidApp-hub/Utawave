@@ -133,7 +133,7 @@ private:
                     positionOf.push_back(p);
                 }
                 engine.audioDeviceIOCallbackWithContext(in.getArrayOfReadPointers(), 2, out.getArrayOfWritePointers(), 2, block, {});
-                if (engine.getLoopWrapCount() > wrapsSeen && ++sinceWrap > wrapDelay) { ++wrapsSeen; sinceWrap = 0; mgr.onLoopWrap(); }
+                if (engine.getLoopWrapCount() > wrapsSeen && ++sinceWrap > wrapDelay) { wrapsSeen = engine.getLoopWrapCount(); sinceWrap = 0; mgr.followLoop(); }
             }
         };
 

@@ -495,6 +495,46 @@ struct FlowLoopRecording : FlowTest
         app.pressRedo(); app.pressRedo();
         expectEquals(takeCount(t), 3);
 
+        beginTest("R around the loop point: every sound after it is kept");
+        {
+            const double from = 2.0, to = 2.6;
+            app.timeline().getRuler().onSetLoopRange(from, to);
+            juce::Random r(7);
+            std::set<juce::String> seen;
+            for (int li = 0; li < t->getLaneCount(); ++li) for (auto* c : sortedClips(t, li)) seen.insert(c->getFile().getFileName());
+            for (int i = 0; i < 8; ++i)
+            {
+                app.seek(from + 0.3);
+                app.pressPlay();
+                const double aim = to - 0.03 * r.nextDouble();
+                expect(waitFor([&] { return app.pos() >= aim || app.pos() < from + 0.2; }));
+                app.pressRecord();
+                int already = 0; double began = 0.0;   // 押し終えた時点の周回と位置 (読む間に折り返したら読み直す)
+                do { already = app.engine().getLoopWrapCount(); began = app.pos(); } while (already != app.engine().getLoopWrapCount());
+                expect(waitFor([&] { return app.engine().getLoopWrapCount() > already && app.pos() > from + 0.35 && app.pos() < from + 0.5; }), "looped");
+                const double sung = (app.engine().getLoopWrapCount() - already) * (to - from) + app.pos() - began;
+                app.pressStop();
+                pump(60);
+                double kept = 0.0;
+                std::set<juce::String> files;
+                for (int li = 1; li < t->getLaneCount(); ++li)
+                    for (auto* c : sortedClips(t, li))
+                        if (seen.count(c->getFile().getFileName()) == 0)
+                        {
+                            files.insert(c->getFile().getFileName());
+                            kept += c->getDuration();
+                            expectInPlace(c);
+                        }
+                expectEquals((int) files.size(), 1);
+                expectGreaterThan(kept, sung - 0.1, "try " + juce::String(i) + ": nothing is missing");
+                expectLessThan(kept, sung + 0.2, "try " + juce::String(i) + ": no empty takes");
+                seen.insert(files.begin(), files.end());
+            }
+            app.timeline().getRuler().onSetLoopRange(0.5, 1.3);
+            for (int i = 0; i < 40 && takeCount(t) > 3; ++i) app.pressUndo();
+            expectEquals(takeCount(t), 3);
+        }
+
         beginTest("save and reopen keeps every take and the loop range");
         app.pressSave();
         first.reset();

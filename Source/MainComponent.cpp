@@ -161,26 +161,20 @@ void MainComponent::timerCallback()
         statusBar.setDuration(playPosition);
 
         // ループラップを検出したら直ちに再描画（再生バーと波形のズレ防止）
-        int wraps = audioEngine.getLoopWrapCount();
-        if (wraps != lastLoopWrapCount)
+        // ループ録音は、周回ごとに 1 テイク置く
+        if (isRecording && recordingMgr.followLoop())
         {
+            // ラップ毎に変化するのは録音アーム中トラック (テイクレーン追加) だけなので、
+            // 全トラックの refresh はせず軽量版で済ませる (多トラック時のヒッチ防止)
+            trackHeaderPanel.refreshRecArmedTracks();
+            timelineView.refresh();
+        }
+        if (const int wraps = audioEngine.getLoopWrapCount(); wraps != lastLoopWrapCount)
+        {
+            lastLoopWrapCount = wraps;
             timelineView.repaint();
-            // 録音中のループ録音テイク積み上げも同タイミングで処理
-            if (isRecording)
+            if (! isRecording)
             {
-                while (lastLoopWrapCount < wraps)
-                {
-                    recordingMgr.onLoopWrap();
-                    ++lastLoopWrapCount;
-                }
-                // ラップ毎に変化するのは録音アーム中トラック (テイクレーン追加) だけなので、
-                // 全トラックの refresh はせず軽量版で済ませる (多トラック時のヒッチ防止)
-                trackHeaderPanel.refreshRecArmedTracks();
-                timelineView.refresh();
-            }
-            else
-            {
-                lastLoopWrapCount = wraps;
                 // 遡及キャプチャは「連続再生」前提の対応付けがラップで壊れるため、
                 // 現在位置 (ループ頭直後) から取り直す (シーク時と同じ作法)。これで
                 // ラップ後の Cmd+Shift+R 確定やパンチインが正しい位置に配置される

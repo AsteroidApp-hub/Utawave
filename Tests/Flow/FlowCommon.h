@@ -5,6 +5,7 @@
 
 #pragma once
 #include "FlowDevice.h"
+#include <set>
 #include <thread>
 #include <typeinfo>
 #include "../../Source/MainComponent.h"

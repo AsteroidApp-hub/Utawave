@@ -432,7 +432,7 @@ private:
     void testThrowWhileSaving()
     {
         beginTest("a plugin that throws while it is saved keeps the settings read last");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         auto own = std::make_unique<ThrowingFakePlugin>(ThrowingFakePlugin::inState); auto* p = own.get(); p->state = "one";
         chain.insertPluginAt(1, std::move(own));
         expectEquals(chain.readState(1), juce::String(), "nothing known yet, and no half-written data");
@@ -485,7 +485,7 @@ private:
     void testBypassSkipsProcessing()
     {
         beginTest("Bypassed plugin is skipped; un-bypass processes again");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         chain.addPlugin(std::make_unique<FillFakePlugin>(0.75f));
 
         {
@@ -524,7 +524,7 @@ private:
     void testNaNIsRepairedToSilence()
     {
         beginTest("NaN output is repaired to silence");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         chain.addPlugin(std::make_unique<FillFakePlugin>(std::numeric_limits<float>::quiet_NaN()));
 
         auto buf = makeBuffer(0.25f);
@@ -544,7 +544,7 @@ private:
     void testInfIsRepairedToSilence()
     {
         beginTest("Inf output is repaired to silence");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         chain.addPlugin(std::make_unique<FillFakePlugin>(std::numeric_limits<float>::infinity()));
 
         auto buf = makeBuffer(0.25f);
@@ -565,7 +565,7 @@ private:
     {
         beginTest("Huge garbage values are clamped to +/- kMaxPluginSample");
         {
-            PluginChain chain;
+            PluginChain chain; chain.prepareToPlay(48000.0, 512);
             chain.addPlugin(std::make_unique<FillFakePlugin>(1.0e10f));
             auto buf = makeBuffer(0.25f);
             juce::MidiBuffer midi;
@@ -580,7 +580,7 @@ private:
             expect(clamped, "1e10 must be clamped to +kMaxPluginSample");
         }
         {
-            PluginChain chain;
+            PluginChain chain; chain.prepareToPlay(48000.0, 512);
             chain.addPlugin(std::make_unique<FillFakePlugin>(-1.0e10f));
             auto buf = makeBuffer(0.25f);
             juce::MidiBuffer midi;
@@ -599,7 +599,7 @@ private:
     void testCleanSignalIsBitExact()
     {
         beginTest("Clean pass-through signal is bit-exact (guard does not alter it)");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         chain.addPlugin(std::make_unique<ChainFakePluginBase>());   // 素通し
 
         const int n = 256;
@@ -631,7 +631,7 @@ private:
     void testHotButLegitSignalUntouched()
     {
         beginTest("Hot-but-legit inter-plugin signal (below limit) is untouched");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         const float hot = PluginChain::kMaxPluginSample - 0.1f;
         chain.addPlugin(std::make_unique<FillFakePlugin>(hot));
 
@@ -652,7 +652,7 @@ private:
     void testDownstreamPluginIsProtected()
     {
         beginTest("Sanitization happens per plugin: downstream plugin never sees garbage");
-        PluginChain chain;
+        PluginChain chain; chain.prepareToPlay(48000.0, 512);
         chain.addPlugin(std::make_unique<FillFakePlugin>(std::numeric_limits<float>::quiet_NaN()));
         auto capture = std::make_unique<CaptureFakePlugin>();
         auto* cap = capture.get();

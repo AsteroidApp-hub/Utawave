@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "FileStreamVoice.h"
+#include "../RacePoint.h"
 #include <algorithm>
 
 FileStreamVoice::FileStreamVoice(std::unique_ptr<juce::AudioFormatReader> bgReader,
@@ -87,6 +88,7 @@ int FileStreamVoice::useTimeSlice()
         re = residentEnd;
     }
 
+    UTAWAVE_RACE_POINT("stream.window");
     const juce::int64 target = std::min<juce::int64>(want + lookahead, fileLen);
     if (re >= target) return 10;                           // 充分先読み済み
 
@@ -105,6 +107,7 @@ int FileStreamVoice::useTimeSlice()
         if (chunk > first)
             juce::FloatVectorOperations::copy(ringPtr[c], src + first, chunk - first);
     }
+    UTAWAVE_RACE_POINT("stream.filled");
     re += chunk;
     {
         const juce::SpinLock::ScopedLockType sl(windowLock);   // データを書いた後に公開

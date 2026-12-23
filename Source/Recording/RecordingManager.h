@@ -61,6 +61,8 @@ public:
 
     // ループラップ通知（録音中に呼ぶ。完了したループ周回をリアルタイムで Take レーンへ配置）
     void onLoopWrap();
+    // 音の処理が数えた周回に追いつくまで onLoopWrap を呼ぶ。周回が進んでいたら true (画面のタイマーから呼ぶ)
+    bool followLoop();
 
     // 遡及録音
     bool startRetrospective(Track* targetTrack, double playStartSec);
@@ -158,6 +160,7 @@ private:
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
         // ループ録音
         bool loopRec { false };
+        bool punchIn { false };        // 再生したまま録り始めた (settleLoopStart 参照)
         double loopStart { 0.0 };
         double loopEnd   { 0.0 };
         // リアルタイムに作成済みのテイク数（ループラップ毎に増える）
@@ -180,6 +183,7 @@ private:
     void placeRecording(Track& track, const juce::File& file, double start, double endPos, double fileStart,
                         double latency, bool takesOnly, RemovedClips& removed);
     void placeOnMainLane(Track& track, const juce::File& file, const ClipPlacement& p, RemovedClips& removed);
+    void settleLoopStart();
     AudioClip* placeLoopTake(ActiveRecording& ar, int pass, double sung = std::numeric_limits<double>::max());
     static AudioClip* addClip(Track& track, int laneIdx, const juce::File& file, const ClipPlacement& p);
 
@@ -195,6 +199,7 @@ private:
     bool sessionUsesRetro { false };   // 遡及録音のファイルをそのまま使う録音 (Punch From Retro)
 
     bool recording { false };
+    int  loopRounds { 0 };     // この録音で処理し終えた周回
     int  recordingBitDepth { 24 };
 
     // 録音開始時に確定したレイテンシ補正量 (秒)。録音中のデバイス変更に影響されないよう

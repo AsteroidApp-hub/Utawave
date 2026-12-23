@@ -96,10 +96,13 @@ public:
     //                 ブレスが切れた時にクリップ左端を伸ばして復元できるようにする
     void setRecordingActive(bool active, double startSecs = 0.0, double writeFromSecs = -1.0)
     {
-        isRecordingActive.store(active);
+        if (! active) isRecordingActive.store(false);
         recordingStartSecs.store(startSecs);
         recordingWriteFromSecs.store(writeFromSecs >= 0.0 ? writeFromSecs : startSecs);
-        if (active) { recordedSamples.store(0); recPeak.store(0.0f); }
+        if (! active) return;
+        recordedSamples.store(0);
+        recPeak.store(0.0f);
+        isRecordingActive.store(true);   // 最後に立てる。先に立てると、前の録音の位置で 1 ブロック動く
     }
 
     // 直前に setRecordingActive(true) されてから recordingTarget に
@@ -204,6 +207,11 @@ public:
     // ループラップ回数（録音中の Take 自動積み上げ用）
     int    getLoopWrapCount() const { return loopWrapCount.load(); }
     void   resetLoopWrapCount()      { loopWrapCount.store(0); }
+    // 録音を書き始めてからの周回。R を押してから書き始めるまでに折り返した分は数えない
+    int    getRecordedLoopWraps() const
+    {
+        return recFirstWritePos.load() >= 0.0 ? loopWrapCount.load() - wrapsAtFirstWrite.load() : 0;
+    }
 
     // Levels (call from UI thread only)
     float getPeakL()     const { return masterMeter.l.peakDb.load(); }
@@ -564,8 +572,11 @@ private:
     juce::CriticalSection reclaimLock;
     // 新スナップショットを公開して旧を退役へ送り、解放可能な退役を回収する (非 audio スレッド)。
     void publishSnapshot(std::shared_ptr<PlaybackSnapshot> next);
-    void sweepRetiredSnapshots();                                       // use_count()==1 の退役を解放 (reclaimLock)
-    void drainOldSnapshot(const std::shared_ptr<PlaybackSnapshot>& old);// audio が手放すまで待つ (UAF バリア)
+    // 音の処理へ渡したもの (一覧・録音先・モニターなど) の差し替えと片付け。全種類で共通 (AudioEngine.cpp)
+    template <typename T> void replaceShared(juce::SpinLock&, std::shared_ptr<T>& shared, std::shared_ptr<T> next,
+                                             std::vector<std::shared_ptr<T>>& retired);
+    template <typename T> bool sweepRetired(std::vector<std::shared_ptr<T>>& retired);
+    template <typename T> void waitUntilUnused(std::vector<std::shared_ptr<T>>& retired);
     // synth 再 prepareToPlay 判定用 (SR/blockSize 不変なら持ち回しシンセを触らない)。
     double snapshotPreparedSr    { 0.0 };
     int    snapshotPreparedBlock { 0 };
@@ -631,7 +642,6 @@ private:
     std::shared_ptr<const AppSettings>              activeAppSettings;
     juce::SpinLock                                  appSettingsLock;
     std::vector<std::shared_ptr<const AppSettings>> retiredAppSettings;
-    void sweepRetiredAppSettings();
 
     // パンチイン状態（録音中は録音開始位置以降の古いクリップをミュート）
     std::atomic<bool>   isRecordingActive { false };
@@ -651,6 +661,7 @@ private:
     std::atomic<double> loopStartSecs { 0.0 };
     std::atomic<double> loopEndSecs   { 0.0 };
     std::atomic<int>    loopWrapCount { 0 };
+    std::atomic<int>    wrapsAtFirstWrite { 0 };   // getRecordedLoopWraps 参照
 
     // メトロノーム
     std::atomic<bool>   metronomeEnabled    { false };
@@ -746,7 +757,6 @@ private:
     juce::SpinLock                                      recConfigLock;
     std::vector<std::shared_ptr<const RecordingConfig>> retiredRecConfigs;
     void publishRecConfig(std::shared_ptr<const RecordingConfig> next, bool drain);
-    void sweepRetiredRecConfigs();
 
     // ── モニター FX チェーン公開 (入力モニターの返しに INS を通す) ──
     // 主モニタトラックの PluginChain* を不変 config にまとめ、shared_ptr を monConfigLock
@@ -773,7 +783,6 @@ private:
     juce::SpinLock                                    monConfigLock;
     std::vector<std::shared_ptr<const MonitorConfig>> retiredMonConfigs;
     void publishMonConfig(std::shared_ptr<const MonitorConfig> next, bool drain);
-    void sweepRetiredMonConfigs();
     // ── 配信ミラー出力 (setMirrorRing 参照・monConfig と同じ公開作法) ──
     // audio thread はブロック先頭で shared_ptr を 1 回 grab し、末尾で最終出力を push する。
     // リング自体が SPSC (writer = audio / reader = ミラーデバイススレッド) なのでロック不要。
@@ -781,7 +790,6 @@ private:
     juce::SpinLock                                 mirrorRingLock;
     std::vector<std::shared_ptr<StreamMirrorRing>> retiredMirrorRings;
     void publishMirrorRing(std::shared_ptr<StreamMirrorRing> next);
-    void sweepRetiredMirrorRings();
 
     // ── アプリ音声取り込み (setAppCaptureVoices 参照・mirror と同じ公開作法・方向が逆) ──
     // writer = キャプチャスレッド (AppAudioCapture) / reader = この audio thread (voice 内)。
@@ -790,8 +798,6 @@ private:
     juce::SpinLock                                       appCaptureRingLock;
     std::vector<std::shared_ptr<const AppCaptureVoices>> retiredAppCapVoices;
     void publishAppCaptureVoices(std::shared_ptr<const AppCaptureVoices> next);
-    void sweepRetiredAppCaptureVoices();
-    void drainRetiredAppCapVoices();   // clearPlayback 用: audio が旧 config を手放すまで待つ (chain UAF バリア)
     std::vector<float> appCapScratchL, appCapScratchR;   // aboutToStart で確保
     juce::MidiBuffer   appCapMidiScratch;                // voice の chain 処理用 (audio thread 専用・常に空で渡す)
 

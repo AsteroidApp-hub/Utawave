@@ -3,6 +3,7 @@
 
 #include "PluginChain.h"
 #include "../Audio/builtin/BuiltInEffect.h"
+#include "../RacePoint.h"
 #include <cmath>
 
 // プラグイン出力の修復 (kMaxPluginSample 超 / NaN / Inf を含むブロックのみ呼ばれる)。
@@ -428,21 +429,23 @@ void PluginChain::prepareSlot(Slot* s, double sampleRate, int blockSize)
 
 void PluginChain::prepareToPlay(double sampleRate, int blockSize)
 {
-    setPrepared(sampleRate, blockSize);
     const juce::ScopedLock sl(chainLock);
+    setPrepared(0.0, 0);
+    UTAWAVE_RACE_POINT("chain.prepare");
     for (auto* s : slots)
         prepareSlot(s, sampleRate, blockSize);
+    // 「準備済み」は全部済んでから。音の処理はこの印を見て呼ぶので、先に付けると準備の途中で呼ばれる
+    setPrepared(sampleRate, blockSize);
 }
 
 void PluginChain::releaseResources()
 {
     const juce::ScopedLock sl(chainLock);
+    // 先に「準備済み」の印を外す。残すと、次の processBlock が準備の無いプラグインを呼んで落ちることがある
+    setPrepared(0.0, 0);
     for (auto* s : slots)
         if (s && s->plugin)
             PluginGuard::call([s] { s->plugin->releaseResources(); });
-    // prepared 済みフラグを落とす。これをしないと releaseResources 後も isPreparedFor が
-    // stale な true を返し、次の processBlock が未 prepare のプラグインを叩いてクラッシュしうる。
-    setPrepared(0.0, 0);
 }
 
 void PluginChain::setOfflineRenderMode(bool offline, double sampleRate, int blockSize)
@@ -450,20 +453,23 @@ void PluginChain::setOfflineRenderMode(bool offline, double sampleRate, int bloc
     if (sampleRate <= 0.0 || blockSize <= 0) return;
     const juce::ScopedLock sl(chainLock);
     if (slots.isEmpty()) return;
-    setPrepared(sampleRate, blockSize);
+    setPrepared(0.0, 0);
     for (auto* s : slots)
     {
         if (s == nullptr || s->plugin == nullptr) continue;
         PluginGuard::call([&] { s->plugin->setNonRealtime(offline); });   // prepareToPlay より前に設定する (契約)
         prepareSlot(s, sampleRate, blockSize);
     }
+    setPrepared(sampleRate, blockSize);
 }
 
 void PluginChain::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi,
                                juce::AudioPlayHead* playHead)
 {
+    UTAWAVE_RACE_POINT("chain.process");
     const juce::ScopedLock sl(chainLock);
-    if (slots.isEmpty()) return;
+    // 呼ぶ側が印を見てからここへ来るまでの間に、片付けられていることがある。ロックの中でもう一度見る
+    if (slots.isEmpty() || getPrepared().first <= 0.0) return;
     lastProcessed = juce::Time::getMillisecondCounter();
 
     for (auto* s : slots)

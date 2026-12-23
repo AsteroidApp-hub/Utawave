@@ -200,6 +200,33 @@ public:
         }
 
         //==============================================================================
+        beginTest("a mirror device that paused catches up at once instead of staying behind");
+        for (const double paused : { 0.1, 0.4, 1.0, 2.5, 6.0 })
+        {
+            StreamMirrorRing ring;
+            ring.reset(kSR);
+            StreamMirrorReader reader(kFill);
+            std::vector<float> outL((size_t) kBlock), outR((size_t) kBlock);
+            juce::int64 counter = 0;
+            for (int blk = 0; blk < 50; ++blk)
+            {
+                pushRamp(ring, counter, kBlock, 1.0e-6f);
+                reader.pull(ring, outL.data(), outR.data(), kBlock, kSR);
+            }
+            for (double left = paused; left > 0.0; left -= kBlock / kSR) pushRamp(ring, counter, kBlock, 1.0e-6f);
+            for (int blk = 0; blk < 100; ++blk)   // 1 秒後
+            {
+                reader.pull(ring, outL.data(), outR.data(), kBlock, kSR);
+                bool inOrder = true;              // 読んでいる途中で書き換わった値が混ざらない
+                for (int i = 1; i < kBlock; ++i) inOrder = inOrder && outL[(size_t) i] >= outL[(size_t) i - 1];
+                expect(inOrder);
+                pushRamp(ring, counter, kBlock, 1.0e-6f);
+            }
+            expect(reader.isPrimed());
+            expectLessThan(reader.currentAvail(ring) / kSR, 0.27, "delay after a pause of " + juce::String(paused));
+        }
+
+        //==============================================================================
         beginTest("underrun: starved reader emits silence, then re-primes and resumes");
         {
             StreamMirrorRing ring;

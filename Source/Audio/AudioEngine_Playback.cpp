@@ -6,6 +6,7 @@
 #include "AudioEngine.h"
 #include "EngineParts.h"
 #include "../MIDI/InternalSynth.h"
+#include "../RacePoint.h"
 
 using namespace EngineParts;
 
@@ -91,6 +92,7 @@ void AudioEngine::processAudioSegment(const float* const* in, int numIn, float* 
     s.monitor  = grab(monConfigLock, activeMonConfig);
     s.mirror   = grab(mirrorRingLock, activeMirrorRing);
     s.apps     = grab(appCaptureRingLock, activeAppCapVoices);
+    UTAWAVE_RACE_POINT("audio.grabbed");
     s.monitoring = inputMonitoringActive.load();
     s.liveTarget = liveMidiTargetTrack.load();
     s.anySolo    = s.snap->anySoloed() || anyAppSoloed(s);
@@ -257,6 +259,8 @@ void AudioEngine::processPlaying(Segment& s)
     s.end = s.pos + (double) s.n / currentSampleRate;
     fillPlayHead(playHead, s.pos, currentSampleRate, *s.settings, /*playing*/ true, isRecordingActive.load(),
                  loopActive.load(), loopStartSecs.load(), loopEndSecs.load());
+
+    UTAWAVE_RACE_POINT("audio.position");
 
     // トラック → フォルダ → リバーブ
     renderAudioTracks(s);
@@ -514,6 +518,7 @@ void AudioEngine::advancePosition(Segment& s)
             onLoopWrapped(s, ls);
         }
     }
+    UTAWAVE_RACE_POINT("audio.advance");
     // 処理している間に画面側がシークしていたら、そちらを優先する
     double expected = s.pos;
     currentPosition.compare_exchange_strong(expected, next);
@@ -708,12 +713,17 @@ std::array<const float*, 2> AudioEngine::recordingInput(const Segment& s, int in
 // 「ファイルの先頭はタイムラインのどこか」として使う
 void AudioEngine::writeRecordings(Segment& s)
 {
+    UTAWAVE_RACE_POINT("audio.record");
     if (s.numIn <= 0 || ! playing.load()) return;
 
     // カウントイン / プリロールの間も録っておく (クリップの左端を伸ばせば出てくる)
     if (! s.rec->targets.empty() && s.pos >= recordingWriteFromSecs.load() - 1e-6)
     {
-        if (recFirstWritePos.load(std::memory_order_relaxed) < 0.0) recFirstWritePos.store(s.pos);
+        if (recFirstWritePos.load(std::memory_order_relaxed) < 0.0)
+        {
+            wrapsAtFirstWrite.store(loopWrapCount.load());
+            recFirstWritePos.store(s.pos);
+        }
         for (auto& t : s.rec->targets)
         {
             if (t.writer == nullptr) continue;

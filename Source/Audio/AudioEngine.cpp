@@ -10,8 +10,10 @@
 #include "../MIDI/InternalSynth.h"
 #include "AudioDeviceSettings.h"
 #include "FileStreamVoice.h"
+#include "../RacePoint.h"
 #include <cmath>
 #include <unordered_map>
+#include <utility>
 
 using namespace EngineParts;
 
@@ -39,89 +41,66 @@ void AudioEngine::pushLiveMidi(const juce::MidiMessage& msg)
     pendingLiveMidi.push_back(msg);
 }
 
-// ── 録音設定スナップショットの公開・回収 (recLock の lock-free 化) ──
+// ── 音の処理に渡したものの片付け ─────────────────────────────────────
+// 差し替えて不要になったものは退役リストに置き、audio thread が手放してから (use_count()==1) 解放する。
+// 解放するのは必ず audio thread 以外。リストは画面と書き出しのスレッドから触るので reclaimLock で守る
+template <typename T>
+bool AudioEngine::sweepRetired(std::vector<std::shared_ptr<T>>& retired)
+{
+    const juce::ScopedLock r(reclaimLock);
+    retired.erase(std::remove_if(retired.begin(), retired.end(),
+                                 [](const std::shared_ptr<T>& c) { return c.use_count() == 1; }),
+                  retired.end());
+    return retired.empty();
+}
+
+// 差し替え前のものを audio thread が全部手放すまで待つ。戻った後は、そこから指していたもの (トラック・
+// プラグイン・録音ファイル) を消してよい。直前の 1 つだけを待つのでは足りない: 差し替えが 1 ブロックの間に
+// 2 回続くと、音の処理はまだ 2 つ前のものを使っている。
+// 普通は 1 ブロックで済む。機器やプラグインが固まっている時に画面まで固まらないよう、2 秒で打ち切る
+template <typename T>
+void AudioEngine::waitUntilUnused(std::vector<std::shared_ptr<T>>& retired)
+{
+    const auto deadline = juce::Time::getMillisecondCounter() + 2000;
+    for (int i = 0; ! sweepRetired(retired); ++i)
+    {
+        if ((juce::int32) (juce::Time::getMillisecondCounter() - deadline) > 0)
+        {
+            DBG("AudioEngine: the audio thread did not let go (stalled?)");
+            jassertfalse;
+            return;
+        }
+        if (i < 50) juce::Thread::yield(); else juce::Thread::sleep(1);
+    }
+}
+
+// shared を next に差し替えて、前のものを退役リストへ移す
+template <typename T>
+void AudioEngine::replaceShared(juce::SpinLock& lock, std::shared_ptr<T>& shared, std::shared_ptr<T> next,
+                                std::vector<std::shared_ptr<T>>& retired)
+{
+    std::shared_ptr<T> old;
+    {
+        const juce::SpinLock::ScopedLockType l(lock);
+        old = std::exchange(shared, std::move(next));
+    }
+    UTAWAVE_RACE_POINT("engine.published");
+    const juce::ScopedLock r(reclaimLock);
+    if (old != nullptr) retired.push_back(std::move(old));
+}
+
+// 録音の書き込み先。drain = 呼び出し側がこの後ファイルを閉じる
 void AudioEngine::publishRecConfig(std::shared_ptr<const RecordingConfig> next, bool drain)
 {
-    std::shared_ptr<const RecordingConfig> old;
-    {
-        const juce::SpinLock::ScopedLockType l(recConfigLock);
-        old = std::move(activeRecConfig);
-        activeRecConfig = std::move(next);
-    }
-    // teardown (writer 破棄を伴う) のときだけ、audio thread が旧 config を手放すまで待つ。
-    // これにより呼び出し側が直後に ThreadedWriter を破棄しても UAF にならない (旧 recLock のバリア相当)。
-    if (drain && old != nullptr)
-    {
-        // 通常は 1 ブロックで解消。500ms 超は audio thread 停止等の異常なので打ち切る
-        // (UI ハング防止。打ち切り時も retiredRecConfigs が参照を保持する)
-        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 500.0;
-        while (old.use_count() > 1)
-        {
-            if (juce::Time::getMillisecondCounterHiRes() > deadline)
-            {
-                DBG("AudioEngine: recording config drain timed out (audio thread stalled?)");
-                jassertfalse;
-                break;
-            }
-            juce::Thread::yield();
-        }
-    }
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredRecConfigs.push_back(std::move(old));
-    }
-    sweepRetiredRecConfigs();
+    replaceShared(recConfigLock, activeRecConfig, std::move(next), retiredRecConfigs);
+    if (drain) waitUntilUnused(retiredRecConfigs); else sweepRetired(retiredRecConfigs);
 }
 
-// retiredRecConfigs も message + 書き出し bg スレッドから触られうるため reclaimLock で直列化する。
-void AudioEngine::sweepRetiredRecConfigs()
-{
-    const juce::ScopedLock r(reclaimLock);
-    retiredRecConfigs.erase(
-        std::remove_if(retiredRecConfigs.begin(), retiredRecConfigs.end(),
-                       [](const std::shared_ptr<const RecordingConfig>& c) { return c.use_count() == 1; }),
-        retiredRecConfigs.end());
-}
-
-// ── モニター FX チェーン config の公開 (recConfig と同じ作法) ──
+// モニターの返し。drain = 呼び出し側がこの後トラック (= INS) を消す
 void AudioEngine::publishMonConfig(std::shared_ptr<const MonitorConfig> next, bool drain)
 {
-    std::shared_ptr<const MonitorConfig> old;
-    {
-        const juce::SpinLock::ScopedLockType l(monConfigLock);
-        old = std::move(activeMonConfig);
-        activeMonConfig = std::move(next);
-    }
-    // drain (チェーン破棄を伴う = Track 削除) のときだけ、audio thread が旧 config を手放すまで待つ。
-    // これにより呼び出し側が直後に Track (= その PluginChain) を破棄しても UAF にならない。
-    if (drain && old != nullptr)
-    {
-        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 500.0;
-        while (old.use_count() > 1)
-        {
-            if (juce::Time::getMillisecondCounterHiRes() > deadline)
-            {
-                DBG("AudioEngine: monitor config drain timed out (audio thread stalled?)");
-                jassertfalse;
-                break;
-            }
-            juce::Thread::yield();
-        }
-    }
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredMonConfigs.push_back(std::move(old));
-    }
-    sweepRetiredMonConfigs();
-}
-
-void AudioEngine::sweepRetiredMonConfigs()
-{
-    const juce::ScopedLock r(reclaimLock);
-    retiredMonConfigs.erase(
-        std::remove_if(retiredMonConfigs.begin(), retiredMonConfigs.end(),
-                       [](const std::shared_ptr<const MonitorConfig>& c) { return c.use_count() == 1; }),
-        retiredMonConfigs.end());
+    replaceShared(monConfigLock, activeMonConfig, std::move(next), retiredMonConfigs);
+    if (drain) waitUntilUnused(retiredMonConfigs); else sweepRetired(retiredMonConfigs);
 }
 
 // ── 配信ミラー出力リングの公開 ──
@@ -132,26 +111,8 @@ void AudioEngine::sweepRetiredMonConfigs()
 // またはエンジン破棄時の message thread)。
 void AudioEngine::publishMirrorRing(std::shared_ptr<StreamMirrorRing> next)
 {
-    std::shared_ptr<StreamMirrorRing> old;
-    {
-        const juce::SpinLock::ScopedLockType l(mirrorRingLock);
-        old = std::move(activeMirrorRing);
-        activeMirrorRing = std::move(next);
-    }
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredMirrorRings.push_back(std::move(old));
-    }
-    sweepRetiredMirrorRings();
-}
-
-void AudioEngine::sweepRetiredMirrorRings()
-{
-    const juce::ScopedLock r(reclaimLock);
-    retiredMirrorRings.erase(
-        std::remove_if(retiredMirrorRings.begin(), retiredMirrorRings.end(),
-                       [](const std::shared_ptr<StreamMirrorRing>& c) { return c.use_count() == 1; }),
-        retiredMirrorRings.end());
+    replaceShared(mirrorRingLock, activeMirrorRing, std::move(next), retiredMirrorRings);
+    sweepRetired(retiredMirrorRings);
 }
 
 void AudioEngine::setMirrorRing(std::shared_ptr<StreamMirrorRing> ring)
@@ -167,26 +128,8 @@ void AudioEngine::setMirrorRing(std::shared_ptr<StreamMirrorRing> ring)
 // 解放する」ことだけを防ぐ。voice は Track* を持たないのでトラック削除の drain は不要。
 void AudioEngine::publishAppCaptureVoices(std::shared_ptr<const AppCaptureVoices> next)
 {
-    std::shared_ptr<const AppCaptureVoices> old;
-    {
-        const juce::SpinLock::ScopedLockType l(appCaptureRingLock);
-        old = std::move(activeAppCapVoices);
-        activeAppCapVoices = std::move(next);
-    }
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredAppCapVoices.push_back(std::move(old));
-    }
-    sweepRetiredAppCaptureVoices();
-}
-
-void AudioEngine::sweepRetiredAppCaptureVoices()
-{
-    const juce::ScopedLock r(reclaimLock);
-    retiredAppCapVoices.erase(
-        std::remove_if(retiredAppCapVoices.begin(), retiredAppCapVoices.end(),
-                       [](const std::shared_ptr<const AppCaptureVoices>& c) { return c.use_count() == 1; }),
-        retiredAppCapVoices.end());
+    replaceShared(appCaptureRingLock, activeAppCapVoices, std::move(next), retiredAppCapVoices);
+    sweepRetired(retiredAppCapVoices);
 }
 
 void AudioEngine::setAppCaptureVoices(std::shared_ptr<const AppCaptureVoices> voices)
@@ -198,26 +141,6 @@ bool AudioEngine::hasAppCaptureVoices()
 {
     const juce::SpinLock::ScopedLockType l(appCaptureRingLock);
     return activeAppCapVoices != nullptr && !activeAppCapVoices->empty();
-}
-
-// clearPlayback 用: 退役した voice config を audio thread が手放すまで待つ (500ms 上限)。
-// config vector は engine (active/retired) と audio の一時 grab しか持たないため必ず収束する
-// (MainComponent が持つのは個々の voice で、この vector ではない)
-void AudioEngine::drainRetiredAppCapVoices()
-{
-    const auto deadline = juce::Time::getMillisecondCounter() + 500;
-    for (;;)
-    {
-        {
-            const juce::ScopedLock r(reclaimLock);
-            bool busy = false;
-            for (auto& c : retiredAppCapVoices)
-                if (c.use_count() > 1) { busy = true; break; }
-            if (!busy) { retiredAppCapVoices.clear(); return; }
-        }
-        if (juce::Time::getMillisecondCounter() > deadline) { jassertfalse; return; }
-        juce::Thread::sleep(1);
-    }
 }
 
 void AudioEngine::ensureLiveChainPrepared(PluginChain& chain)
@@ -347,27 +270,8 @@ void AudioEngine::setAppSettings(const AppSettings& s)
     appSettings = s;  // UI スレッド読み出し用 (preparePlayback の autoCrossfade / zeroCrossingFade)
 
     // audio スレッド読み出し用スナップショットを公開する (message thread からのみ呼ばれる前提)。
-    auto snap = std::make_shared<const AppSettings>(s);
-    std::shared_ptr<const AppSettings> old;
-    {
-        const juce::SpinLock::ScopedLockType l(appSettingsLock);
-        old = std::move(activeAppSettings);
-        activeAppSettings = std::move(snap);
-    }
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredAppSettings.push_back(std::move(old));
-    }
-    sweepRetiredAppSettings();
-}
-
-void AudioEngine::sweepRetiredAppSettings()
-{
-    const juce::ScopedLock r(reclaimLock);
-    retiredAppSettings.erase(
-        std::remove_if(retiredAppSettings.begin(), retiredAppSettings.end(),
-                       [](const std::shared_ptr<const AppSettings>& a) { return a.use_count() == 1; }),
-        retiredAppSettings.end());
+    replaceShared(appSettingsLock, activeAppSettings, std::make_shared<const AppSettings>(s), retiredAppSettings);
+    sweepRetired(retiredAppSettings);
 }
 
 AudioEngine::AudioEngine()
@@ -464,53 +368,9 @@ void AudioEngine::rewind()
 // 新スナップショットを公開し、旧を退役リストへ。解放可能になった退役を回収する (UI thread)。
 void AudioEngine::publishSnapshot(std::shared_ptr<PlaybackSnapshot> next)
 {
-    std::shared_ptr<PlaybackSnapshot> old;
-    {
-        const juce::SpinLock::ScopedLockType l(snapshotLock);
-        old = std::move(activeSnapshot);
-        activeSnapshot = std::move(next);
-    }
-    playbackGen.fetch_add(1, std::memory_order_relaxed);  // デクリック: 切替を audio thread に通知
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredSnapshots.push_back(std::move(old));
-    }
-    sweepRetiredSnapshots();
-}
-
-// use_count()==1 (= この retiredSnapshots だけが保持、audio/export は手放した) の退役を解放する。
-// 解放は呼び出した非 audio スレッド上で起こる (audio thread が最後の所有者になることはない)。
-// retiredSnapshots は message + 書き出し bg スレッドから触られうるため reclaimLock で直列化する。
-void AudioEngine::sweepRetiredSnapshots()
-{
-    const juce::ScopedLock r(reclaimLock);
-    retiredSnapshots.erase(
-        std::remove_if(retiredSnapshots.begin(), retiredSnapshots.end(),
-                       [](const std::shared_ptr<PlaybackSnapshot>& s) { return s.use_count() == 1; }),
-        retiredSnapshots.end());
-}
-
-// audio thread (と export) が old スナップショットを手放すまで UI thread で待つ。
-// activeSnapshot は既に差し替え済みなので、余分な参照は現ブロックを処理中のコピーのみ。
-// 1 ブロック (数ミリ秒) で解消する。旧 playbackLock の「現ブロック完了待ち」を等価再現する
-// UAF バリア (呼び出し側が直後に AudioClip/Track を破棄しても安全にする)。
-void AudioEngine::drainOldSnapshot(const std::shared_ptr<PlaybackSnapshot>& old)
-{
-    if (old == nullptr) return;
-    // 通常は 1 オーディオブロック (数ミリ秒) で解消する。500ms 待っても手放されない場合は
-    // audio thread の停止等の異常なので、UI を巻き込んでハングしないよう打ち切る
-    // (打ち切り時の旧スナップショットは retiredSnapshots が保持し続けるので即 UAF にはならない)。
-    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 500.0;
-    while (old.use_count() > 1)
-    {
-        if (juce::Time::getMillisecondCounterHiRes() > deadline)
-        {
-            DBG("AudioEngine::drainOldSnapshot timed out (audio thread stalled?)");
-            jassertfalse;
-            break;
-        }
-        juce::Thread::yield();
-    }
+    replaceShared(snapshotLock, activeSnapshot, std::move(next), retiredSnapshots);
+    playbackGen.fetch_add(1, std::memory_order_relaxed);  // つなぎ目の処理を audio thread に頼む
+    sweepRetired(retiredSnapshots);
 }
 
 void AudioEngine::applyTrackDelay(std::vector<TrackDelay>& delays, int trackIdx,
@@ -578,18 +438,10 @@ void AudioEngine::clearPlayback()
     auto cleared = std::make_shared<PlaybackSnapshot>();
     if (old) cleared->synths = old->synths;   // ボイス状態を保つ (clips/midi/buffers は空)
 
-    { const juce::SpinLock::ScopedLockType l(snapshotLock); activeSnapshot = cleared; }
-    playbackGen.fetch_add(1, std::memory_order_relaxed);  // デクリック: 切替を audio thread に通知
-
-    // UAF バリア: この後に呼び出し側が AudioClip/Track を破棄しても、audio thread が旧スナップショット
-    // (破棄予定の AudioClip*/Track* を参照する PlaybackClip 群) を読まないことを保証する。
-    // 旧 playbackLock 取得が果たしていた「audio thread の現ブロック完了待ち」を等価再現する。
-    drainOldSnapshot(old);
-    {
-        const juce::ScopedLock r(reclaimLock);
-        if (old) retiredSnapshots.push_back(std::move(old));
-    }
-    sweepRetiredSnapshots();
+    // この後に呼び出し側がクリップやトラックを消しても、audio thread が古い一覧から読まないように待つ
+    publishSnapshot(std::move(cleared));
+    old.reset();
+    waitUntilUnused(retiredSnapshots);
 
     // モニター FX チェーンも空にして drain する。この後に呼び出し側が Track (= その PluginChain) を
     // 破棄しても、audio thread が旧 config 経由でチェーンを叩かないことを保証する (UAF バリア)。
@@ -599,7 +451,7 @@ void AudioEngine::clearPlayback()
     // UAF バリア)。voice/リング自体は MainComponent が所有し続け、次の syncAppCaptureTracks
     // tick が現存トラックから再公開する (その間の取り込み音は ~50ms 途切れるだけ)
     publishAppCaptureVoices(nullptr);
-    drainRetiredAppCapVoices();
+    waitUntilUnused(retiredAppCapVoices);
 
     // allNotesOff は audio thread が processBlock で Voice 集合を触っている最中に
     // UI thread から直接呼ぶと未定義動作になりうるため、stop()/rewind() と同じく

@@ -25,7 +25,7 @@ public:
         // happens-before 関係を明示的に張る (#Minor-3)。
         if (peaksStorage == nullptr)
         {
-            peaksStorage = std::make_unique<float[]>((size_t) maxPeaks);
+            peaksStorage = std::make_unique<std::atomic<float>[]>((size_t) maxPeaks);
             peaksPtr.store(peaksStorage.get(), std::memory_order_release);
         }
 
@@ -37,7 +37,7 @@ public:
     // Audio thread only
     void pushSamples(const float* data, int numSamples)
     {
-        float* p = peaksPtr.load(std::memory_order_acquire);
+        auto* p = peaksPtr.load(std::memory_order_acquire);
         if (p == nullptr) return;  // reset() 未呼び出し (録音アームしていないトラック)
         for (int i = 0; i < numSamples; ++i)
         {
@@ -49,7 +49,7 @@ public:
                 int idx = peakCount.load(std::memory_order_relaxed);
                 if (idx < maxPeaks)
                 {
-                    p[(size_t) idx] = accumMax;
+                    p[(size_t) idx].store(accumMax, std::memory_order_relaxed);
                     peakCount.store(idx + 1, std::memory_order_release);
                 }
                 accumMax           = 0.0f;
@@ -60,7 +60,7 @@ public:
 
     // UI thread (peaksStorage の唯一の書き手は reset() = UI thread なので直接参照で安全)
     int   getPeakCount() const       { return peaksStorage ? peakCount.load(std::memory_order_acquire) : 0; }
-    float getPeak(int i)  const      { return peaksStorage ? peaksStorage[(size_t) i] : 0.0f; }
+    float getPeak(int i)  const      { return peaksStorage ? peaksStorage[(size_t) i].load(std::memory_order_relaxed) : 0.0f; }
 
     double getDurationSeconds(double sampleRate) const
     {
@@ -116,7 +116,7 @@ public:
 
             float maxVal = 0.0f;
             for (int pi = i0; pi <= i1; ++pi)
-                maxVal = std::max(maxVal, peaksStorage[(size_t) pi]);
+                maxVal = std::max(maxVal, getPeak(pi));
 
             // ズーム超過分はレーン高で頭打ち (確定クリップの jlimit(topY,botY) と同じ挙動)
             const float halfH = juce::jlimit(0.5f, 0.5f * boundsH,
@@ -133,8 +133,9 @@ private:
     // reset() (UI スレッド) で確保し、peaksStorage が所有する。
     // peaksPtr は audio スレッドが acquire-load する公開ポインタで、
     // reset() の release-store と happens-before 関係を明示的に張る (#Minor-3)。
-    std::unique_ptr<float[]>    peaksStorage;
-    std::atomic<float*>         peaksPtr  { nullptr };
+    // 値も atomic: ループ録音では周回ごとに先頭から書き直すので、画面が読んでいる所へ書くことがある
+    std::unique_ptr<std::atomic<float>[]> peaksStorage;
+    std::atomic<std::atomic<float>*>      peaksPtr { nullptr };
     std::atomic<int>            peakCount { 0 };
     float accumMax           { 0.0f };
     int   samplesAccumulated { 0 };

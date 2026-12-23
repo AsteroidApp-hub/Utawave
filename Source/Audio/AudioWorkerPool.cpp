@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "AudioWorkerPool.h"
+#include "../RacePoint.h"
 
 void AudioWorkerPool::start(int numWorkers)
 {
@@ -52,6 +53,7 @@ void AudioWorkerPool::parallelFor(int count, JobFn fn, void* ctx)
     curCtx  = ctx;
     curCount = count;
     workersDone.store(0, std::memory_order_relaxed);
+    UTAWAVE_RACE_POINT("worker.dispatch");
     nextJob.store(0, std::memory_order_release);   // 最後に公開 (acquire 側が fn/ctx/count を見える)
 
     for (int i = 0; i < toSignal; ++i) workers[(size_t) i]->wake.signal();
@@ -74,7 +76,9 @@ void AudioWorkerPool::Worker::run()
     {
         wake.wait();                 // 次ブロックの signal まで休眠 (CPU を食わない)
         if (threadShouldExit()) break;
+        UTAWAVE_RACE_POINT("worker.woke");
         pool.workLoop();
+        UTAWAVE_RACE_POINT("worker.done");
         pool.workersDone.fetch_add(1, std::memory_order_release);  // 完了を親へ通知
     }
 }

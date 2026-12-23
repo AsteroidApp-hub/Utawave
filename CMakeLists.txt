@@ -592,6 +592,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/PianoRollEditTests.cpp
         Tests/PianoRollScreenTests.cpp
         Tests/RecordingStopTests.cpp
+        Tests/ThreadRaceTests.cpp
         ${UTAWAVE_TIMELINE_SOURCES}
         Tests/TrackHeaderTests.cpp
         Source/UI/TrackHeaderPanel.cpp
@@ -612,6 +613,7 @@ if(UTAWAVE_BUILD_TESTS)
 
     # 本体と同じプラグインホスト定義に揃える (共有する JUCE モジュールの構成不一致を防ぐ)。
     target_compile_definitions(UtawaveTests PRIVATE
+        UTAWAVE_RACE_POINTS=1   # Source/RacePoint.h (配布するアプリには付けない)
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=1
@@ -681,6 +683,7 @@ if(UTAWAVE_BUILD_TESTS)
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)
     target_compile_definitions(UtawaveFlowTests PRIVATE
+        UTAWAVE_RACE_POINTS=1   # Source/RacePoint.h (配布するアプリには付けない)
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=1

@@ -4,6 +4,7 @@
 #include "RecordingManager.h"
 #include "CheckedAudioWriter.h"
 #include "../Audio/AudioEngine.h"
+#include "../RacePoint.h"
 #include <set>
 #include <utility>
 
@@ -61,6 +62,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
     recWriteFailed = std::make_shared<std::atomic<bool>>(false);
     recDroppedBase = audioEngine.getRecordingDroppedBlocks();
     sessionUsesRetro = false;
+    loopRounds = 0;
 
     // 録音開始時点の補正量を確定 (停止時のクリップ配置で使う)
     activeLatencyComp = audioEngine.getRecordingLatencyCompSecs();
@@ -86,6 +88,11 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
     // カウントイン/プリロール区間も遡及的に録る: 書き込みは再生開始位置 (playFromSec) から
     // 始め、クリップは recStartSec に fileOffset 付きで置く (左端を伸ばすとブレスを復元できる)
     const double writeFrom = juce::jmin(recStartSec, playFromSec);
+
+    // ループ再生中に R を押した時は、ファイルを用意している間に先頭へ折り返すことがある (歌い手が狙うのは
+    // ちょうどループの頭なので珍しくない)。書き始める位置を「R の位置」で待つと、次に末尾へ来るまでの
+    // 1 周がまるごと録れない。位置では待たず、用意ができ次第書く
+    const bool punchInLoop = loopRecording && audioEngine.isCurrentlyPlaying() && playFromSec >= recStartSec;
 
     const double sampleRate = audioEngine.getSampleRate();
     juce::WavAudioFormat wavFormat;
@@ -153,6 +160,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
         ar.fileStartPos  = writeFrom;
         ar.writer        = std::move(tw);
         ar.loopRec       = loopRecording;
+        ar.punchIn       = punchInLoop;
         ar.loopStart     = loopStart;
         ar.loopEnd       = loopEnd;
         // テイクのレーンは配置時に findFreeTakeLaneIndex で決める (通常録音の
@@ -163,9 +171,12 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
     }
 
     // パンチイン録音開始時刻 (ミュート位置) と書き込み開始位置を AudioEngine に通知
+    UTAWAVE_RACE_POINT("record.ready");
     if (!activeRecordings.empty() || punchFromRetro)
-        audioEngine.setRecordingActive(true, recStartSec, writeFrom);
+        audioEngine.setRecordingActive(true, punchInLoop ? juce::jmin(recStartSec, loopStart) : recStartSec,
+                                             punchInLoop ? juce::jmin(writeFrom, loopStart)   : writeFrom);
     // 全トラックのファイルを用意し終えてから、まとめて書き始める (同じブロックから始まる)
+    UTAWAVE_RACE_POINT("record.targets");
     if (! targets.empty())
         audioEngine.setRecordingTargets(std::move(targets));
 
@@ -185,6 +196,7 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
     if (punchFromRetro) finishPunchFromRetro(endPositionSeconds, takesOnly, removed);
 
     audioEngine.setRecordingTarget(nullptr, nullptr);
+    settleLoopStart();
     for (auto& ar : activeRecordings)
     {
         ar.writer.reset(); // フラッシュ・クローズ（ファイルが完全に書き終わる）
@@ -262,12 +274,27 @@ AudioClip* RecordingManager::addClip(Track& track, int laneIdx, const juce::File
 
 // ── ループ録音: 1 つのファイルを周回ごとに区切り、1 周 = 1 テイクとして上から下へ置く ──
 
+// 書き始める前に先頭へ折り返していたら、1 周目の始まりは R の位置ではなく、書き始めた位置になる
+void RecordingManager::settleLoopStart()
+{
+    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(-1.0);
+    if (fileStart < 0.0) return;   // まだ書いていない
+    for (auto& ar : activeRecordings)
+        if (ar.punchIn && fileStart < ar.startPosition)
+        {
+            ar.startPosition = fileStart;
+            ar.track->setRecordingStartPos(fileStart);   // 録音中の波形も、そこから描く
+        }
+}
+
 // pass 周目 (0 始まり) のテイクを、空いているテイクレーンへ置く。sung = その周で録れた長さ (歌い切った周は省く)
 AudioClip* RecordingManager::placeLoopTake(ActiveRecording& ar, int pass, double sung)
 {
     const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
     const auto slice = loopTakeSlice(pass, ar.startPosition, fileStart, ar.loopStart, ar.loopEnd);
-    const auto p = compensateLatency(slice.pos, juce::jmin(slice.dur, sung), slice.fileOffset, activeLatencyComp, slice.pos);
+    const double dur = juce::jmin(slice.dur, sung);
+    if (dur <= kMinTakeSecs) return nullptr;   // 末尾の直前に R を押した時の、一瞬だけの 1 周目
+    const auto p = compensateLatency(slice.pos, dur, slice.fileOffset, activeLatencyComp, slice.pos);
     if (p.dur <= kMinClipSecs) return nullptr;
 
     // 前のテイクより下から探すので、必ず下へ積まれる (停止後の Undo は上から下 = 古い順を前提にしている)
@@ -401,6 +428,14 @@ void RecordingManager::onLoopWrap()
         ar.track->setRecordingStartPos(ar.loopStart);
         ar.track->setLiveBufferLeadSecs(activeLatencyComp);
     }
+}
+
+bool RecordingManager::followLoop()
+{
+    settleLoopStart();
+    const int before = loopRounds;
+    for (const int now = audioEngine.getRecordedLoopWraps(); loopRounds < now; ++loopRounds) onLoopWrap();
+    return loopRounds != before;
 }
 
 bool RecordingManager::startRetrospectiveOnArmedTrack(double playStartSec)
