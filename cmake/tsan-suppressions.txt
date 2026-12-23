@@ -1,0 +1,6 @@
+# ThreadSanitizer で検出しないもの (外部コードの、実害が無いと確かめたものだけ)。自前コードの検出は直す。
+# 使い方: TSAN_OPTIONS=suppressions=cmake/tsan-suppressions.txt
+
+# JUCE の進捗ウィンドウは、処理側が書く進み具合 (double 1 つ) を画面側がそのまま読んで棒を描く。
+# 値がちぎれて読まれることは無く、読むのは表示だけ
+race:juce::ThreadWithProgressWindow::setProgress
