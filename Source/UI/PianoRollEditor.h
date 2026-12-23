@@ -4,7 +4,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Tracks/MidiClip.h"
-#include "../AppSettings.h"  // SnapMode
+#include "../AppSettings.h"
+#include "GridSnapMath.h"
 
 // MIDI クリップ用ピアノロール エディタ
 // 標準的な機能:
@@ -55,14 +56,12 @@ public:
     // FOLLOW ボタンでユーザーが追従を切替えたときの通知。
     // MainComponent がアプリ設定 (midiPagingEnabled) へ書き戻して永続化する。
     std::function<void(bool)> onFollowToggled;
-    // 絶対時刻 absSec を含む小節の次の小節頭 (absSec が小節頭ちょうどならそれ自身) を返す。
-    // 未設定なら 4/4・一定テンポで数える (途中の拍子/テンポ変更はタイムラインのルーラーで解決する)
-    std::function<double(double /*absSec*/)> barBoundaryAtOrAfter;
     // 同じトラックでこのクリップの後ろにある MIDI クリップの開始 (絶対時刻)。自動延長はここで
     // 止める (重なると両方のノートが鳴るため・ユーザー決定 2026-12)。無ければ +inf
     std::function<double()> nextClipStartAbs;
-    // プロジェクトのテンポ変更を反映する (開いた時のテンポのままだとグリッド/スナップ/ステップ長がずれる)
-    void setBpm(double newBpm) { if (newBpm > 0.0 && newBpm != bpm) { bpm = newBpm; repaint(); } }
+    // プロジェクトのテンポ/拍子 (途中の変化も) を反映する。小節番号・グリッド・吸着・ステップの長さは
+    // これで決まる (タイムラインの小節線と同じ)。変わった時だけ描き直す
+    void setTiming(const AppSettings& project);
 
     // ツールチップの表示 ON/OFF (アプリ設定 showTooltips から MainComponent が設定)。
     // ピアノロールは独立ウィンドウ (別ピア) のため、メイン画面の TooltipWindow では
@@ -280,7 +279,7 @@ private:
     void clearReadout();
 
     MidiClip&           clip;
-    double              bpm;
+    AppSettings         timing;   // テンポと拍子だけを使う (setTiming)
     std::vector<Note>   notes;
     std::set<int>       selected;
 
@@ -420,7 +419,6 @@ private:
     double         stepPosSec { 0.0 };                 // 入力カーソル (クリップ先頭からの秒)
     std::set<int>  stepHeldKeys;                       // 押下中の鍵 (全て離れたら 1 ステップ進む)
     double         stepChordPos { 0.0 };               // いま置いている和音の開始位置
-    double stepLenSecs() const { return snapModeUnitSecs(stepLenMode, bpm); }
     void   moveStepCursor(double newPos);              // クランプ + スクロール追従 + repaint
 
     // この窓専用のツールチップ表示 (setTooltipsEnabled で生成/破棄)
@@ -429,8 +427,14 @@ private:
     // グリッド (スナップ) 設定
     SnapMode       snapMode { SnapMode::Sixteenth };
     juce::ComboBox snapBox;
-    double snapTimeSecs(double secs) const;
-    double snapUnitSecs() const;
+    // 時刻はすべてクリップ先頭からの秒。グリッドはタイムラインの小節線に合わせる
+    bool   gridOn() const { return snapMode != SnapMode::Off; }
+    double snapTimeSecs(double secs) const;              // 最寄りのグリッド線 (Off ならそのまま)
+    void   drawGridLines(const std::function<void(int x, GridSnapMath::Line, int bar1)>& draw) const;
+    double nextGridLine(double secs) const;              // secs より後の最初のグリッド線
+    double beatsBetween(double a, double b) const;
+    double moveByBeats(double secs, double beats) const; // 拍で進める / 戻す
+    double stepBeats(SnapMode mode, double secs) const;  // 音価の拍数 (1/1 は secs のある小節の長さ)
 
     // 横スクロールバー (底部)
     juce::ScrollBar hScrollBar { false };  // false = 横方向

@@ -1339,11 +1339,11 @@ void MainComponent::timerCallback()
     // ライブ MIDI の出力先トラックを選択/構成に追従させる (トラック走査のみで軽量。
     // 選択変更・追加/削除/並べ替え・プロジェクト遷移の全経路を個別フックせずここで吸収)
     updateLiveMidiTarget();
-    // 開いているピアノロールへテンポの変更を伝える (BPM の編集・Undo・テンポ検出・MIDI 取り込み等の
-    // 全経路をここで吸収。setBpm は値が変わった時だけ再描画する)
+    // 開いているピアノロールへテンポ/拍子の変更を伝える (BPM の編集・Undo・テンポ検出・MIDI 取り込み等の
+    // 全経路をここで吸収。setTiming は値が変わった時だけ再描画する)
     for (auto* w : pianoRollWindows)
         if (w != nullptr)
-            if (auto* ed = w->getEditor()) ed->setBpm(bpm);
+            if (auto* ed = w->getEditor()) ed->setTiming(appSettings);
 
     checkAudioHealth();
     if (isPlaying) audioEngine.refreshGainEnvelopes();

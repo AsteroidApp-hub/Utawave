@@ -572,13 +572,7 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
                 }
             return limit;
         };
-        ed->barBoundaryAtOrAfter = [this](double absSec)
-        {
-            const auto& ruler = timelineView.getRuler();
-            const int bar = ruler.barAtTime(absSec);
-            const double start = ruler.barStartSecs(bar);
-            return (absSec - start < 1e-6) ? start : ruler.barStartSecs(bar + 1);
-        };
+        ed->setTiming(appSettings);
         ed->onFollowToggled = [this](bool v)
         {
             appPrefs.midiPagingEnabled = v;

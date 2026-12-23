@@ -69,7 +69,8 @@ inline double snapToGrid(double secs, SnapMode mode, double baseBpm,
         double best = barStart;
         auto consider = [&](double cand)
         {
-            if (std::abs(cand - secs) < std::abs(best - secs)) best = cand;
+            // ちょうど真ん中なら後ろの線へ (候補は時刻順に来る)
+            if (std::abs(cand - secs) <= std::abs(best - secs) + 1.0e-9) best = cand;
         };
         if (!barOnly && unitBeats > 1e-6)
         {
@@ -84,6 +85,43 @@ inline double snapToGrid(double secs, SnapMode mode, double baseBpm,
         return best;
     }
     return secs;
+}
+
+// グリッド 1 つ分の拍数 (音価なのでテンポに依らない。Bar は 4 だが、小節の長さは拍子で決まる)
+inline double gridBeats(SnapMode mode) { return snapModeUnitSecs(mode, 60.0); }
+
+// from 以降の線を時刻順に渡す: 小節頭 / 拍 / その間のグリッド線。
+// fn(時刻, 種類, GRID の吸着先か, 小節番号) が false を返したら終わる
+enum class Line { Bar, Beat, Sub };
+
+template <typename Fn>
+void forEachLine(double from, SnapMode mode, const AppSettings& s, Fn&& fn)
+{
+    const double unit = (mode == SnapMode::Off || mode == SnapMode::Bar) ? 0.0 : gridBeats(mode);
+    double barStart = 0.0;
+    for (int bar = 1; bar <= 100000; ++bar)
+    {
+        const int    n      = std::max(1, meterNumAtBar1(bar, s.meterNumerator, s.meterChanges));
+        const double barEnd = TempoMap::advance(barStart, n, s.initialBpm, s.bpmChanges);
+        if (barEnd > from)
+        {
+            int beat = 0, k = 0;
+            while (true)
+            {
+                const double sub = unit > 0.0 ? k * unit : (double) n;
+                const double p   = std::min((double) beat, sub);
+                if (p >= n - 1.0e-6) break;
+                const bool onBeat = beat <= p + 1.0e-6, onGrid = sub <= p + 1.0e-6;
+                if (onBeat) ++beat;
+                if (onGrid) ++k;
+                const double t = TempoMap::advance(barStart, p, s.initialBpm, s.bpmChanges);
+                if (t < from) continue;
+                if (! fn(t, p == 0.0 ? Line::Bar : onBeat ? Line::Beat : Line::Sub,
+                         onGrid || (p == 0.0 && mode != SnapMode::Off), bar)) return;
+            }
+        }
+        barStart = barEnd;
+    }
 }
 
 } // namespace GridSnapMath

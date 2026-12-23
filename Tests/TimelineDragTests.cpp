@@ -307,7 +307,7 @@ public:
     {
         beginTest("bar lines and grid agree with the beats that are heard, for random tempo/meter maps");
         juce::Random rng(20261223);
-        int wrongLine = 0, wrongBar = 0, wrongName = 0, wrongSnap = 0;
+        int wrongLine = 0, wrongBar = 0, wrongName = 0, wrongSnap = 0, wrongRoll = 0;
         for (int song = 0; song < 200; ++song)
         {
             AppSettings s;
@@ -349,11 +349,31 @@ public:
                 s.getMeterAtBar(bar, num, den);
                 beats += num;
             }
+
+            // ピアノロールが描く線: 小節頭はルーラーと同じ番号・同じ時刻、順番どおり、吸着先は動かない
+            const SnapMode modes[] { SnapMode::Off, SnapMode::Bar, SnapMode::Half, SnapMode::Quarter, SnapMode::Sixteenth, SnapMode::QuarterT };
+            const auto mode = modes[song % 6];
+            double last = -1.0;
+            int    bars = 0;
+            GridSnapMath::forEachLine(0.0, mode, s, [&](double t, GridSnapMath::Line kind, bool onGrid, int bar)
+            {
+                if (t <= last) ++wrongRoll;
+                last = t;
+                if (kind == GridSnapMath::Line::Bar && (++bars != bar || std::abs(t - r.barStartSecs(bar)) > 1.0e-9)) ++wrongRoll;
+                const double b = s.beatsAtTime(t);
+                if (kind == GridSnapMath::Line::Beat && std::abs(b - std::round(b)) > 1.0e-6) ++wrongRoll;
+                const double snapped = GridSnapMath::snapToGrid(t, mode, s.initialBpm, s.bpmChanges, s.meterNumerator, s.meterChanges);
+                if (onGrid && std::abs(snapped - t) > 1.0e-7) ++wrongRoll;
+                if (! onGrid && mode != SnapMode::Off && std::abs(snapped - t) < 1.0e-4) ++wrongRoll;
+                return bar < 20;
+            });
+            if (bars != 20) ++wrongRoll;
         }
         expectEquals(wrongLine, 0, "bar lines off the beat");
         expectEquals(wrongBar,  0, "bar number at a bar line");
         expectEquals(wrongName, 0, "position display at a bar line");
         expectEquals(wrongSnap, 0, "grid lines off the beat");
+        expectEquals(wrongRoll, 0, "piano roll lines");
     }
 
     // テンポの旗を動かす時は、動かしている旗を除いた拍に吸着する (自分自身のテンポで吸着先が変わらない)

@@ -59,8 +59,9 @@ namespace
 
 PianoRollEditor::PianoRollEditor(MidiClip& clipRef, double projectBpm,
                                  double initialFocusTimeSec)
-    : clip(clipRef), bpm(projectBpm)
+    : clip(clipRef)
 {
+    timing.initialBpm = projectBpm;
     setWantsKeyboardFocus(true);
     rebuildNotesFromClip();
 
@@ -906,8 +907,8 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
         // ペンで作成中: 横ドラッグで長さ (グリッド単位)、縦ドラッグでピッチを調整
         auto& n = notes[(size_t) createdNoteIdx];
         double newEnd = snapTimeSecs(xToTime(e.x));
-        const double u = snapUnitSecs();
-        newEnd = juce::jmax(newEnd, createdStartSec + ((u > 0.0) ? u : 0.01));
+        newEnd = juce::jmax(newEnd, gridOn() ? moveByBeats(createdStartSec, stepBeats(snapMode, createdStartSec))
+                                             : createdStartSec + 0.01);
         if (clipLen > 0.0) newEnd = juce::jmin(newEnd, clipLen);
         n.durationSec = juce::jmax(0.01, newEnd - createdStartSec);
         const int newPitch = yToPitch(e.y);
@@ -1006,8 +1007,7 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
         // ctrlMsgs は時刻順を保つ必要があるため、外して作り直して挿入し直す
         const double maxT = (clipLen > 0.0) ? juce::jmax(0.0, clipLen - 1e-4) : 1.0e9;
         double t = juce::jlimit(0.0, maxT, xToTime(e.x));
-        const double u = (e.mods.isCommandDown() && e.mods.isAltDown()) ? 0.0 : snapUnitSecs();
-        if (u > 0.0) t = juce::jlimit(0.0, maxT, std::round(t / u) * u);
+        if (! (e.mods.isCommandDown() && e.mods.isAltDown())) t = juce::jlimit(0.0, maxT, snapTimeSecs(t));
         const int v = laneValueFromY(e.y, ctrlLane);
         ctrlMsgs.erase(ctrlMsgs.begin() + ctrlPointIdx);
         ctrlPointIdx = insertLaneEvent(makeLaneMessage(ctrlLane, v, t));
@@ -1173,8 +1173,7 @@ int PianoRollEditor::createNoteAt(juce::Point<int> pos)
     const double clipLen = clip.getDuration();
     double start = snapTimeSecs(juce::jmax(0.0, xToTime(pos.x)));
     if (clipLen > 0.0 && start >= clipLen) return -1;
-    const double u = snapUnitSecs();
-    double dur = (u > 0.0) ? juce::jmax(0.05, u) : defaultNoteDurSec;
+    double dur = gridOn() ? juce::jmax(0.05, moveByBeats(start, stepBeats(snapMode, start)) - start) : defaultNoteDurSec;
     if (clipLen > 0.0)
     {
         start = juce::jmin(start, clipLen - 0.01);
@@ -1472,12 +1471,11 @@ bool PianoRollEditor::keyPressed(const juce::KeyPress& k)
     // ノートのナッジより優先する (ステップ入力の主操作のため)。↑/↓ は従来どおりピッチナッジ
     if (stepMode && !mods.isAnyModifierKeyDown())
     {
-        const double len = stepLenSecs();
-        if (len > 0.0)
-        {
-            if (k.getKeyCode() == juce::KeyPress::leftKey)  { moveStepCursor(stepPosSec - len); return true; }
-            if (k.getKeyCode() == juce::KeyPress::rightKey) { moveStepCursor(stepPosSec + len); return true; }
-        }
+        // 戻る時の 1/1 は、手前の小節の長さ
+        if (k.getKeyCode() == juce::KeyPress::leftKey)
+        { moveStepCursor(moveByBeats(stepPosSec, -stepBeats(stepLenMode, stepPosSec - 0.001))); return true; }
+        if (k.getKeyCode() == juce::KeyPress::rightKey)
+        { moveStepCursor(moveByBeats(stepPosSec, stepBeats(stepLenMode, stepPosSec))); return true; }
     }
     if (k.getKeyCode() == juce::KeyPress::leftKey)   { nudgeSelected(-0.01, 0); return true; }
     if (k.getKeyCode() == juce::KeyPress::rightKey)  { nudgeSelected( 0.01, 0); return true; }
@@ -1698,21 +1696,19 @@ void PianoRollEditor::legatoSelected()
 // GRID オン時はスパンをグリッド倍数へ切り上げ、複製が拍に乗るようにする。
 // 複製後は複製側を選択 (連打で繰り返し並べられる)
 // ノートの終端 (クリップ相対秒) がクリップ末尾を越えるなら、クリップを次の小節境界まで延ばす。
-// クリップ範囲は常に小節単位の不変条件を守るため、タイムライン絶対時間で 4/4 (エディタの小節番号
-// 描画と同じ前提) の小節境界へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
+// クリップ範囲は常に小節単位の不変条件を守るため、タイムラインの小節線へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
 void PianoRollEditor::extendClipToFit(double noteEndSec)
 {
     const double clipLen = clip.getDuration();
     if (clipLen <= 0.0 || noteEndSec <= clipLen + 1e-9) return;
     const double absEnd  = clip.getStartPosition() + noteEndSec;
-    double newDur;
-    if (barBoundaryAtOrAfter)
-        newDur = barBoundaryAtOrAfter(absEnd) - clip.getStartPosition();
-    else
+    double newDur = clipLen;
+    GridSnapMath::forEachLine(absEnd - 1.0e-6, SnapMode::Bar, timing, [&](double t, GridSnapMath::Line kind, bool, int)
     {
-        const double barSecs = 4.0 * 60.0 / juce::jmax(1.0, bpm);
-        newDur = std::ceil(absEnd / barSecs - 1e-9) * barSecs - clip.getStartPosition();
-    }
+        if (kind != GridSnapMath::Line::Bar) return true;
+        newDur = t - clip.getStartPosition();
+        return false;
+    });
     if (nextClipStartAbs)
         newDur = juce::jmin(newDur, nextClipStartAbs() - clip.getStartPosition());
     newDur = juce::jmax(newDur, clipLen);
@@ -1763,10 +1759,14 @@ void PianoRollEditor::duplicateSelected()
         minS = juce::jmin(minS, n.startSec);
         maxE = juce::jmax(maxE, n.startSec + n.durationSec);
     }
-    double span = maxE - minS;
+    // ずらす量は拍で数える (途中でテンポが変わる曲でも、複製が拍に乗る)
+    double span = beatsBetween(minS, maxE);
     if (span <= 0.0) return;
-    const double u = snapUnitSecs();
-    if (u > 0.0) span = std::ceil(span / u - 1e-9) * u;
+    if (gridOn())
+    {
+        const double u = stepBeats(snapMode, minS);
+        span = std::ceil(span / u - 1e-6) * u;
+    }
 
     snapshotForUndo();
     std::set<int> newSel;
@@ -1775,7 +1775,9 @@ void PianoRollEditor::duplicateSelected()
     {
         if (idx < 0 || idx >= (int) notes.size()) continue;
         Note n = notes[(size_t) idx];
-        n.startSec += span;
+        const double end = moveByBeats(n.startSec + n.durationSec, span);
+        n.startSec    = moveByBeats(n.startSec, span);
+        n.durationSec = juce::jmax(0.01, end - n.startSec);
         maxCopyEnd = juce::jmax(maxCopyEnd, n.startSec + n.durationSec);
         notes.push_back(n);
         newSel.insert((int) notes.size() - 1);
@@ -1784,8 +1786,7 @@ void PianoRollEditor::duplicateSelected()
 
     // 複製がクリップ末尾を越える場合はクリップを自動延長する (旧実装は末尾でクランプ /
     // 破棄していて「複製すると短いノートになる」不具合だった)。クリップ範囲は常に小節単位の
-    // 不変条件を守るため、タイムライン絶対時間で次の小節境界 (4/4・エディタの小節番号描画と
-    // 同じ前提) へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
+    // 不変条件を守るため、次の小節線へ切り上げる。undo は MidiNotesAction の beforeDur が戻す
     extendClipToFit(maxCopyEnd);
     selected = std::move(newSel);
     fitNewNotesToClip(*selected.begin());   // 後ろのクリップの手前で止まった分は収める
@@ -1797,8 +1798,7 @@ void PianoRollEditor::duplicateSelected()
 // スナップで長さが 0 になる場合は開始の次のグリッド線まで確保する
 void PianoRollEditor::quantizeNoteEnds()
 {
-    const double u = snapUnitSecs();
-    if (u <= 0.0 || notes.empty()) return;
+    if (! gridOn() || notes.empty()) return;
 
     std::vector<int> targets;
     if (selected.empty())
@@ -1813,9 +1813,9 @@ void PianoRollEditor::quantizeNoteEnds()
     {
         if (idx < 0 || idx >= (int) notes.size()) continue;
         auto& n = notes[(size_t) idx];
-        double end = std::round((n.startSec + n.durationSec) / u) * u;
+        double end = snapTimeSecs(n.startSec + n.durationSec);
         if (end <= n.startSec + 1e-9)
-            end = (std::floor(n.startSec / u + 1e-9) + 1.0) * u;   // 次のグリッド線まで
+            end = nextGridLine(n.startSec);
         if (clipLen > 0.0) end = juce::jmin(end, clipLen);
         const double d = juce::jmax(0.01, end - n.startSec);
         if (std::abs(d - n.durationSec) < 1e-9) continue;
@@ -1946,10 +1946,9 @@ void PianoRollEditor::applyVelocityRamp()
 // キー割当の無い編集コマンドの入口。既存ショートカットのある操作もヒント付きで並べる)
 void PianoRollEditor::showNoteContextMenu()
 {
-    const bool gridOn = snapUnitSecs() > 0.0;
     juce::PopupMenu m;
-    m.addItem(1, tr(u8"クォンタイズ (開始位置)") + "  (Q)", gridOn);
-    m.addItem(2, tr(u8"終端をグリッドへ"), gridOn);
+    m.addItem(1, tr(u8"クォンタイズ (開始位置)") + "  (Q)", gridOn());
+    m.addItem(2, tr(u8"終端をグリッドへ"), gridOn());
     m.addItem(3, tr(u8"長さを揃える"), selected.size() >= 2);
     m.addItem(4, tr(u8"重なりを解消"));
     m.addSeparator();
@@ -1989,8 +1988,7 @@ void PianoRollEditor::quantizeSelected()
 {
     // クォンタイズ: 選択ノート (未選択なら全ノート) の開始位置を GRID の最寄りへスナップする。
     // 長さは維持 (クリップ末尾へはみ出す分だけ短縮)。GRID:Off のときは何もしない
-    const double u = snapUnitSecs();
-    if (u <= 0.0 || notes.empty()) return;
+    if (! gridOn() || notes.empty()) return;
 
     std::vector<int> targets;
     if (selected.empty())
@@ -2005,8 +2003,7 @@ void PianoRollEditor::quantizeSelected()
     {
         if (idx < 0 || idx >= (int) notes.size()) continue;
         auto& n = notes[(size_t) idx];
-        double s = std::round(n.startSec / u) * u;
-        s = juce::jmax(0.0, s);
+        double s = juce::jmax(0.0, snapTimeSecs(n.startSec));
         if (clipLen > 0.0) s = juce::jmin(s, juce::jmax(0.0, clipLen - 0.01));
         double d = n.durationSec;
         if (clipLen > 0.0) d = juce::jmin(d, clipLen - s);
@@ -2123,51 +2120,21 @@ void PianoRollEditor::paint(juce::Graphics& g)
     g.setColour(AppColours::separator);
     g.drawLine(0.0f, (float) topH(), (float) getWidth(), (float) topH());
 
-    // ── BPM に応じた拍のグリッド ──
-    const double secsPerBeat = 60.0 / juce::jmax(1.0, bpm);
-    g.setColour(AppColours::textDim);
+    // ── グリッドと小節番号 (クリップの「現在の」タイムライン位置で、タイムラインの小節線と揃える) ──
     g.setFont(juce::FontOptions(10.0f));
-    const double leftSec = xToTime(keyboardW);
-    const double rightSec = xToTime(getWidth());
-
-    // 細かいグリッド (SnapMode 単位、薄め)
-    const double snapU = snapUnitSecs();
-    if (snapU > 0.0 && snapU * pixelsPerSec >= 4.0)  // 4px 未満なら描画省略
+    drawGridLines([&](int x, GridSnapMath::Line kind, int bar)
     {
-        const int firstU = (int) std::floor(leftSec / snapU);
-        const int lastU  = (int) std::ceil(rightSec / snapU);
-        g.setColour(juce::Colour(0xff232527));
-        for (int i = firstU; i <= lastU; ++i)
-        {
-            const double t = i * snapU;
-            // 拍/小節と一致する場合はスキップ (下で太く描画)
-            if (std::abs(std::fmod(t, secsPerBeat)) < 0.001) continue;
-            const int x = timeToX(t);
-            if (x < keyboardW || x >= getWidth()) continue;
-            g.drawLine((float) x, (float) topH(), (float) x, (float)(getHeight() - velocityH));
-        }
-    }
-
-    // 小節番号はクリップの「現在の」タイムライン位置を反映する (クリップ移動で更新)。
-    // clip.getStartPosition() を毎フレーム読み、クリップ先頭の絶対拍数を加える。
-    const int clipStartBeats = (int) std::llround(clip.getStartPosition() / secsPerBeat);
-    const int firstBeat  = (int) std::floor(leftSec / secsPerBeat);
-    const int lastBeat   = (int) std::ceil(rightSec / secsPerBeat);
-    for (int b = firstBeat; b <= lastBeat; ++b)
-    {
-        const int x = timeToX(b * secsPerBeat);
-        if (x < keyboardW || x >= getWidth()) continue;
-        const int absBeat = b + clipStartBeats;          // 絶対拍 (タイムライン基準)
-        const bool isBar = (absBeat % 4 == 0);
-        g.setColour(isBar ? AppColours::separatorLight : AppColours::separator);
+        using Line = GridSnapMath::Line;
+        g.setColour(kind == Line::Bar ? AppColours::separatorLight
+                    : kind == Line::Beat ? AppColours::separator : juce::Colour(0xff232527));
         g.drawLine((float) x, (float) topH(), (float) x, (float)(getHeight() - velocityH));
-        if (isBar)
+        if (kind == Line::Bar)
         {
             g.setColour(AppColours::text);
-            g.drawText(juce::String(absBeat / 4 + 1), x + 2, toolbarH + 2, 40, rulerH - 4,
+            g.drawText(juce::String(bar), x + 2, toolbarH + 2, 40, rulerH - 4,
                        juce::Justification::centredLeft);
         }
-    }
+    });
 
     // クリップ範囲外 (末尾より右) を暗く塗って編集可能域を明示 (#範囲限定)
     {
@@ -2401,19 +2368,12 @@ void PianoRollEditor::drawLaneFrame(juce::Graphics& g) const
         g.reduceClipRegion(keyboardW, top + 1,
                            juce::jmax(0, getWidth() - keyboardW),
                            juce::jmax(0, cBottom - top - 1));
-        const double secsPerBeat   = 60.0 / juce::jmax(1.0, bpm);
-        const double leftSec       = xToTime(keyboardW);
-        const double rightSec      = xToTime(getWidth());
-        const int clipStartBeats   = (int) std::llround(clip.getStartPosition() / secsPerBeat);
-        for (int b = (int) std::floor(leftSec / secsPerBeat);
-             b <= (int) std::ceil(rightSec / secsPerBeat); ++b)
+        drawGridLines([&](int x, GridSnapMath::Line kind, int)
         {
-            const int x = timeToX(b * secsPerBeat);
-            if (x < keyboardW || x >= getWidth()) continue;
-            const bool isBar = ((b + clipStartBeats) % 4 == 0);
-            g.setColour(isBar ? juce::Colour(0xff2c2f33) : juce::Colour(0xff232527));
+            if (kind == GridSnapMath::Line::Sub) return;
+            g.setColour(kind == GridSnapMath::Line::Bar ? juce::Colour(0xff2c2f33) : juce::Colour(0xff232527));
             g.drawVerticalLine(x, (float)(top + 1), (float) cBottom);
-        }
+        });
         const double clipLen = clip.getDuration();
         if (clipLen > 0.0)
         {
@@ -2653,9 +2613,9 @@ void PianoRollEditor::applyCtrlDragPoint(juce::Point<int> pos, bool erase)
     // GRID オン時は入力位置をグリッドへスナップ (グリッド単位の段付き入力になる)。
     // 消去はスナップしない (掃いた範囲をそのまま消す)。
     // Cmd+Option のフリー描画は GRID を無視して 10ms 間隔の滑らかな入力 (GRID:Off と同じ)
-    const double u = ctrlFreeDraw ? 0.0 : snapUnitSecs();
-    if (!erase && u > 0.0)
-        t = juce::jlimit(0.0, maxT, std::round(t / u) * u);
+    const bool onGrid = ! ctrlFreeDraw && gridOn();
+    if (!erase && onGrid)
+        t = juce::jlimit(0.0, maxT, snapTimeSecs(t));
     const int v = laneValueFromY(pos.y, ctrlLane);
 
     // 掃いた区間の既存イベントを除去してから (erase はここまで)、新しい点を置く。
@@ -2671,13 +2631,12 @@ void PianoRollEditor::applyCtrlDragPoint(juce::Point<int> pos, bool erase)
 
     if (!erase)
     {
-        const double step = (u > 0.0) ? u : kCtrlStepSec;
         // サスティーンは 2 値 (ON/OFF) なので補間しない (掃いた区間を最後の値で埋める)
-        if (hasPrev && ctrlLane != CtrlLane::Sustain && segB - segA > step)
+        if (hasPrev && ctrlLane != CtrlLane::Sustain)
         {
             const double span = ctrlDragLastT == t ? 1.0 : (t - ctrlDragLastT);
-            const double tt0 = (u > 0.0) ? std::ceil((segA + 1e-9) / u) * u : segA + step;
-            for (double tt = tt0; tt < segB - 1e-9; tt += step)
+            auto next = [this, onGrid](double tt) { return onGrid ? nextGridLine(tt) : tt + kCtrlStepSec; };
+            for (double tt = next(segA); tt < segB - 1e-6; tt = next(tt))
             {
                 const double frac = juce::jlimit(0.0, 1.0, (tt - ctrlDragLastT) / span);
                 const int vv = (int) std::lround(ctrlDragLastV + frac * (v - ctrlDragLastV));
@@ -2710,9 +2669,7 @@ void PianoRollEditor::beginCtrlValueEdit(juce::Point<int> pos)
     const double clipLen = clip.getDuration();
     const double maxT = (clipLen > 0.0) ? juce::jmax(0.0, clipLen - 1e-4) : 1.0e9;
     double t = juce::jlimit(0.0, maxT, xToTime(pos.x));
-    const double u = snapUnitSecs();
-    if (u > 0.0)
-        t = juce::jlimit(0.0, maxT, std::round(t / u) * u);
+    t = juce::jlimit(0.0, maxT, snapTimeSecs(t));
     ctrlValueEditT = t;
 
     ctrlValueEditor = std::make_unique<juce::TextEditor>();
@@ -2912,16 +2869,83 @@ void PianoRollEditor::scrollBarMoved(juce::ScrollBar*, double newRangeStart)
     }
 }
 
-double PianoRollEditor::snapUnitSecs() const
+void PianoRollEditor::setTiming(const AppSettings& project)
 {
-    return snapModeUnitSecs(snapMode, bpm);
+    auto sameBpm   = [](const BpmChange& a, const BpmChange& b)     { return a.timeSec == b.timeSec && a.bpm == b.bpm; };
+    auto sameMeter = [](const MeterChange& a, const MeterChange& b) { return a.barIndex == b.barIndex && a.numerator == b.numerator; };
+    const auto& p = project;
+    if (p.initialBpm == timing.initialBpm && p.meterNumerator == timing.meterNumerator
+        && std::equal(p.bpmChanges.begin(), p.bpmChanges.end(), timing.bpmChanges.begin(), timing.bpmChanges.end(), sameBpm)
+        && std::equal(p.meterChanges.begin(), p.meterChanges.end(), timing.meterChanges.begin(), timing.meterChanges.end(), sameMeter))
+        return;
+    timing.initialBpm     = p.initialBpm;
+    timing.meterNumerator = p.meterNumerator;
+    timing.bpmChanges     = p.bpmChanges;
+    timing.meterChanges   = p.meterChanges;
+    repaint();
 }
 
 double PianoRollEditor::snapTimeSecs(double secs) const
 {
-    const double u = snapUnitSecs();
-    if (u <= 0.0) return secs;
-    return std::round(secs / u) * u;
+    if (! gridOn()) return secs;
+    const double at = clip.getStartPosition();
+    const double t  = GridSnapMath::snapToGrid(at + secs, snapMode, timing.initialBpm, timing.bpmChanges,
+                                               timing.meterNumerator, timing.meterChanges) - at;
+    // グリッドの途中から始まるクリップで、先頭より前の線へは吸着しない。先頭の足し引きの端数も消す
+    return secs >= 0.0 && t < 1.0e-9 ? 0.0 : t;
+}
+
+// 見えている範囲のグリッド線を渡す (x 座標, 種類, 小節番号)。詰まりすぎる細線は省く
+void PianoRollEditor::drawGridLines(const std::function<void(int, GridSnapMath::Line, int)>& draw) const
+{
+    const double at    = clip.getStartPosition();
+    const double right = xToTime(getWidth());
+    const double left  = xToTime(keyboardW);
+    const bool   fine  = gridOn() && (moveByBeats(left, GridSnapMath::gridBeats(snapMode)) - left) * pixelsPerSec >= 4.0;
+    GridSnapMath::forEachLine(at + left - 1.0e-6, fine ? snapMode : SnapMode::Off, timing,
+        [&](double t, GridSnapMath::Line kind, bool, int bar)
+        {
+            const int x = timeToX(t - at);
+            if (t - at > right || x >= getWidth()) return false;
+            if (x >= keyboardW) draw(x, kind, bar);
+            return true;
+        });
+}
+
+double PianoRollEditor::nextGridLine(double secs) const
+{
+    const double at = clip.getStartPosition();
+    double found = secs + 0.01;
+    GridSnapMath::forEachLine(at + secs + 1.0e-6, snapMode, timing, [&](double t, GridSnapMath::Line, bool onGrid, int)
+    {
+        if (onGrid) found = t - at;
+        return ! onGrid;
+    });
+    return found;
+}
+
+double PianoRollEditor::beatsBetween(double a, double b) const
+{
+    const double at = clip.getStartPosition();
+    return timing.beatsAtTime(at + b) - timing.beatsAtTime(at + a);
+}
+
+double PianoRollEditor::moveByBeats(double secs, double beats) const
+{
+    const double at = clip.getStartPosition();
+    if (beats >= 0.0)
+        return TempoMap::advance(at + secs, beats, timing.initialBpm, timing.bpmChanges) - at;
+    return TempoMap::advance(0.0, juce::jmax(0.0, timing.beatsAtTime(at + secs) + beats),
+                             timing.initialBpm, timing.bpmChanges) - at;
+}
+
+double PianoRollEditor::stepBeats(SnapMode mode, double secs) const
+{
+    if (mode != SnapMode::Bar) return GridSnapMath::gridBeats(mode);
+    int bar = 1, beat = 1, num = 4, den = 4;
+    timing.barAndBeatAtTime(clip.getStartPosition() + secs, bar, beat);
+    timing.getMeterAtBar(bar, num, den);
+    return juce::jmax(1, num);
 }
 
 // ── ステップ入力 ─────────────────────────────────────────────────────────
@@ -2964,16 +2988,12 @@ void PianoRollEditor::moveStepCursor(double newPos)
 void PianoRollEditor::handleStepInputMidi(int note, float velocity, bool isOn)
 {
     if (!stepMode) return;
-    const double len = stepLenSecs();
-    if (len <= 0.0) return;
-    const double clipLen = clip.getDuration();
-
     if (!isOn)
     {
         // 対応する note-on を受けていない迷子 note-off (S トグル前から押していた鍵等) では
         // 進めない — 空集合のまま advance すると stale な stepChordPos へカーソルが飛ぶ
         if (stepHeldKeys.erase(note) > 0 && stepHeldKeys.empty())
-            moveStepCursor(stepChordPos + len);
+            moveStepCursor(moveByBeats(stepChordPos, stepBeats(stepLenMode, stepChordPos)));
         return;
     }
 
@@ -2988,7 +3008,7 @@ void PianoRollEditor::handleStepInputMidi(int note, float velocity, bool isOn)
     // クリップ末尾に着いたら、複製/貼り付けと同じくクリップを次の小節境界まで延ばして置き続ける
     // (旧実装は末尾で何も言わずに捨てていた。ダブルクリックで作る 1 小節のクリップだと
     //  2 小節目以降のメロディが入力できなかった)
-    juce::ignoreUnused(clipLen);
+    const double len = moveByBeats(stepChordPos, stepBeats(stepLenMode, stepChordPos)) - stepChordPos;
     extendClipToFit(stepChordPos + len);
     const double newClipLen = clip.getDuration();
     if (stepChordPos >= newClipLen - 0.01)

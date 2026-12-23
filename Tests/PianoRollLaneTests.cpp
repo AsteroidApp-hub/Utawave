@@ -691,7 +691,9 @@ public:
             MidiClip clip(0.0, 1.5);
             putNote(clip, 65, 1.0, 0.75);     // 複製 [1.75, 2.5] は末尾 1.5 を越える
             PianoRollEditor ed(clip, 120.0);
-            ed.barBoundaryAtOrAfter = [](double abs) { return std::ceil(abs / 1.5 - 1e-9) * 1.5; };
+            AppSettings threeFour;
+            threeFour.meterNumerator = 3;
+            ed.setTiming(threeFour);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
             ed.duplicateSelected();

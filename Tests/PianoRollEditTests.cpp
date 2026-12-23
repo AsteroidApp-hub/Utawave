@@ -134,10 +134,68 @@ public:
     void runTest() override
     {
         testEdges();
+        testSongTiming();
         beginTest("random note edits: only the chosen notes change, and every step can be undone");
         const auto seeds = juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("UTAWAVE_EDIT_SEEDS", "1,40"), ",", "");
         for (int i = 0; i < seeds[1].getIntValue(); ++i) randomRun(seeds[0].getIntValue() + i);
         for (int op = 0; op < kOps; ++op) expect(counts[op] > 0 || seeds[1].getIntValue() < 40, "operation " + juce::String(op) + " was tried");
+    }
+
+    // 途中でテンポ/拍子が変わる曲・4/4 でない曲でも、タイムラインと同じ拍に合う
+    // (以前は「曲頭のテンポのまま・4/4・クリップ先頭が拍の頭」として数えていた)
+    void testSongTiming()
+    {
+        beginTest("quantize, duplicate, pen and step input follow the song's tempo and meter");
+        juce::Random r(20261223);
+        for (int song = 0; song < 40; ++song)
+        {
+            const juce::String at = "song " + juce::String(song) + " ";
+            Scene s;
+            AppSettings t;
+            t.initialBpm     = 60.0 + r.nextInt(12000) / 100.0;
+            t.meterNumerator = 2 + r.nextInt(6);
+            t.bpmChanges     = { { 5.0 + r.nextDouble() * 4.0, 60.0 + r.nextInt(12000) / 100.0 } };
+            t.meterChanges   = { { 2, 2 + r.nextInt(6), 4 } };
+            s.clip.setStartPosition(r.nextDouble() * 4.0);
+            s.ed->setTiming(t);
+            s.ed->setSnapMode(SnapMode::Eighth);
+            const double clipAt = s.clip.getStartPosition();
+            auto offBeat = [&](double sec) { const double h = t.beatsAtTime(clipAt + sec) * 2.0; return std::abs(h - std::round(h)); };
+            for (int i = 0; i < 6; ++i) s.put(60 + i, 0.5 + i * 0.8, 0.9 + i * 0.8, 80);
+            s.loaded();
+
+            s.key('Q');
+            s.settle();
+            auto n = s.notes();
+            expectEquals((int) n.size(), 6, at + "notes stay");
+            for (auto& x : n) expect(offBeat(x.on) < 1.0e-5, at + "quantized to the beat " + describe({ x }));
+
+            s.ed->quantizeNoteEnds();
+            s.settle();
+            for (auto& x : s.notes()) expect(offBeat(x.off) < 1.0e-5 && x.len() > 0.02, at + "ends on the beat " + describe({ x }));
+
+            s.key('A', kCmd);
+            s.key('D', kCmd);
+            s.settle();
+            n = s.notes();
+            expectEquals((int) n.size(), 12, at + "duplicated");
+            for (auto& x : n) expect(offBeat(x.on) < 1.0e-5 && offBeat(x.off) < 1.0e-5, at + "copies on the beat " + describe({ x }));
+            int bar = 0, beat = 0;
+            t.barAndBeatAtTime(clipAt + s.clip.getDuration(), bar, beat);
+            expect(beat == 1 && offBeat(s.clip.getDuration()) < 1.0e-5, at + "the clip grows to a bar line");
+
+            // ステップ入力: 1 音ごとに 1 拍進み、戻ると同じ所に戻る
+            s.ed->setPlayheadPosition(1.0);
+            s.ed->setMidiInputAvailable(true);
+            s.ed->setStepModeForTests(true);
+            const double from = s.ed->getStepPosForTests();
+            for (int i = 0; i < 4; ++i) s.key(juce::KeyPress::rightKey);
+            const double to = s.ed->getStepPosForTests();
+            const double moved = t.beatsAtTime(clipAt + to) - t.beatsAtTime(clipAt + from);
+            expectWithinAbsoluteError(moved, 2.0, 1.0e-5, at + "four eighths are two beats");
+            for (int i = 0; i < 4; ++i) s.key(juce::KeyPress::leftKey);
+            expectWithinAbsoluteError(s.ed->getStepPosForTests(), from, 1.0e-6, at + "and back");
+        }
     }
 
     void testEdges()
