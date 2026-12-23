@@ -6,6 +6,7 @@
 
 #include "FlowCommon.h"
 #include "../../Source/VST/PluginChain.h"
+#include "../../Source/Audio/builtin/BuiltInFactory.h"
 
 // ── 新規作成 → 録音 → 保存 → 開く ──
 struct FlowRecordSaveReopen : FlowTest
@@ -159,6 +160,35 @@ struct FlowClose : FlowTest
             answering({ { ask, "保存しない", [&] { app.mc.menuItemSelected(1, 0); } } },   // 2 回目は無視される
                       [&] { app.mc.menuItemSelected(1, 0); });
             expectEquals(newProjects, 1);
+        }
+
+        beginTest("turning an effect knob counts as an unsaved change");
+        {
+            App app;
+            app.mc.openExistingProject(f);
+            const auto tryKnob = [&] (PluginChain& chain, const char* where)
+            {
+                chain.insertPluginAt(0, BuiltInFactory::create("utawave.comp"));
+                pump(200);   // 挿したこと自体の「変更あり」が届いてから保存する
+                app.saveTo(f);
+                pump(200);   // つまみを見る処理 (1 秒に 20 回) が数回通るまで
+                expect(! app.dirty(), juce::String(where) + ": clean until the knob is touched");
+                auto* fx = dynamic_cast<BuiltInEffect*>(chain.getPlugin(0));
+                expect(fx != nullptr, where);
+                if (fx == nullptr) return;
+                fx->setP(0, fx->getP(0) - 3.0f);
+                expect(waitFor([&] { return app.dirty(); }), juce::String(where) + ": unsaved after the knob");
+                app.saveTo(f);
+            };
+            tryKnob(app.tracks().getTrack(0)->getPluginChain(), "track");
+            tryKnob(app.engine().getMasterChain(), "master");
+        }
+        {
+            App app;
+            app.mc.openExistingProject(f);
+            pump(300);
+            expect(app.engine().getMasterChain().getPlugin(0) != nullptr, "effects restored");
+            expect(! app.dirty(), "opening a song with effects is not a change");
         }
     }
 };

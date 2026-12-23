@@ -13,7 +13,6 @@
 #include "FileStreamVoice.h"
 #include <cmath>
 #include <unordered_map>
-#include <unordered_set>
 
 using namespace EngineParts;
 

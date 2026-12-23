@@ -3,6 +3,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include "MixBus.h"

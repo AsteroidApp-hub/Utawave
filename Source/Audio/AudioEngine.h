@@ -4,6 +4,8 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ExternalClipRenderer.h"
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <unordered_map>
 #include "../Recording/LiveRecordingBuffer.h"

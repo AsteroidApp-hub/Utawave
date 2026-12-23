@@ -8,6 +8,7 @@
 #include "../Source/Audio/Declicker.h"
 #include "../Source/Audio/EngineParts.h"
 #include "../Source/Audio/LevelMeter.h"
+#include <limits>
 
 using namespace EngineParts;
 
