@@ -253,6 +253,7 @@ void TrackHeaderView::buildMidi()
         styleButton(b);
         b.onClick = [this, shift = std::move(shift)] { edit(shift); };
         addAndMakeVisible(b);
+        listen({ &b });
     };
     add(octDownBtn,  [this] { track.setOctaveShift(track.getOctaveShift() - 1); });
     add(octUpBtn,    [this] { track.setOctaveShift(track.getOctaveShift() + 1); });
@@ -261,6 +262,7 @@ void TrackHeaderView::buildMidi()
 
     styleSmallLabel(midiInfoLabel, juce::Justification::centred);
     addAndMakeVisible(midiInfoLabel);
+    listen({ &midiInfoLabel });
 
     styleButton(waveformBtn);
     waveformBtn.onClick = [this]
@@ -321,8 +323,10 @@ void TrackHeaderView::buildApp()
     appSelectBtn.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xff3a3a3a));
     appSelectBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
     appSelectBtn.setTooltip(tr(u8"取り込むアプリを選びます (音を再生中のアプリが表示されます)"));
+    appSelectBtn.setWantsKeyboardFocus(false);
     appSelectBtn.onClick = [this] { showAppSelectMenu(); };
     addAndMakeVisible(appSelectBtn);
+    listen({ &appSelectBtn });
 }
 
 // テイクの代わりに、中のトラックを開閉するボタンにする

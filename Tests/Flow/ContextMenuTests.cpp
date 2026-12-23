@@ -357,6 +357,22 @@ private:
         items("midi", [&] { openTrack(Midi); }, { colour + " >", move + " >", dupFull, del });
         items("click", [&] { openTrack(Click); }, { colour + " >", dupFull, del });
 
+        beginTest("track menu: a right-click on any button or label opens it, and nothing else happens");
+        for (int t = 0; t < a.tracks().getTrackCount(); ++t)
+            for (int n = 0;; ++n)
+            {
+                juce::Array<juce::Component*> parts;
+                for (auto* c : header(t)->getChildren())
+                    if (c->isVisible() && c->isEnabled() && ! c->getBounds().isEmpty() && (dynamic_cast<juce::Button*>(c) != nullptr || dynamic_cast<juce::Label*>(c) != nullptr))
+                        parts.add(c);
+                if (n >= parts.size()) break;
+                const auto was = state() + a.tracks().getTrack(t)->getName();
+                const auto name = "track " + juce::String(t) + " part " + juce::String(n) + " " + parts[n]->getName();
+                if (auto* b = dynamic_cast<juce::TextButton*>(parts[n]); b != nullptr && (b->getButtonText() == "Sine" || b->getButtonText() == "Saw" || b->getButtonText() == "Square")) continue;   // 右クリックは内蔵シンセの ON / OFF
+                expect(realRightClick(*parts[n]).contains(colour), name + ": the track menu");
+                expect(state() + a.tracks().getTrack(t)->getName() == was, name + ": nothing changes");
+            }
+
         beginTest("track menu: colour, duplicate, delete");
         edits("colour", [&] { openTrack(Guide); }, { colour, "Purple" }, [&] { expect(track(Guide)->getColour() == juce::Colour(0xff7a5aa5)); });
         edits("duplicate", [&] { openTrack(Vocal); }, { dup }, [&]

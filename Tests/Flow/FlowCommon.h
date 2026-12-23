@@ -8,6 +8,7 @@
 #include <set>
 #include <thread>
 #include <typeinfo>
+#include <juce_gui_basics/detail/juce_PointerState.h>   // 本物のクリックと同じ道すじで部品を押す
 #include "../../Source/MainComponent.h"
 #include "../../Source/Audio/KeyChange.h"
 #include "../../Source/Localisation.h"
@@ -50,6 +51,12 @@ namespace peek
     FLOW_EXPOSE(performAutoSave,    void (MainComponent::*)())
     FLOW_EXPOSE(seekTo,             void (MainComponent::*)(double))
     FLOW_EXPOSE(saveProjectTo,      bool (MainComponent::*)(const juce::File&, bool))
+
+    using Target = juce::Component::SafePointer<juce::Component>;
+    struct mouseDownTag { using type = void (*)(Target, juce::MouseInputSource, const juce::detail::PointerState&, juce::Time); friend type access(mouseDownTag); };
+    struct mouseUpTag   { using type = void (*)(Target, juce::MouseInputSource, const juce::detail::PointerState&, juce::Time, juce::ModifierKeys); friend type access(mouseUpTag); };
+    template struct Expose<mouseDownTag, &juce::Component::internalMouseDown>;
+    template struct Expose<mouseUpTag,   &juce::Component::internalMouseUp>;
 }
 #define FLOW_GET(mc, name) ((mc).*access(peek::name##Tag{}))
 
@@ -332,6 +339,30 @@ struct Menu
         pump(20);
     }
 };
+
+// 本物のクリックと同じ道すじで右クリックし、押した時に開いたメニューの中身を返す (部品に付けた「見張り役」にも届く。
+// 上の rightClickAt は部品へ直接渡すだけ)。テストのアプリは窓に載っていないので、ボタンの状態だけ別の小さな窓から伝え、
+// 押す部品はこちらで選ぶ
+juce::String realRightClick(juce::Component& c)
+{
+    juce::Component window;
+    window.setSize(10, 10);
+    window.addToDesktop(0);
+    const auto source = juce::Desktop::getInstance().getMainMouseSource();
+    const auto at     = juce::detail::PointerState().withPosition(c.getLocalBounds().getCentre().toFloat());
+    const juce::ModifierKeys right(juce::ModifierKeys::rightButtonModifier);
+    const auto buttons = [&](juce::ModifierKeys m) { window.getPeer()->handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, { -1.0f, -1.0f }, m, 0.0f, 0.0f, juce::Time::currentTimeMillis()); };
+    const juce::Component::SafePointer<juce::Component> target(&c);
+    buttons(right);
+    access(peek::mouseDownTag{})(target, source, at, juce::Time::getCurrentTime());
+    const auto text = Menu::window() != nullptr ? Menu::textNow() : juce::String("no menu");
+    // メニューが開くと、JUCE はマウスの下の部品に「マウスが外れた」と伝える (ボタンは離しても押したことにならない)
+    if (target != nullptr && target->isCurrentlyBlockedByAnotherModalComponent()) target->mouseExit(mouseAt(c, {}, 0, {}));
+    buttons({});
+    if (target != nullptr) access(peek::mouseUpTag{})(target, source, at, juce::Time::getCurrentTime(), right);
+    Menu::close();
+    return text;
+}
 
 juce::AlertWindow* currentDialog()
 {
