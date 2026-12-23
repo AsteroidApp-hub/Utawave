@@ -5,355 +5,226 @@
 // 受け持った時は true を返す (TimelineView_Mouse.cpp が振り分ける)
 
 #include "TimelineView.h"
+#include "ActionMenu.h"
 #include "../MIDI/MidiClipCarve.h"
 #include "../Localisation.h"
 #include "../Tracks/MidiClip.h"
 
 bool TimelineView::pressOnMidi(const juce::MouseEvent& e)
 {
-    // ── Alt+クリック (Mac は Option) on MIDI クリップ → 分割 ──
-    if (e.mods.isLeftButtonDown() && e.mods.isAltDown())
+    const auto hit = getMidiClipAt(e.x, e.y);
+    const bool alt = e.mods.isAltDown(), adding = e.mods.isCommandDown() || e.mods.isShiftDown();
+
+    if (e.mods.isLeftButtonDown())
     {
-        auto mh = getMidiClipAt(e.x, e.y);
-        if (mh.clip != nullptr)
-        {
-            splitMidiClip(mh.track, mh.clip, juce::jmax(0.0, xToPosition(e.x)));
-            return true;
-        }
+        if (hit.clip == nullptr) return alt && ! adding && beginMidiPencil(e);
+        if (alt)         splitMidiClip(hit.track, hit.clip, juce::jmax(0.0, xToPosition(e.x)));
+        else if (adding) toggleMidiSelection(hit.clip, hit.track);
+        else             pressMidiClip(e, hit);
+        return true;
     }
-
-    // ── MIDI クリップの Shift/Cmd+クリック = 複数選択トグル (トラックまたぎ可) ──
-    if (e.mods.isLeftButtonDown() && (e.mods.isCommandDown() || e.mods.isShiftDown())
-        && !e.mods.isAltDown())
+    if (e.mods.isRightButtonDown() && hit.clip != nullptr)
     {
-        if (auto mh = getMidiClipAt(e.x, e.y); mh.clip != nullptr)
-        {
-            if (selectedMidiClip == nullptr)
-            {
-                clearAllSelections();   // Audio 側の選択は混在させない
-                selectedMidiClip  = mh.clip;
-                selectedMidiTrack = mh.track;
-            }
-            else if (mh.clip == selectedMidiClip)
-            {
-                // 主選択をもう一度クリック = 外す (追加選択があれば 1 つ目を主選択へ繰り上げる)
-                selectedMidiClip  = nullptr;
-                selectedMidiTrack = nullptr;
-                if (! extraMidiSelections.empty())
-                {
-                    selectedMidiClip  = extraMidiSelections.front().first;
-                    selectedMidiTrack = extraMidiSelections.front().second;
-                    extraMidiSelections.erase(extraMidiSelections.begin());
-                }
-            }
-            else
-            {
-                bool found = false;
-                for (auto it = extraMidiSelections.begin(); it != extraMidiSelections.end(); ++it)
-                    if (it->first == mh.clip) { extraMidiSelections.erase(it); found = true; break; }
-                if (!found) extraMidiSelections.emplace_back(mh.clip, mh.track);
-            }
-            notifySelectionChanged();
-            repaint();
-            return true;
-        }
+        if (isShowing() || isOnDesktop()) grabKeyboardFocus();   // 画面に載せないテストでは呼ばない
+        // 複数選んだうちの 1 つなら選択を保ち (まとめて削除などができる)、そうでなければそれだけを選ぶ
+        if (! isMidiClipSelected(hit.clip)) selectOnlyMidiClip(hit.clip, hit.track);
+        showMidiClipContextMenu(hit.clip, hit.track);
+        return true;
     }
-
-    // ── MIDI トラック上の左ボタン操作 (選択 / リサイズ / 移動 / 作成) ──
-    if (e.mods.isLeftButtonDown() && !e.mods.isCommandDown() && !e.mods.isShiftDown())
-    {
-        auto mh = getMidiClipAt(e.x, e.y);
-        if (mh.clip != nullptr)
-        {
-            // クリックで選択状態にする (Audio クリップ選択はクリア)
-            clearAllSelections();
-            selectedMidiClip  = mh.clip;
-            selectedMidiTrack = mh.track;
-            repaint();
-
-            // 左右端 → リサイズ開始
-            if (mh.leftEdge || mh.rightEdge)
-            {
-                resizingMidiClip    = mh.clip;
-                midiResizeLeft      = mh.leftEdge;
-                midiResizeOrigStart = mh.clip->getStartPosition();
-                midiResizeOrigEnd   = mh.clip->getEndPosition();
-                midiResizeOrigDur   = mh.clip->getDuration();
-                midiResizeOrigSeq   = mh.clip->getSequence();
-                return true;
-            }
-            // ヘッダ → 移動ドラッグ開始
-            if (mh.isHeader)
-            {
-                draggingMidiClip   = mh.clip;
-                midiDragOrigStart  = mh.clip->getStartPosition();
-                midiDragStartX     = e.x;
-                return true;
-            }
-            // ボディクリック: 選択のみ
-            return true;
-        }
-        else if (e.mods.isAltDown())
-        {
-            // Option + MIDI トラックの空きエリア → ペンシル: ドラッグでクリップ作成
-            int mti = -1;
-            if (auto* mt = midiTrackAtY(e.y, mti); mt != nullptr)
-            {
-                const double unit  = gridUnitSecs();
-                const double t     = juce::jmax(0.0, xToPosition(e.x));
-                const double start = snapTime(t);  // GRID 設定に従ってスナップ
-                if (auto* clip = mt->addMidiClip(start, unit))  // 初期サイズ = 1 グリッド単位
-                {
-                    clip->setName(mt->getName());
-                    creatingMidiClip = clip;
-                    midiCreateAnchor = start;
-                    clearAllSelections();
-                    selectedMidiClip  = clip;
-                    selectedMidiTrack = mt;
-                    // 作成中は再描画のみ。確定 (rebuild) は mouseUp で 1 回。
-                    repaint();
-                }
-                return true;
-            }
-        }
-    }
-
-    // 右クリック on MIDI クリップ → コンテキストメニュー (削除 / ピアノロール / 結合)
-    if (e.mods.isRightButtonDown())
-    {
-        auto mh = getMidiClipAt(e.x, e.y);
-        if (mh.clip != nullptr)
-        {
-            if (isShowing() || isOnDesktop()) grabKeyboardFocus();   // 画面に載せないテストでは呼ばない
-            // 複数選択に含まれるクリップの右クリックは選択を保つ (トラックのまとめ削除と同じ作法)。
-            // 選択外のクリップならそれ単体の選択に切り替える
-            if (!isMidiClipSelected(mh.clip))
-            {
-                clearAllSelections();
-                selectedMidiClip  = mh.clip;
-                selectedMidiTrack = mh.track;
-            }
-            repaint();
-            showMidiClipContextMenu(mh.clip, mh.track);
-            return true;
-        }
-    }
-
     return false;
 }
 
-void TimelineView::showMidiClipContextMenu(MidiClip* clip, Track* track)
+void TimelineView::selectOnlyMidiClip(MidiClip* clip, Track* track)
 {
-    // メニュー構築 + 表示は callAsync で遅延させる (macOS で mouseDown 内の同期表示が
-    // 直後のイベントで即閉じされる「出たり出なかったり」を防ぐ・音声クリップと同じ理由)。
-    // 選択ハイライトの repaint までは同期で済ませ即時フィードバックする
-    juce::MessageManager::callAsync(
-        [safe = juce::Component::SafePointer<TimelineView>(this),
-         clip, track]
-        {
-            auto* tv = safe.getComponent();
-            if (tv == nullptr || !tv->midiClipStillExists(clip, track)) return;
-
-            // 結合対象 = 選択中クリップのうち右クリックしたトラック上のもの (2 つ以上で活性)
-            int mergeCount = 0;
-            if (tv->selectedMidiTrack == track && tv->selectedMidiClip != nullptr) ++mergeCount;
-            for (const auto& p : tv->extraMidiSelections)
-                if (p.second == track) ++mergeCount;
-            const int selCount = tv->selectedMidiClipCount();
-
-            juce::PopupMenu m;
-            m.addItem(1, tr(u8"ピアノロールを開く"));
-            // ノートの開始位置を GRID にスナップ (GRID:Off の間は選べない)
-            m.addItem(3, tr(u8"クォンタイズ (GRID)"),
-                      snapModeUnitSecs(tv->appSettings.snapMode, tv->bpm) > 0.0);
-            if (mergeCount >= 2)
-                m.addItem(4, tr(u8"選択したMIDIクリップを結合") + " (" + juce::String(mergeCount) + ")");
-            m.addSeparator();
-            m.addItem(2, selCount >= 2 ? tr(u8"削除") + " (" + juce::String(selCount) + ")"
-                                       : tr(u8"削除"));
-            // メニュー表示中にプロジェクトを閉じる / クリップが消えることがあるため、
-            // this は SafePointer・clip/track は実行時に生存確認してから触る (UAF 防止)
-            m.showMenuAsync(juce::PopupMenu::Options(),
-                [safe, clip, track](int result)
-                {
-                    auto* tv2 = safe.getComponent();
-                    if (tv2 == nullptr || !tv2->midiClipStillExists(clip, track)) return;
-                    if (result == 1)
-                    {
-                        if (tv2->onMidiClipDoubleClicked) tv2->onMidiClipDoubleClicked(clip, track);
-                    }
-                    else if (result == 2)
-                    {
-                        // 選択全体 (右クリックしたクリップを含む) を一括削除
-                        tv2->deleteSelectedMidiClip();
-                    }
-                    else if (result == 3)
-                    {
-                        tv2->quantizeMidiClip(track, clip);
-                    }
-                    else if (result == 4)
-                    {
-                        tv2->mergeSelectedMidiClips(track);
-                    }
-                });
-        });
+    clearAllSelections();
+    selectedMidiClip  = clip;
+    selectedMidiTrack = track;
+    repaint();
 }
 
+// Shift / Cmd + クリック: 選択に足す / 外す (トラックをまたいでもよい)
+void TimelineView::toggleMidiSelection(MidiClip* clip, Track* track)
+{
+    auto& extra = extraMidiSelections;
+    const auto found = std::find_if(extra.begin(), extra.end(), [&](const auto& p) { return p.first == clip; });
+
+    if (selectedMidiClip == nullptr)
+        selectOnlyMidiClip(clip, track);   // 波形の選択とは混ぜない
+    else if (clip == selectedMidiClip)
+    {
+        // 主に選んでいるものを外す。ほかにもあれば、その 1 つ目が代わりになる
+        selectedMidiClip  = extra.empty() ? nullptr : extra.front().first;
+        selectedMidiTrack = extra.empty() ? nullptr : extra.front().second;
+        if (! extra.empty()) extra.erase(extra.begin());
+    }
+    else if (found != extra.end()) extra.erase(found);
+    else                           extra.emplace_back(clip, track);
+    notifySelectionChanged();
+    repaint();
+}
+
+// 端 = 長さを変える / タイトル = 動かす / それ以外 = 選ぶだけ
+void TimelineView::pressMidiClip(const juce::MouseEvent& e, const MidiClipHit& hit)
+{
+    selectOnlyMidiClip(hit.clip, hit.track);
+    if      (hit.leftEdge)  beginMidiDrag(MidiDrag::Kind::resizeLeft,  hit.clip, hit.track, e.x);
+    else if (hit.rightEdge) beginMidiDrag(MidiDrag::Kind::resizeRight, hit.clip, hit.track, e.x);
+    else if (hit.isHeader)  beginMidiDrag(MidiDrag::Kind::move,        hit.clip, hit.track, e.x);
+}
+
+void TimelineView::beginMidiDrag(MidiDrag::Kind kind, MidiClip* clip, Track* track, int x)
+{
+    midiDrag = { kind, clip, track, x, clip->getStartPosition(), clip->getDuration(), clip->getSequence() };
+}
+
+// Option + MIDI トラックの空いている所 = 描く (ドラッグした長さのクリップを作る)
+bool TimelineView::beginMidiPencil(const juce::MouseEvent& e)
+{
+    int index = -1;
+    auto* track = midiTrackAtY(e.y, index);
+    if (track == nullptr) return false;
+    if (auto* clip = track->addMidiClip(snapTime(juce::jmax(0.0, xToPosition(e.x))), gridUnitSecs()))
+    {
+        clip->setName(track->getName());
+        selectOnlyMidiClip(clip, track);
+        beginMidiDrag(MidiDrag::Kind::create, clip, track, e.x);
+    }
+    return true;
+}
+
+//==============================================================================
+// 動かしている間は見た目だけを変える (再生の準備をやり直すのは、離した時に 1 回)
 bool TimelineView::dragMidi(const juce::MouseEvent& e)
 {
-    // ── MIDI クリップ 左右リサイズ (GRID 単位) ──
-    if (resizingMidiClip != nullptr)
-    {
-        // Cmd (Mac)/Ctrl 押下中はスナップを一時解除して微調整 (音声リサイズと同じ操作感)。
-        const bool noSnap = e.mods.isCommandDown();
-        const double unit = gridUnitSecs();   // GRID Off でも 1 拍 (gridUnitSecs が floor する)
-        const double t    = juce::jmax(0.0, xToPosition(e.x));
-        // 最低 1 グリッド (Cmd 微調整中だけ 10ms)。元からグリッドより短いクリップは今の長さまで許す
-        // (許さないと、触っただけで長くなり、曲頭の近くでは開始が 0 秒より前になっていた)
-        const double minSize = juce::jmin(noSnap ? 0.01 : unit, midiResizeOrigDur);
-        if (isClickJitter(e))   // クリックの手ぶれでは変えない
-        {
-            resizingMidiClip->setStartPosition(midiResizeOrigStart);
-            resizingMidiClip->setDuration(midiResizeOrigDur);
-            resizingMidiClip->getSequence() = midiResizeOrigSeq;
-            repaint();
-            return true;
-        }
-        if (midiResizeLeft)
-        {
-            // 左端: GRID にスナップ (Cmd で解除)。最低 1 グリッド単位は残す。
-            double newStart = noSnap ? t : snapTime(t);
-            newStart = juce::jlimit(0.0, midiResizeOrigEnd - minSize, newStart);
-            resizingMidiClip->setStartPosition(newStart);
-            resizingMidiClip->setDuration(midiResizeOrigEnd - newStart);
-            // ノートの時刻はクリップ先頭からの秒なので、先頭が動いた分だけ逆にずらして
-            // タイムライン上の位置を保つ (前へはみ出したノートは鳴らさず、左端を戻すと元に戻る)
-            auto& seq = resizingMidiClip->getSequence();
-            seq = midiResizeOrigSeq;
-            seq.addTimeToMessages(midiResizeOrigStart - newStart);
-            seq.updateMatchedPairs();
-        }
-        else
-        {
-            // 右端: GRID にスナップ (Cmd で解除)。最低 1 グリッド単位。
-            double newEnd = noSnap ? t : snapTime(t);
-            newEnd = juce::jmax(midiResizeOrigStart + minSize, newEnd);
-            resizingMidiClip->setDuration(newEnd - midiResizeOrigStart);
-        }
-        // ドラッグ中は再描画のみ (rebuild は mouseUp で 1 回)
-        repaint();
-        return true;
-    }
+    const auto& d = midiDrag;
+    if (d.clip == nullptr) return false;
 
-    // ── MIDI クリップ 新規作成ドラッグ (Option) ──
-    if (creatingMidiClip != nullptr)
-    {
-        const double unit = gridUnitSecs();
-        const double t    = juce::jmax(0.0, xToPosition(e.x));
-        double end = snapTime(t);  // GRID 設定に従ってスナップ
-        end = juce::jmax(midiCreateAnchor + unit, end);  // 最低 1 グリッド単位
-        creatingMidiClip->setDuration(end - midiCreateAnchor);
-        // ドラッグ中は再描画のみ (rebuild は mouseUp で 1 回)
-        repaint();
-        return true;
-    }
+    // Cmd / Ctrl を押している間は、長さを変える時の吸着を一時解除する (波形と同じ)
+    const bool   resizing = d.kind == MidiDrag::Kind::resizeLeft || d.kind == MidiDrag::Kind::resizeRight;
+    const bool   noSnap   = resizing && e.mods.isCommandDown();
+    const double mouse    = juce::jmax(0.0, xToPosition(e.x));
+    const double at       = noSnap ? mouse : snapTime(mouse);
+    const double origEnd  = d.origStart + d.origDuration;
+    // 最低 1 グリッド (吸着を解除している間は 10ms)。元からそれより短いクリップは、今の長さまで許す
+    // (許さないと、触っただけで長くなり、曲頭の近くでは開始が 0 秒より前になる)
+    const double shortest = juce::jmin(noSnap ? 0.01 : gridUnitSecs(), d.origDuration);
+    const bool   jitter   = isClickJitter(e);   // クリックの手ぶれでは変えない
 
-    // ── MIDI クリップ タイトル ドラッグ移動 ──
-    if (draggingMidiClip != nullptr)
+    switch (d.kind)
     {
-        const double bps = bpm / 60.0;
-        const double dt  = (double)(e.x - midiDragStartX) / juce::jmax(1e-9, pixelsPerBeat * bps);
-        double ns = juce::jmax(0.0, midiDragOrigStart + dt);
-        ns = isClickJitter(e) ? midiDragOrigStart : snapTime(ns);  // GRID 設定に従ってスナップ (Off なら自由移動)
-        draggingMidiClip->setStartPosition(ns);
-        // ドラッグ中は再描画のみ (再生キャッシュ rebuild は mouseUp で 1 回 → カクつき防止)
-        repaint();
-        return true;
+        case MidiDrag::Kind::move:
+        {
+            const double moved = (e.x - d.startX) / juce::jmax(1.0e-9, pixelsPerBeat * bpm / 60.0);
+            d.clip->setStartPosition(jitter ? d.origStart : snapTime(juce::jmax(0.0, d.origStart + moved)));
+            break;
+        }
+        case MidiDrag::Kind::resizeLeft:
+        {
+            const double start = jitter ? d.origStart : juce::jlimit(0.0, origEnd - shortest, at);
+            d.clip->setStartPosition(start);
+            d.clip->setDuration(jitter ? d.origDuration : origEnd - start);
+            // ノートの時刻はクリップの先頭からの秒なので、先頭が動いた分だけ逆にずらして、曲の中の位置を保つ
+            // (前へはみ出したノートは鳴らさず、左端を戻すと元に戻る)
+            auto& notes = d.clip->getSequence();
+            notes = d.origNotes;
+            if (! jitter)
+            {
+                notes.addTimeToMessages(d.origStart - start);
+                notes.updateMatchedPairs();
+            }
+            break;
+        }
+        case MidiDrag::Kind::resizeRight:
+            d.clip->setDuration(jitter ? d.origDuration : juce::jmax(shortest, at - d.origStart));
+            break;
+        case MidiDrag::Kind::create:
+            d.clip->setDuration(juce::jmax(gridUnitSecs(), at - d.origStart));
+            break;
     }
-
-    return false;
+    repaint();
+    return true;
 }
 
 bool TimelineView::finishMidiDrag()
 {
-    // MIDI クリップ リサイズ終了 (start/duration の変化を Undo 対応で記録)
-    if (resizingMidiClip != nullptr)
-    {
-        auto* clip = resizingMidiClip;
-        resizingMidiClip = nullptr;
-        const double oldStart = midiResizeOrigStart;
-        const double oldDur   = midiResizeOrigDur;
-        const double newStart = clip->getStartPosition();
-        const double newDur   = clip->getDuration();
-        constexpr double kRounding = ClipState::kRounding;   // 計算の端数だけなら変わっていない
-        if ((std::abs(newStart - oldStart) > kRounding || std::abs(newDur - oldDur) > kRounding))
-        {
-            undoManager->beginNewTransaction();
-            undoManager->perform(new EditActions::MidiClipPropertyAction(
-                clip, oldStart, oldDur, newStart, newDur,
-                [this] { if (editChangeCb) editChangeCb(); repaint(); }));
-            if (newStart != oldStart)   // 左端: ノートの時刻の付け替えも同じ Undo に積む
-                undoManager->perform(new EditActions::MidiSequenceAction(
-                    clip, midiResizeOrigSeq, clip->getSequence(),
-                    [this](MidiClip* c)
-                    {
-                        if (onMidiClipContentChanged) onMidiClipContentChanged(c);
-                        if (editChangeCb) editChangeCb();
-                        repaint();
-                    }));
-            replaceMidiUnderClip(clip);   // 重なった他のクリップの部分は置き換える
-        }
-        else if (editChangeCb) editChangeCb();
-        return true;
-    }
+    if (midiDrag.clip == nullptr) return false;
+    const auto d = std::exchange(midiDrag, {});
+    if (d.kind == MidiDrag::Kind::create) finishMidiPencil(d);
+    else                                  commitMidiDrag(d);
+    return true;
+}
 
-    // MIDI クリップ 新規作成終了 (ライブ作成したクリップを Undo 対応で作り直す)
-    if (creatingMidiClip != nullptr)
+// 動かした / 長さを変えたクリップを Undo に積み、下になったほかのクリップの部分は置き換える
+void TimelineView::commitMidiDrag(const MidiDrag& d)
+{
+    const double start = d.clip->getStartPosition(), duration = d.clip->getDuration();
+    const auto differs = [](double a, double b) { return std::abs(a - b) > ClipState::kRounding; };   // 計算の端数だけなら変わっていない
+    if (! differs(start, d.origStart) && ! differs(duration, d.origDuration))
     {
-        auto* live  = creatingMidiClip;
-        auto* track = selectedMidiTrack;   // 作成時に設定済み
-        creatingMidiClip = nullptr;
-        if (track != nullptr)
-        {
-            EditActions::MidiClipReplaceAction::NewMidiClip np;
-            np.startPos = live->getStartPosition();
-            np.duration = live->getDuration();
-            np.name     = live->getName();
-            np.colour   = live->getColour();
-            np.channel  = live->getChannel();
-            np.sequence = live->getSequence();
-            selectedMidiClip = nullptr;        // live を指す選択を先に外す
-            track->extractMidiClip(live);      // ライブ作成分を取り除き
-            // 重なった既存クリップの部分は置き換え、Undo 対応で作り直す
-            std::vector<MidiClip*> removes;
-            std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
-            MidiClipCarve::carveRange(*track, np.startPos, np.startPos + np.duration, removes, adds);
-            adds.push_back(std::move(np));
-            pushMidiReplaceAction(track, std::move(removes), std::move(adds));
-        }
-        else if (editChangeCb) editChangeCb();
-        return true;
+        if (editChangeCb) editChangeCb();
+        return;
     }
+    const auto changed = [this] { if (editChangeCb) editChangeCb(); repaint(); };
+    undoManager->beginNewTransaction();
+    undoManager->perform(new EditActions::MidiClipPropertyAction(d.clip, d.origStart, d.origDuration, start, duration, changed));
+    if (d.kind == MidiDrag::Kind::resizeLeft)
+        undoManager->perform(new EditActions::MidiSequenceAction(d.clip, d.origNotes, d.clip->getSequence(),
+            [this, changed](MidiClip* c)
+            {
+                if (onMidiClipContentChanged) onMidiClipContentChanged(c);
+                changed();
+            }));
+    replaceMidiUnderClip(d.clip);
+}
 
-    // MIDI クリップ移動終了 (start の変化を Undo 対応で記録)
-    if (draggingMidiClip != nullptr)
+// 描き終えたクリップを、Undo できる形で作り直す
+void TimelineView::finishMidiPencil(const MidiDrag& d)
+{
+    EditActions::MidiClipReplaceAction::NewMidiClip made;
+    made.startPos = d.clip->getStartPosition();
+    made.duration = d.clip->getDuration();
+    made.name     = d.clip->getName();
+    made.colour   = d.clip->getColour();
+    made.channel  = d.clip->getChannel();
+    selectedMidiClip = nullptr;   // 消すクリップを指したままにしない
+    d.track->extractMidiClip(d.clip);
+
+    std::vector<MidiClip*> removes;
+    std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
+    MidiClipCarve::carveRange(*d.track, made.startPos, made.startPos + made.duration, removes, adds);
+    adds.push_back(std::move(made));
+    pushMidiReplaceAction(d.track, std::move(removes), std::move(adds));
+}
+
+//==============================================================================
+void TimelineView::showMidiClipContextMenu(MidiClip* clip, Track* track)
+{
+    // 開くのは、押した時の処理が終わってから (macOS では、中で開くと直後のイベントで閉じてしまうことがある)
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<TimelineView>(this), clip, track]
     {
-        auto* clip = draggingMidiClip;
-        draggingMidiClip = nullptr;
-        const double oldStart = midiDragOrigStart;
-        const double newStart = clip->getStartPosition();
-        const double dur      = clip->getDuration();   // 移動では尺は不変
-        if (newStart != oldStart)
-        {
-            undoManager->beginNewTransaction();
-            undoManager->perform(new EditActions::MidiClipPropertyAction(
-                clip, oldStart, dur, newStart, dur,
-                [this] { if (editChangeCb) editChangeCb(); repaint(); }));
-            replaceMidiUnderClip(clip);   // 重なった他のクリップの部分は置き換える
-        }
-        else if (editChangeCb) editChangeCb();
-        return true;
-    }
+        if (safe != nullptr) safe->openMidiClipMenu(clip, track);
+    });
+}
 
-    return false;
+void TimelineView::openMidiClipMenu(MidiClip* clip, Track* track)
+{
+    if (! midiClipStillExists(clip, track)) return;
+    // メニューを開いている間に消えることがあるので、選ばれた時にもう一度確かめる
+    const auto whileAlive = [this, clip, track](auto action)
+    {
+        return [this, clip, track, action] { if (midiClipStillExists(clip, track)) action(); };
+    };
+    const auto selection = liveMidiSelection();
+    const auto counted   = [](const juce::String& text, int n) { return n >= 2 ? text + " (" + juce::String(n) + ")" : text; };
+    const int  here = (int) std::count_if(selection.begin(), selection.end(), [&](const auto& s) { return s.second == track; });
+
+    ActionMenu m;
+    m.add(tr(u8"ピアノロールを開く"), whileAlive([this, clip, track] { if (onMidiClipDoubleClicked) onMidiClipDoubleClicked(clip, track); }));
+    m.add(tr(u8"クォンタイズ (GRID)"), whileAlive([this, clip, track] { quantizeMidiClip(track, clip); }),
+          snapModeUnitSecs(appSettings.snapMode, bpm) > 0.0);
+    if (here >= 2)
+        m.add(counted(tr(u8"選択したMIDIクリップを結合"), here), whileAlive([this, track] { mergeSelectedMidiClips(track); }));
+    m.separator();
+    m.add(counted(tr(u8"削除"), (int) selection.size()), whileAlive([this] { deleteSelectedMidiClip(); }));
+    m.show(*this, juce::PopupMenu::Options());
 }

@@ -373,7 +373,7 @@ void TimelineView::paint(juce::Graphics& g)
         trimWaveformImages();
     }
 
-    // カットラインプレビュー（Cmd ホールド中）
+    // 切る位置の線 (Option を押している間)
     if (showCutLine && content.contains(cutLineX, content.getCentreY()))
     {
         g.setColour(juce::Colour(0xffffe066).withAlpha(0.9f));

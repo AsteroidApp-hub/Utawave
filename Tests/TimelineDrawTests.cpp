@@ -92,11 +92,22 @@ struct DrawScene
         const auto now = juce::Time::getCurrentTime();
         return { juce::Desktop::getInstance().getMainMouseSource(), p, Mods(mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tv, &tv, now, pressedAt, now, 1, false };
     }
-    void hover(float px, float py) { pressedAt = { px, py }; comp.mouseMove(event({ px, py }, 0)); }
+    void hover(float px, float py, int mods = 0) { pressedAt = { px, py }; comp.mouseMove(event({ px, py }, mods)); }
     void press(float px, float py, int mods = 0) { pressedAt = { px, py }; comp.mouseDown(event({ px, py }, Mods::leftButtonModifier | mods)); }
     void drag (float px, float py, int mods = 0) { comp.mouseDrag(event({ px, py }, Mods::leftButtonModifier | mods)); }
     void release(float px, float py, int mods = 0) { comp.mouseUp(event({ px, py }, Mods::leftButtonModifier | mods)); }
     void click(float px, float py, int mods = 0) { press(px, py, mods); release(px, py, mods); }
+};
+
+// 描き直しを頼まれた範囲を集める (画面が無くても、頼み忘れを見つけられる)
+struct RepaintWatch : juce::CachedComponentImage
+{
+    explicit RepaintWatch(juce::RectangleList<int>& a) : area(a) {}
+    void paint(juce::Graphics&) override {}
+    bool invalidateAll() override { area.add({ 0, 0, 100000, 100000 }); return false; }
+    bool invalidate(const juce::Rectangle<int>& r) override { area.add(r); return false; }
+    void releaseResources() override {}
+    juce::RectangleList<int>& area;
 };
 
 // 2 枚の絵の違う所を囲む四角 (色の差が limit 以下は同じとみなす)
@@ -293,6 +304,31 @@ private:
 
     void testBadges()
     {
+        beginTest("the cut line follows the mouse while Option is down");
+        {
+            DrawScene s(folder); s.tm.addTrack("A", true, false); s.tm.addTrack("B", true, false);
+            s.clip(0, 0, 1.0, 4.0);
+            expect(s.ready());
+            const float y = (float) s.row(0).getCentreY();
+            struct Step { double at; int mods; bool line; };
+            auto before = s.shot();
+            for (const auto& step : { Step { 2.0, Mods::altModifier, true }, { 2.5, Mods::altModifier, true }, { 4.0, Mods::altModifier, true },
+                                      { 4.0, 0, false }, { 3.0, Mods::altModifier, true }, { 7.0, Mods::altModifier, false } })
+            {
+                juce::RectangleList<int> asked;
+                s.tv.setVisible(true);
+                s.tv.setCachedComponentImage(new RepaintWatch(asked));
+                s.hover((float) s.x(step.at), y, step.mods);
+                s.tv.setCachedComponentImage(nullptr);
+                const auto after = s.shot();
+                const auto moved = changed(before, after);
+                expect(moved.isEmpty() || asked.containsRectangle(moved) || asked.getBounds().contains(moved), "everything that changed is redrawn");
+                const juce::Rectangle<int> at(s.x(step.at) - 1, s.row(1).getY(), 3, s.row(1).getHeight());
+                expect((countIf(after, at, [](juce::Colour c) { return c.getRed() > 130 && c.getGreen() > 115 && c.getRed() - c.getBlue() > 40; }) > 20) == step.line, "the line is under the mouse");
+                before = after;
+            }
+        }
+
         beginTest("ARA and stretch marks");
         DrawScene s(folder);
         s.tm.addTrack("A");

@@ -168,9 +168,7 @@ public:
         rubberBandActive = false;
         swipeActive = false;
         stretchActive = false;
-        draggingMidiClip = nullptr;
-        resizingMidiClip = nullptr;
-        creatingMidiClip = nullptr;
+        midiDrag = {};
         crossfadeNeighbor = nullptr;
         draggedGainPointIdx = -1;
         preDragStates.clear();
@@ -484,6 +482,17 @@ private:
                                  bool newTransaction = true);
     enum class DragMode { None, Move, FadeIn, FadeOut, ResizeLeft, ResizeRight, CrossfadeLeft, CrossfadeRight, CrossfadeCenter, Gain, GainPoint, Selection, StretchLeft, StretchRight };
     DragMode getDragMode(const ClipRef& ref, int mouseX, int mouseY) const;
+    // その中身: フェードの角 / 左右の端と伸縮の角 / 音量 / それ以外 (選んでいるツール)。該当しなければ None
+    struct ClipBox { int left, width, top, bottom; };
+    DragMode fadeHandleAt(const ClipRef& ref, const ClipBox& box, int x, int y) const;
+    DragMode edgeAt(const ClipRef& ref, const ClipBox& box, int x, int y) const;
+    DragMode gainAt(const ClipRef& ref, const ClipBox& box, int x, int y) const;
+    DragMode toolAt(const ClipBox& box, int y) const;
+    // 重なりの X のうち、x で掴めるもの (無ければ mode = None)
+    struct CrossfadeHit { AudioClip* left { nullptr }; AudioClip* right { nullptr }; DragMode mode { DragMode::None }; };
+    CrossfadeHit crossfadeAt(const ClipRef& ref, int x) const;
+    juce::MouseCursor cursorAt(const juce::MouseEvent& e, const ClipRef& ref) const;
+    void setCutLine(bool shown, int x);
     juce::Rectangle<int> getContentArea() const;
 
     double positionToX(double seconds) const;
@@ -559,7 +568,25 @@ private:
     bool pressOnMidi(const juce::MouseEvent& e);
     bool dragMidi(const juce::MouseEvent& e);
     bool finishMidiDrag();
+    struct MidiDrag   // 掴んでいる MIDI クリップと、掴んだ時の状態
+    {
+        enum class Kind { move, resizeLeft, resizeRight, create };
+        Kind      kind { Kind::move };
+        MidiClip* clip { nullptr };   // nullptr = 掴んでいない
+        Track*    track { nullptr };
+        int       startX { 0 };
+        double    origStart { 0.0 }, origDuration { 0.0 };
+        juce::MidiMessageSequence origNotes;
+    };
+    void selectOnlyMidiClip(MidiClip* clip, Track* track);
+    void toggleMidiSelection(MidiClip* clip, Track* track);
+    void pressMidiClip(const juce::MouseEvent& e, const MidiClipHit& hit);
+    void beginMidiDrag(MidiDrag::Kind kind, MidiClip* clip, Track* track, int x);
+    bool beginMidiPencil(const juce::MouseEvent& e);
+    void commitMidiDrag(const MidiDrag& d);
+    void finishMidiPencil(const MidiDrag& d);
     void showMidiClipContextMenu(MidiClip* clip, Track* track);
+    void openMidiClipMenu(MidiClip* clip, Track* track);
 
     // 押した時 (TimelineView_MousePress.cpp)
     bool openAudioClipMenu(const juce::MouseEvent& e);
@@ -823,22 +850,7 @@ private:
 
     AppSettings appSettings;
 
-    // MIDI クリップ移動ドラッグ
-    MidiClip* draggingMidiClip { nullptr };
-    double    midiDragOrigStart { 0.0 };
-    int       midiDragStartX    { 0 };
-
-    // MIDI クリップ 左右リサイズ
-    MidiClip* resizingMidiClip   { nullptr };
-    bool      midiResizeLeft     { false };
-    double    midiResizeOrigStart{ 0.0 };
-    double    midiResizeOrigEnd  { 0.0 };
-    double    midiResizeOrigDur { 0.0 };
-    juce::MidiMessageSequence midiResizeOrigSeq;   // 左端リサイズ中もノートをタイムライン上で動かさないための元の並び
-
-    // MIDI クリップ 新規作成 (Option+ドラッグ)。anchor は小節スナップ済みの開始位置。
-    MidiClip* creatingMidiClip   { nullptr };
-    double    midiCreateAnchor   { 0.0 };
+    MidiDrag midiDrag;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimelineView)
 };

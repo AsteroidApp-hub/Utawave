@@ -7,128 +7,88 @@
 #include "../Localisation.h"
 
 // クリップのこの場所を押すと何を掴むか (カーソルの形もこれで決まる)
-TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX, int mouseY) const
+TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int x, int y) const
 {
-    if (!ref.valid()) return DragMode::None;
+    if (! ref.valid()) return DragMode::None;
+    const auto row = laneRow(ref.trackIdx, ref.laneIdx);
+    const ClipBox box { clipLeftX(*ref.clip), clipWidthPx(*ref.clip), row.top + 1, row.bottom() - 2 };
+    for (const auto part : { &TimelineView::fadeHandleAt, &TimelineView::edgeAt, &TimelineView::gainAt })
+        if (const auto mode = (this->*part)(ref, box, x, y); mode != DragMode::None) return mode;
+    return toolAt(box, y);
+}
 
-    const double bps = bpm / 60.0;
-    const int cx = clipLeftX(*ref.clip);
-    const int cw = clipWidthPx(*ref.clip);
+TimelineView::DragMode TimelineView::fadeHandleAt(const ClipRef& ref, const ClipBox& box, int x, int y) const
+{
+    const auto& clip = *ref.clip;
+    const double pps = bpm / 60.0 * pixelsPerBeat;
 
-    // クリップ上端の Y を計算してチップ領域を検出
-    const auto row       = laneRow(ref.trackIdx, ref.laneIdx);
-    const int  clipTopY  = row.top + 1;
-
-    // クリップ上部 12px がフェードチップヒットエリア
-    if (mouseY >= clipTopY && mouseY < clipTopY + 12)
+    // 上の 12px: フェードの三角
+    if (y >= box.top && y < box.top + 12)
     {
-        int fiPx    = (int)(ref.clip->getFadeInSecs()  * bps * pixelsPerBeat);
-        int foPx    = (int)(ref.clip->getFadeOutSecs() * bps * pixelsPerBeat);
-        int fiChipX = cx + fiPx;
-        int foChipX = cx + cw - foPx;
-
-        if (std::abs(mouseX - fiChipX) <= kHandleHitPx) return DragMode::FadeIn;
-        if (std::abs(mouseX - foChipX) <= kHandleHitPx) return DragMode::FadeOut;
+        if (std::abs(x - (box.left + (int) (clip.getFadeInSecs() * pps))) <= kHandleHitPx)              return DragMode::FadeIn;
+        if (std::abs(x - (box.left + box.width - (int) (clip.getFadeOutSecs() * pps))) <= kHandleHitPx) return DragMode::FadeOut;
     }
 
-    // クロスフェード境界ハンドル（XFADE ON 時、全高さで有効）
-    if (appSettings.autoCrossfade)
+    // 自動クロスフェードが ON の時は、別の音声とくっついている端のフェードを、どの高さでも掴める
+    if (! appSettings.autoCrossfade || ref.lane == nullptr) return DragMode::None;
+    const auto joined = [&](double (AudioClip::*edge)() const, double at)
     {
-        auto* lane = ref.track->getLane(ref.laneIdx);
-        if (lane)
+        return std::any_of(ref.lane->clips.begin(), ref.lane->clips.end(), [&](const auto& other)
         {
-            // 左隣クリップ（異ファイル）が接触 → このクリップの FadeIn 境界
-            for (auto& cPtr : lane->clips)
-            {
-                auto* nb = cPtr.get();
-                if (nb == ref.clip || AudioClip::isSameContinuousAudio(*nb, *ref.clip)) continue;
-                if (std::abs(nb->getEndPosition() - ref.clip->getStartPosition()) > 0.002) continue;
+            return other.get() != &clip && std::abs((other.get()->*edge)() - at) <= 0.002
+                && ! AudioClip::isSameContinuousAudio(*other, clip);
+        });
+    };
+    const auto isAt = [&](double secs) { return std::abs(x - (int) (secs * pps - scrollX)) <= kHandleHitPx; };
+    const double start = clip.getStartPosition(), end = clip.getEndPosition();
+    if (isAt(start + clip.getFadeInSecs()) && joined(&AudioClip::getEndPosition, start))   return DragMode::FadeIn;
+    if (isAt(end - clip.getFadeOutSecs())  && joined(&AudioClip::getStartPosition, end))   return DragMode::FadeOut;
+    return DragMode::None;
+}
 
-                int boundary = (int)((ref.clip->getStartPosition() + ref.clip->getFadeInSecs())
-                                     * bps * pixelsPerBeat - scrollX);
-                if (std::abs(mouseX - boundary) <= kHandleHitPx) return DragMode::FadeIn;
-            }
-            // 右隣クリップ（異ファイル）が接触 → このクリップの FadeOut 境界
-            for (auto& cPtr : lane->clips)
-            {
-                auto* nb = cPtr.get();
-                if (nb == ref.clip || AudioClip::isSameContinuousAudio(*nb, *ref.clip)) continue;
-                if (std::abs(nb->getStartPosition() - ref.clip->getEndPosition()) > 0.002) continue;
-
-                int boundary = (int)((ref.clip->getEndPosition() - ref.clip->getFadeOutSecs())
-                                     * bps * pixelsPerBeat - scrollX);
-                if (std::abs(mouseX - boundary) <= kHandleHitPx) return DragMode::FadeOut;
-            }
-        }
-    }
-
-    // 下側の角 = タイムストレッチ (左右端のリサイズ域の下部・上部はフェード三角と対になる)
+TimelineView::DragMode TimelineView::edgeAt(const ClipRef& ref, const ClipBox& box, int x, int y) const
+{
+    // 下の角 = 伸縮。ARA を使っているクリップではファイルを差し替えられないので出さない (キー変更と同じ)
+    if (timeStretchEnabled && ! ref.clip->getAra().isActive() && box.width >= 24 && box.bottom - box.top >= 24
+        && y >= box.bottom - kStretchHitPx && y <= box.bottom + 1)
     {
-        const int bottomY = row.bottom() - 2;
-        // ARA 適用中はファイルを差し替える伸縮を出さない (キー変更と同じ。差し替えると ARA の修正が外れる)
-        if (timeStretchEnabled && ! ref.clip->getAra().isActive() && cw >= 24 && bottomY - clipTopY >= 24
-            && mouseY >= bottomY - kStretchHitPx && mouseY <= bottomY + 1)
-        {
-            if (mouseX <= cx + 10)      return DragMode::StretchLeft;
-            if (mouseX >= cx + cw - 10) return DragMode::StretchRight;
-        }
+        if (x <= box.left + 10)             return DragMode::StretchLeft;
+        if (x >= box.left + box.width - 10) return DragMode::StretchRight;
     }
-
-    // 左右端 8px がリサイズエリア（クリップ幅が 20px 以上のとき有効）
-    if (cw >= 20)
+    if (box.width >= 20)
     {
-        if (mouseX <= cx + 8)      return DragMode::ResizeLeft;
-        if (mouseX >= cx + cw - 8) return DragMode::ResizeRight;
+        if (x <= box.left + 8)             return DragMode::ResizeLeft;
+        if (x >= box.left + box.width - 8) return DragMode::ResizeRight;
     }
+    return DragMode::None;
+}
 
-    // 左下ゲインウィジェット（常時）
-    const int clipBottomY = row.bottom() - 2;
-    if (cw >= 70 && (clipBottomY - clipTopY) >= 30)
-    {
-        juce::Rectangle<int> gWidget { cx + 4, clipBottomY - 13, 56, 12 };
-        if (gWidget.contains(mouseX, mouseY))
-            return DragMode::Gain;
-    }
+TimelineView::DragMode TimelineView::gainAt(const ClipRef& ref, const ClipBox& box, int x, int y) const
+{
+    // 左下の dB の表示
+    if (box.width >= 70 && box.bottom - box.top >= 30
+        && juce::Rectangle<int>(box.left + 4, box.bottom - 13, 56, 12).contains(x, y))
+        return DragMode::Gain;
+    if (! appSettings.showClipGain) return DragMode::None;
 
-    // GAIN ON 時: ブレークポイント or ゲインラインのヒット検出
-    if (appSettings.showClipGain)
-    {
-        int clipMidY = (clipTopY + clipBottomY) / 2;
-        int halfH    = (clipBottomY - clipTopY) / 2;
+    // 音量の線の点
+    const int  middle = (box.top + box.bottom) / 2, half = (box.bottom - box.top) / 2;
+    const auto base   = juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f);
+    for (const auto& p : ref.clip->getGainPoints())
+        if (std::abs(x - (box.left + (int) (p.time * (bpm / 60.0) * pixelsPerBeat))) <= kHandleHitPx
+            && std::abs(y - (middle - (int) (gainLineNorm(base + p.dB) * half))) <= kHandleHitPx)
+            return DragMode::GainPoint;
+    // 上下と左右の端を除いた所。押すと点を足す
+    const bool inside = y >= box.top + 14 && y <= box.bottom - 14 && x > box.left + 8 && x < box.left + box.width - 8;
+    return inside ? DragMode::GainPoint : DragMode::None;
+}
 
-        // 既存ブレークポイント上か
-        const auto& pts = ref.clip->getGainPoints();
-        const float baseDB = juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f);
-        for (size_t i = 0; i < pts.size(); ++i)
-        {
-            int px = cx + (int)(pts[i].time * bps * pixelsPerBeat);
-            int py = clipMidY - (int)(gainLineNorm(baseDB + pts[i].dB) * halfH);
-            if (std::abs(mouseX - px) <= kHandleHitPx && std::abs(mouseY - py) <= kHandleHitPx)
-                return DragMode::GainPoint;
-        }
-
-        // ライン上（ポイント追加可能エリア）
-        if (mouseY >= clipTopY + 14 && mouseY <= clipBottomY - 14
-            && mouseX > cx + 8 && mouseX < cx + cw - 8)
-            return DragMode::GainPoint;  // クリックで新規ポイント追加
-    }
-
-    // ── ツールモードに応じた挙動 ──
-    switch (appSettings.toolMode)
-    {
-        case ToolMode::Click:
-            return DragMode::Move;
-        case ToolMode::Selection:
-            return DragMode::Selection;
-        case ToolMode::Both:
-        {
-            int smartMidY = (clipTopY + clipBottomY) / 2;
-            if ((clipBottomY - clipTopY) >= 30 && mouseY < smartMidY)
-                return DragMode::Selection;
-            return DragMode::Move;
-        }
-    }
-    return DragMode::Move;
+TimelineView::DragMode TimelineView::toolAt(const ClipBox& box, int y) const
+{
+    if (appSettings.toolMode == ToolMode::Selection) return DragMode::Selection;
+    // 両方のツール: 上半分 = 範囲選択、下半分 = 動かす (低い行では動かすだけ)
+    const bool upperHalf = box.bottom - box.top >= 30 && y < (box.top + box.bottom) / 2;
+    return appSettings.toolMode == ToolMode::Both && upperHalf ? DragMode::Selection : DragMode::Move;
 }
 
 // 波形クリップの右クリックメニュー。クリップの上でなければ false
@@ -212,68 +172,48 @@ void TimelineView::toggleClipSelection(const ClipRef& ref)
     repaint();
 }
 
+// 見えている X だけを掴める (描く条件と同じ isCrossfadeInteractive)。右端 = 左のクリップの終わり /
+// 左端 = 右のクリップの始まり / 間 = 重なりごと動かす
+TimelineView::CrossfadeHit TimelineView::crossfadeAt(const ClipRef& ref, int x) const
+{
+    if (ref.lane == nullptr) return {};
+    const auto toX = [this](double secs) { return (int) (secs * (bpm / 60.0) * pixelsPerBeat - scrollX); };
+    for (auto& other : ref.lane->clips)
+    {
+        if (other.get() == ref.clip) continue;
+        CrossfadeHit hit { ref.clip, other.get() };
+        if (hit.right->getStartPosition() < hit.left->getStartPosition()) std::swap(hit.left, hit.right);
+        const double from = hit.right->getStartPosition(), to = hit.left->getEndPosition();
+        if (juce::jmin(to, hit.right->getEndPosition()) - from <= kOverlapEpsilonSecs
+            || ! isCrossfadeInteractive(hit.left, hit.right)) continue;
+
+        if      (std::abs(x - toX(to))   <= kXfadeHandleHitPx) hit.mode = DragMode::CrossfadeRight;
+        else if (std::abs(x - toX(from)) <= kXfadeHandleHitPx) hit.mode = DragMode::CrossfadeLeft;
+        else if (x > toX(from) && x < toX(to))                 hit.mode = DragMode::CrossfadeCenter;
+        if (hit.mode != DragMode::None) return hit;
+    }
+    return {};
+}
+
 // 重なりの X を掴む。掴める X の上でなければ false
 bool TimelineView::grabCrossfade(const juce::MouseEvent& e, const ClipRef& ref)
 {
-    const double bps_ = bpm / 60.0;
-    auto* lane = ref.track->getLane(ref.laneIdx);
-    if (lane == nullptr) return false;
-    for (auto& cPtr : lane->clips)
-    {
-        auto* nb = cPtr.get();
-        if (nb == ref.clip) continue;
+    const auto hit = crossfadeAt(ref, e.x);
+    if (hit.mode == DragMode::None) return false;
 
-        // ref と nb の overlap を計算 (双方向対応)
-        const double rS = ref.clip->getStartPosition();
-        const double rE = ref.clip->getEndPosition();
-        const double nS = nb->getStartPosition();
-        const double nE = nb->getEndPosition();
-        const double overlap = juce::jmin(rE, nE) - juce::jmax(rS, nS);
-        if (overlap <= kOverlapEpsilonSecs) continue;
-
-        // 左右を確定 (smaller start = clipA = 左, larger start = clipB = 右)
-        AudioClip* clipA = (rS <= nS) ? ref.clip : nb;
-        AudioClip* clipB = (rS <= nS) ? nb       : ref.clip;
-        const double overlapStart = clipB->getStartPosition();
-        const double overlapEnd   = clipA->getEndPosition();
-
-        // 同一連続音声 (Alt+Click 分割) のクロスフェードも、描画 (drawCrossfadeOverlay)
-        // と同じく選択/移動を許可する (#I2 撤去)。これをしないと「X は描かれるのに掴むと
-        // クリップが選ばれてしまう」不整合になる (分割片同士のクロスフェードで発生していた)。
-        // 描画と同じ条件でのみクロスフェード選択を許可する (#L3)。X が見えない
-        // 重なりを誤って「クロスフェード」として掴めてしまうのを防ぐ。
-        if (!isCrossfadeInteractive(clipA, clipB)) continue;
-
-        int xL = (int)(overlapStart * bps_ * pixelsPerBeat - scrollX);
-        int xR = (int)(overlapEnd   * bps_ * pixelsPerBeat - scrollX);
-
-        // 右端 = clipA の終わり / 左端 = clipB の始まり / 間 = 重なりごと動かす
-        DragMode mode = DragMode::None;
-        if      (std::abs(e.x - xR) <= kXfadeHandleHitPx)                                 mode = DragMode::CrossfadeRight;
-        else if (std::abs(e.x - xL) <= kXfadeHandleHitPx)                                 mode = DragMode::CrossfadeLeft;
-        else if (e.x > xL + kXfadeHandleHitPx && e.x < xR - kXfadeHandleHitPx)            mode = DragMode::CrossfadeCenter;
-        if (mode == DragMode::None) continue;
-
-        selectedCrossfade.clipA = clipA;
-        selectedCrossfade.clipB = clipB;
-        selectedClip.clear();
-        crossfadeNeighbor = clipA;
-        clipOrigStart     = clipB->getStartPosition();
-        clipOrigEnd       = clipA->getEndPosition();
-        clipBOrigEnd      = clipB->getEndPosition();
-        origFileOffset    = clipB->getFileOffset();
-        dragMode          = mode;
-        // どの掴み方でも両方のフェードが変わるので、両方を控える (片方だけだと Undo で左右非対称になる)
-        preDragStates.clear();
-        for (auto* c : { clipA, clipB })
-        {
-            auto s = ClipState::of(c);
-            preDragStates.push_back(s);
-        }
-        repaint();
-        return true;
-    }
-    return false;
+    selectedClip.clear();
+    selectedCrossfade.clipA = hit.left;
+    selectedCrossfade.clipB = hit.right;
+    crossfadeNeighbor = hit.left;
+    clipOrigStart     = hit.right->getStartPosition();
+    clipOrigEnd       = hit.left->getEndPosition();
+    clipBOrigEnd      = hit.right->getEndPosition();
+    origFileOffset    = hit.right->getFileOffset();
+    dragMode          = hit.mode;
+    // どの掴み方でも両方のフェードが変わるので、両方を控える (片方だけだと Undo で左右非対称になる)
+    preDragStates = { ClipState::of(hit.left), ClipState::of(hit.right) };
+    repaint();
+    return true;
 }
 
 // 押したクリップを選ぶ (何も無い所なら選択を外す)

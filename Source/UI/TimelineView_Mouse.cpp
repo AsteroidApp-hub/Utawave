@@ -14,141 +14,71 @@
 
 void TimelineView::mouseMove(const juce::MouseEvent& e)
 {
-    // フェードハンドルのホバー強調用: 現在マウスが乗っている AudioClip と、
-    // カーソルが当たっているフェードハンドル (FadeIn / FadeOut) を記録。
-    // 変化したときだけ repaint (クリップ境界 / ハンドル境界を跨いだ瞬間のみ)。
-    {
-        auto hr = getClipAt(e.x, e.y);
-        AudioClip* nowHover  = hr.valid() ? hr.clip : nullptr;
-        DragMode   nowHandle = DragMode::None;
-        // Alt (カット / ペンシル) 中は別モードなのでハンドル判定しない
-        if (hr.valid() && !e.mods.isAltDown())
-        {
-            auto dm = getDragMode(hr, e.x, e.y);
-            if (dm == DragMode::FadeIn || dm == DragMode::FadeOut
-                || dm == DragMode::StretchLeft || dm == DragMode::StretchRight)
-                nowHandle = dm;
-        }
-        if (nowHover != hoveredClip || nowHandle != hoveredHandle)
-        {
-            hoveredClip   = nowHover;
-            hoveredHandle = nowHandle;
-            repaint();
-        }
-    }
+    const auto ref = getClipAt(e.x, e.y);
+    const bool alt = e.mods.isAltDown();   // Option = 切る / 描く。端や角は掴まない
 
-    // MIDI クリップ上のカーソル (端=リサイズ / タイトル=ハンド)。
-    // Alt (カット/ペンシル) 中はここで早期 return せず、下の Alt ブロックで
-    // 十字カーソル (カット可) を出す。
-    if (auto mh = getMidiClipAt(e.x, e.y); mh.clip != nullptr && !e.mods.isAltDown())
+    // マウスの載っているクリップと、掴める角 (フェード / 伸縮) を強調する。変わった時だけ描き直す
+    auto handle = alt ? DragMode::None : getDragMode(ref, e.x, e.y);
+    if (handle != DragMode::FadeIn && handle != DragMode::FadeOut
+        && handle != DragMode::StretchLeft && handle != DragMode::StretchRight)
+        handle = DragMode::None;
+    if (ref.clip != hoveredClip || handle != hoveredHandle)
     {
-        if (mh.leftEdge || mh.rightEdge)
-            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
-        else if (mh.isHeader)
-            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
-        else
-            setMouseCursor(juce::MouseCursor::NormalCursor);
-        showCutLine = false;
-        return;
+        hoveredClip   = ref.clip;
+        hoveredHandle = handle;
+        repaint();
     }
+    setCutLine(alt && ref.valid(), e.x);
+    setMouseCursor(cursorAt(e, ref));
+}
 
-    // MIDI トラックの空きエリア + Option → ペンシル (十字カーソル)
+// Option を押している間、切る位置に線を出す
+void TimelineView::setCutLine(bool shown, int x)
+{
+    if (shown == showCutLine && (! shown || x == cutLineX)) return;
+    const auto strip = [this] { repaint(cutLineX - 5, 0, 10, getHeight()); };
+    if (showCutLine) strip();   // 前の線を消す
+    showCutLine = shown;
+    cutLineX    = x;
+    if (showCutLine) strip();
+}
+
+// ここを押すと何ができるかを示すカーソル
+juce::MouseCursor TimelineView::cursorAt(const juce::MouseEvent& e, const ClipRef& ref) const
+{
+    using Cursor = juce::MouseCursor;
     if (e.mods.isAltDown())
     {
-        int mti = -1;
-        if (midiTrackAtY(e.y, mti) != nullptr)
-        {
-            setMouseCursor(juce::MouseCursor::CrosshairCursor);
-            showCutLine = false;
-            return;
-        }
+        int index = -1;
+        return ref.valid() || midiTrackAtY(e.y, index) != nullptr ? Cursor::CrosshairCursor : Cursor::NormalCursor;
     }
+    if (const auto midi = getMidiClipAt(e.x, e.y); midi.clip != nullptr)
+        return midi.leftEdge || midi.rightEdge ? Cursor::LeftRightResizeCursor
+             : midi.isHeader                   ? Cursor::DraggingHandCursor
+                                               : Cursor::NormalCursor;
+    if (! ref.valid()) return Cursor::NormalCursor;
 
-    auto ref = getClipAt(e.x, e.y);
-
-    // Alt (Mac は Option) ホールド = ハサミ（カット）モード
-    if (e.mods.isAltDown())
-    {
-        showCutLine = ref.valid();
-        cutLineX    = e.x;
-        setMouseCursor(ref.valid() ? juce::MouseCursor::CrosshairCursor
-                                   : juce::MouseCursor::NormalCursor);
-        return;
-    }
-
-    showCutLine = false;
-
-    if (!ref.valid())
-    {
-        setMouseCursor(juce::MouseCursor::NormalCursor);
-        return;
-    }
-
-    // クロスフェードハンドルのカーソル検出 (双方向: ref が左でも右でも検出)
-    {
-        const double bps_ = bpm / 60.0;
-        auto* lane = ref.track->getLane(ref.laneIdx);
-        if (lane)
-        {
-            for (auto& cPtr : lane->clips)
-            {
-                auto* nb = cPtr.get();
-                if (nb == ref.clip) continue;
-                const double rS = ref.clip->getStartPosition();
-                const double rE = ref.clip->getEndPosition();
-                const double nS = nb->getStartPosition();
-                const double nE = nb->getEndPosition();
-                const double overlap = juce::jmin(rE, nE) - juce::jmax(rS, nS);
-                if (overlap <= kOverlapEpsilonSecs) continue;
-
-                AudioClip* clipA = (rS <= nS) ? ref.clip : nb;
-                AudioClip* clipB = (rS <= nS) ? nb       : ref.clip;
-                // 同一連続音声 (Alt+Click 分割) のクロスフェードも、描画 (drawCrossfadeOverlay)
-                // と同じく扱う (#I2 撤去)。既定 Linear は gainA+gainB=1 で完全再構成されコームが
-                // 出ないため、選択/移動カーソルも許可する (描画が X を出すのに掴めない不整合を防ぐ)。
-                // 描画と同じ条件でのみクロスフェードとして扱う (#L3)。X が見えない
-                // (autoCrossfade OFF かつ両フェードが小の単なる重なり) ときはカーソルを変えない。
-                if (!isCrossfadeInteractive(clipA, clipB)) continue;
-                const int xL = (int)(clipB->getStartPosition() * bps_ * pixelsPerBeat - scrollX);
-                const int xR = (int)(clipA->getEndPosition()   * bps_ * pixelsPerBeat - scrollX);
-
-                if (std::abs(e.x - xL) <= kXfadeHandleHitPx || std::abs(e.x - xR) <= kXfadeHandleHitPx)
-                {
-                    setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
-                    return;
-                }
-                if (e.x > xL + kXfadeHandleHitPx && e.x < xR - kXfadeHandleHitPx)
-                {
-                    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
-                    return;
-                }
-            }
-        }
-    }
-
-    switch (getDragMode(ref, e.x, e.y))
+    auto mode = crossfadeAt(ref, e.x).mode;
+    if (mode == DragMode::None) mode = getDragMode(ref, e.x, e.y);
+    switch (mode)
     {
         case DragMode::FadeIn:
         case DragMode::FadeOut:
         case DragMode::ResizeLeft:
         case DragMode::ResizeRight:
-            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); break;
-        case DragMode::StretchLeft:
-            setMouseCursor(juce::MouseCursor::BottomLeftCornerResizeCursor); break;
-        case DragMode::StretchRight:
-            setMouseCursor(juce::MouseCursor::BottomRightCornerResizeCursor); break;
-        case DragMode::Gain:
-            setMouseCursor(juce::MouseCursor::UpDownResizeCursor); break;
-        case DragMode::Selection:
-            setMouseCursor(juce::MouseCursor::IBeamCursor); break;
-        default:
-            setMouseCursor(juce::MouseCursor::DraggingHandCursor);   break;
+        case DragMode::CrossfadeLeft:
+        case DragMode::CrossfadeRight: return Cursor::LeftRightResizeCursor;
+        case DragMode::StretchLeft:    return Cursor::BottomLeftCornerResizeCursor;
+        case DragMode::StretchRight:   return Cursor::BottomRightCornerResizeCursor;
+        case DragMode::Gain:           return Cursor::UpDownResizeCursor;
+        case DragMode::Selection:      return Cursor::IBeamCursor;
+        default:                       return Cursor::DraggingHandCursor;
     }
 }
 
 void TimelineView::mouseExit(const juce::MouseEvent&)
 {
-    showCutLine = false;
+    setCutLine(false, 0);
     if (hoveredClip != nullptr || hoveredHandle != DragMode::None)
     {
         hoveredClip   = nullptr;
