@@ -144,6 +144,9 @@ target_sources(Utawave PRIVATE
     Source/MainComponent_Transport.cpp
     Source/MainComponent_Recording.cpp
     Source/MainComponent_Tracks.cpp
+    Source/MainComponent_PianoRoll.cpp
+    Source/MainComponent_MidiKeyboard.cpp
+    Source/UI/FloatingWindows.cpp
     Source/MainComponent_TempoDialogs.cpp
     Source/MainComponent_Preferences.cpp
     Source/MainComponent_DialogsMisc.cpp

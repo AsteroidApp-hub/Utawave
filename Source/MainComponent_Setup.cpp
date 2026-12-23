@@ -6,23 +6,7 @@
 #include "MainComponent.h"
 #include "UI/Notice.h"
 #include "CallLater.h"
-#include "MIDI/MidiRecorder.h"
-#include "Localisation.h"
-#include "AppColours.h"
-#include "Project/RecentProjects.h"
-#include "Audio/AudioDeviceSettings.h"
-#include "Audio/LufsMeter.h"
-#include "Audio/PanLaw.h"
-#include "Export/ExportEngine.h"
-#include "Export/ExportDialog.h"
 #include "VST/PluginChain.h"
-#include "Audio/builtin/BuiltInFactory.h"   // 内蔵エフェクトの複製 (formatManager では作れない)
-#include "UI/PluginManagerDialog.h"
-#include "UI/PianoRollEditor.h"
-#include "MIDI/MidiImporter.h"
-#include "MIDI/MidiImportDialog.h"
-#include "Edit/TrackActions.h"   // フォルダ所属変更の Undo (FolderAssignAction)
-#include "Audio/SampleRateCheck.h"
 #include <algorithm>
 
 MainComponent::MainComponent()
@@ -57,6 +41,45 @@ MainComponent::MainComponent()
     scheduleAraRecheck();
     installKeyHandling();
     installMenuBar();
+}
+
+// 片付ける順番に意味がある: 知らせを受け取るのを止める → 窓を閉じる → 録音と音の機器を止める
+MainComponent::~MainComponent()
+{
+    // 設定画面を開いたまま終了すると、画面側が破棄済みの audioEngine に触れて落ちる。
+    // shuttingDown は画面を閉じた時のサンプリングレート再適用 (警告表示) を止めるため
+    shuttingDown = true;
+    audioSettingsWindow.deleteAndZero();
+    pluginManagerWindow.deleteAndZero();   // スキャン中なら止めてから閉じる
+    // VBlank コールバックは message thread で来る。破棄前にここで確実に外し、
+    // onVBlank が参照する各メンバ (timelineView / audioEngine 等) より先に切り離す。
+    vblankAttachment = {};
+    // MIDI 入力コールバックは専用スレッドで来る。audioEngine 等のメンバ破棄より先に閉じる
+    midiDeviceListConnection = juce::MidiDeviceListConnection();
+    midiKeyboardInput.reset();
+   #if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu(nullptr);
+   #endif
+    // プラグインエディタは trackManager より先に閉じる必要がある（editor がプラグインを参照しているため）
+    pluginEditorWindows.clear();
+    // ピアノロールも先に閉じる (閉じる時に試聴中の音を止めるため、トラックとエンジンを触る)
+    pianoRollWindows.clear();
+    araHost.clear();       // ARA インスタンスを trackManager / pluginManager より先に破棄
+    closeLyricsWindow();   // 開いたまま終了しても位置/大きさを次回へ引き継ぐ
+    stopTimer();
+    if (autoSaveTimer) autoSaveTimer->stopTimer();
+    removeKeyListener(this);
+    if (isRecording) stopRecording();
+    // アプリケーショントラックのキャプチャを先に止める (voice 解除 → キャプチャスレッド join)
+    appTrackCaptures.stop(audioEngine);
+    // 配信ミラーを先に止める (ミラーデバイス停止 + エンジンからリング登録解除の drain)
+    streamMirror.stop(audioEngine);
+    audioEngine.shutdown();
+
+    // 未保存プロジェクト用の仮フォルダは毎回作るので、録音も自動保存も無ければ片付ける
+    // (残すと開くたびに空の Untitled-日時 フォルダが増える)
+    if (untitledProjectDir.isDirectory() && isUnusedUntitledFolder(untitledProjectDir))
+        untitledProjectDir.deleteRecursively();
 }
 
 // 録音・取り込みの置き場所
@@ -220,25 +243,13 @@ void MainComponent::connectTrackHeader()
     trackHeaderPanel.onGetTrackOutPeakR = [this](int idx) { return audioEngine.getTrackOutputPeakR(idx); };
     trackHeaderPanel.onGetTrackOutVUL   = [this](int idx) { return audioEngine.getTrackOutputVUL(idx); };
     trackHeaderPanel.onGetTrackOutVUR   = [this](int idx) { return audioEngine.getTrackOutputVUR(idx); };
-    trackHeaderPanel.onPluginAddRequest    = [this](int trackIdx, int slot) { addPluginToTrack(trackIdx, slot); };
-    trackHeaderPanel.onPluginEditRequest   = [this](int trackIdx, int slot) { openPluginEditor(trackIdx, slot); };
-    trackHeaderPanel.onPluginRemoveRequest = [this](int trackIdx, int slot)
-    {
-        removePluginFromTrack(trackIdx, slot);
-    };
-    trackHeaderPanel.onPluginSwapRequest   = [this](int trackIdx, int a, int b)
-    {
-        swapTrackPluginsUndoable(trackIdx, a, b);
-    };
-    trackHeaderPanel.onPluginBypassRequest = [this](int trackIdx, int slot)
-    {
-        togglePluginBypassUndoable(trackIdx, slot);
-    };
-    trackHeaderPanel.onPluginDropAcrossTracks = [this](int srcTrack, int srcSlot,
-                                                      int dstTrack, int dstSlot, bool copy)
-    {
-        handlePluginDropAcrossTracks(srcTrack, srcSlot, dstTrack, dstSlot, copy);
-    };
+    trackHeaderPanel.onPluginAddRequest       = [this](int track, int slot)     { choosePluginFor(track, slot); };
+    trackHeaderPanel.onPluginEditRequest      = [this](int track, int slot)     { openPluginEditor(track, slot); };
+    trackHeaderPanel.onPluginRemoveRequest    = [this](int track, int slot)     { removePlugin(track, slot); };
+    trackHeaderPanel.onPluginSwapRequest      = [this](int track, int a, int b) { swapPlugins(track, a, b); };
+    trackHeaderPanel.onPluginBypassRequest    = [this](int track, int slot)     { togglePluginBypassUndoable(track, slot); };
+    trackHeaderPanel.onPluginDropAcrossTracks = [this](int fromTrack, int fromSlot, int toTrack, int toSlot, bool copy)
+        { handlePluginDropAcrossTracks(fromTrack, fromSlot, toTrack, toSlot, copy); };
     trackHeaderPanel.onTracksDeleteRequest = [this](const std::vector<int>& indices)
     {
         deleteTracks(indices);
@@ -369,15 +380,7 @@ void MainComponent::connectTimeline()
 
     // MIDI クリップ破棄前 (分割等) に、そのクリップを参照しているピアノロールを閉じる
     timelineView.onMidiClipWillBeRemoved = [this](MidiClip* clip) { closePianoRollFor(clip); };
-    // タイムライン側の編集 (クォンタイズ等) でシーケンス内容が書き換わったら、開いている
-    // ピアノロールのノート配列を再構築する (undo/redo の外部 reload と同じ経路)
-    timelineView.onMidiClipContentChanged = [this](MidiClip* mc)
-    {
-        for (auto* w : pianoRollWindows)
-            if (w && w->getClip() == mc)
-                if (auto* ed = w->getEditor())
-                    ed->reloadNotesFromClip();
-    };
+    timelineView.onMidiClipContentChanged = [this](MidiClip* clip) { reloadPianoRollFor(clip); };
     timelineView.getAudioFolder = [this] { return getProjectAudioFolder(); };
     timelineView.onWaveformRefreshNeeded = [this]
     {
@@ -435,21 +438,13 @@ void MainComponent::connectMasterPanel()
     // マスターチェーンを MasterPanel に渡す
     masterPanel.onResetPeakHold = [this] { audioEngine.resetPeakHold(); };
     masterPanel.setPluginChain(&audioEngine.getMasterChain());
-    masterPanel.onPluginAddRequest    = [this](int slot) { addPluginToMaster(slot); };
-    masterPanel.onPluginEditRequest   = [this](int slot) { openMasterPluginEditor(slot); };
-    masterPanel.onPluginRemoveRequest = [this](int slot) { removeMasterPlugin(slot); };
-    masterPanel.onPluginSwapRequest   = [this](int a, int b)
-    {
-        swapMasterPluginsUndoable(a, b);
-    };
-    masterPanel.onPluginBypassRequest = [this](int slot)
-    {
-        togglePluginBypassUndoable(-1, slot);   // -1 = マスター
-    };
-    masterPanel.onPluginDropFromOtherTrack = [this](int srcTrack, int srcSlot, int dstSlot, bool copy)
-    {
-        handlePluginDropFromTrackToMaster(srcTrack, srcSlot, dstSlot, copy);
-    };
+    masterPanel.onPluginAddRequest    = [this](int slot)     { choosePluginFor(-1, slot); };
+    masterPanel.onPluginEditRequest   = [this](int slot)     { openPluginEditor(-1, slot); };
+    masterPanel.onPluginRemoveRequest = [this](int slot)     { removePlugin(-1, slot); };
+    masterPanel.onPluginSwapRequest   = [this](int a, int b) { swapPlugins(-1, a, b); };
+    masterPanel.onPluginBypassRequest = [this](int slot)     { togglePluginBypassUndoable(-1, slot); };
+    masterPanel.onPluginDropFromOtherTrack = [this](int fromTrack, int fromSlot, int toSlot, bool copy)
+        { handlePluginDropAcrossTracks(fromTrack, fromSlot, -1, toSlot, copy); };
 
     // マスター INS スロット表示設定の永続化
     masterPanel.setInsertSlotsVisible(appSettings.masterInsertSlotsVisible);
@@ -588,34 +583,11 @@ void MainComponent::connectAra()
             out.emplace_back(c.pluginId, c.name);
         return out;
     };
-    timelineView.onOpenAraEditor = [this](Track* t, AudioClip* clip)
-    {
-        // 適用直後はまだ同期前のことがあるので、その場で同期してからインスタンスを取る
-        if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
-            onAraRenderersChanged();
-        if (auto* inst = araHost.getEditorInstance(t))
-        {
-            closePluginEditorFor(inst);   // 二重に開かない (開いていれば前面へ出し直す)
-            showPluginEditorWindow(*inst);
-            // 前回の位置/大きさで開き、閉じる時に覚える (ARA の編集画面はどのトラックでも共通)
-            for (auto* w : pluginEditorWindows)
-            {
-                if (w == nullptr || w->getPlugin() != inst) continue;
-                placeWindowFromState(*w, appPrefs.araEditorWindowState);
-                w->onWillDestroy = [this](PluginEditorWindow& win)
-                {
-                    appPrefs.araEditorWindowState = win.getWindowStateAsString();
-                    appPrefs.save();
-                };
-            }
-            araHost.selectForEditor(t, clip);   // 表示するクリップを伝える (窓を開いた後)
-        }
-    };
+    timelineView.onOpenAraEditor = [this](Track* t, AudioClip* clip) { openAraEditor(t, clip); };
     timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
     timelineView.renderAraClip = [this](Track* t, AudioClip* clip, juce::String& err) -> juce::File
     {
-        if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize()))
-            onAraRenderersChanged();
+        syncAraNow();
         const auto out = getProjectAudioFolder().getNonexistentChildFile(
             clip->getFile().getFileNameWithoutExtension() + "_ara", ".wav", false);
         juce::MouseCursor::showWaitCursor();
@@ -691,16 +663,7 @@ void MainComponent::startAudioAndMidi()
     midiKeyboardCallback.owner     = this;
     midiKeyboardCallback.ownerSafe = this;   // WeakReference の master を message thread で作る
     applyMidiInputFromPrefs(/*showErrors*/ false);
-    midiDeviceListConnection = juce::MidiDeviceListConnection::make([this]
-    {
-        if (! appPrefs.midiInputEnabled) return;
-        // 使っているキーボードがつながったままなら開き直さない (別の機器の抜き差しでも呼ばれる。
-        // 開き直すと、その間に離した鍵の note-off が届かず音が鳴りっぱなしになる)
-        if (midiKeyboardInput != nullptr)
-            for (const auto& d : juce::MidiInput::getAvailableDevices())
-                if (d.identifier == midiKeyboardInput->getIdentifier()) return;
-        applyMidiInputFromPrefs(/*showErrors*/ false);
-    });
+    midiDeviceListConnection = juce::MidiDeviceListConnection::make([this] { midiDevicesChanged(); });
 
     if (auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice())
     {

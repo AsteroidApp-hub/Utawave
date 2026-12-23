@@ -24,15 +24,8 @@ void MainComponent::applyTooltipVisibility()
 
     // ピアノロールは独立ウィンドウ (別ピア) で、メインの TooltipWindow ではチップが出ない
     // ため、各エディタが持つ専用 TooltipWindow の生成/破棄も揃えて切替える
-    for (auto* w : pianoRollWindows)
-        if (w)
-            if (auto* ed = w->getEditor())
-                ed->setTooltipsEnabled(appPrefs.showTooltips);
+    forEachPianoRoll([this](PianoRollEditor& editor, MidiClip&) { editor.setTooltipsEnabled(appPrefs.showTooltips); });
 }
-
-// MainComponent::~MainComponent() は MainComponent_Plugins.cpp に移動。
-// (OwnedArray<PluginEditorWindow / PianoRollWindow> の解体には完全型が必要なため、
-//  これらクラス定義が見える .cpp に置く必要がある)
 
 void MainComponent::scheduleWaveformRefresh()
 {

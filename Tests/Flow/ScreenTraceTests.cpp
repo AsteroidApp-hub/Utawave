@@ -118,6 +118,13 @@ private:
             return false;
         };
         waitFor([&] { for (auto* c : roots) if (pressed(pressed, *c)) return false; return true; }, 1000);
+        // ボタンの上にマウスがある時の色は、戻るタイミングが揺れるので普段の色にそろえる
+        const auto rest = [](auto&& self, juce::Component& c) -> void
+        {
+            if (auto* b = dynamic_cast<juce::Button*>(&c)) b->setState(juce::Button::buttonNormal);
+            for (auto* k : c.getChildren()) self(self, *k);
+        };
+        for (auto* c : roots) rest(rest, *c);
     }
     static juce::String songStateNow(App& app, const juce::File& f)
     {

@@ -50,6 +50,7 @@ public:
     void   insertTrack(int index, std::unique_ptr<Track> track);
     // t の現在のインデックス (見つからなければ -1)。Undo 時の生存確認 + 位置解決に使う
     int    indexOf(const Track* t) const;
+    Track* trackOf(const MidiClip* clip) const;   // このクリップが置かれているトラック (無ければ nullptr)
     std::vector<Track*> getTracks() const;   // 今の並びの控え (途中で増減しても、たどっている間は変わらない)
     // トラックを from → to に移動。to は移動後の最終インデックス
     void   moveTrack(int from, int to);

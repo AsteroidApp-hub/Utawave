@@ -27,8 +27,7 @@
 #include "UI/MasterPanel.h"
 #include "UI/PlayheadSmoother.h"
 #include "UI/StatusBar.h"
-#include "UI/PianoRollEditor.h"  // MainComponent::PianoRollWindow が unique_ptr<PianoRollEditor> を保持
-#include "UI/LyricsView.h"       // MainComponent::LyricsWindow が unique_ptr<LyricsView> を保持
+#include "UI/FloatingWindows.h"
 #include "AppSettings.h"
 
 class MainComponent : public juce::Component,
@@ -186,124 +185,50 @@ private:
     // OS のオープン機構 (LaunchServices/ShellExecute) は file:// URL のフラグメントを保持しない
     // ことがあるため、meta refresh の踏み台 HTML を temp に書いてブラウザ自身に遷移させる
     void openBundledHelp(const juce::String& anchor);
-    void addPluginToTrack(int trackIdx, int slotIdx = -1);
-    void openPluginEditor(int trackIdx, int slotIdx);
-    // エディタ窓の生成 + 表示 + キー配線の共通処理。プラグインが GUI 起動中に例外を投げても
-    // アプリを落とさず、窓を片付けて案内ダイアログを出す (トラック/マスター共用)
-    void showPluginEditorWindow(juce::AudioPluginInstance& plugin);
-    void showPluginEditorFailedDialog(const juce::AudioPluginInstance& plugin);
-    void closePluginEditorFor(juce::AudioPluginInstance* plugin);
+
+    // ── INS のプラグイン (MainComponent_Plugins.cpp)。トラックは番号で渡し、-1 はマスター ──
+    std::function<PluginChain*()> makeChainResolver(Track* track);     // nullptr はマスター。使う時に探し直す
+    std::function<PluginChain*()> chainResolverAt(int trackIdx);
+    void performPluginEdit(juce::UndoableAction*);
     // 今の機器の設定でプラグインを作る。作れなければ nullptr (理由は error)
     std::unique_ptr<juce::AudioPluginInstance> createPlugin(const juce::PluginDescription&, juce::String& error,
                                                             const juce::MemoryBlock* state = nullptr);
-    void removePluginFromTrack(int trackIdx, int slotIdx);
-    // D&D: 他トラックからのドロップ。move (copy=false) または copy (copy=true)
-    // srcTrack == -1 はマスターを指す
-    void handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
-                                      int dstTrack, int dstSlot, bool copy);
-
-    // マスターチェーン操作
-    void addPluginToMaster(int slotIdx);
-    void openMasterPluginEditor(int slotIdx);
-    void removeMasterPlugin(int slotIdx);
-    void handlePluginDropFromTrackToMaster(int srcTrack, int srcSlot,
-                                           int dstSlot, bool copy);
-
-    // プラグインを正しく破棄するための自己管理ウィンドウ
-    // (OwnedArray の解体には完全型が必要なため、ヘッダ内に定義を置く)
-    class PluginEditorWindow : public juce::DocumentWindow
-    {
-    public:
-        PluginEditorWindow(juce::AudioPluginInstance& p,
-                           std::function<void(PluginEditorWindow*)> onCloseCb);
-        ~PluginEditorWindow() override;
-        void closeButtonPressed() override;
-        juce::AudioPluginInstance* getPlugin() const { return &plugin; }
-        // 窓が閉じられる直前 (× / 開き直し / プロジェクト遷移 / 終了の全経路)。位置の記憶用
-        std::function<void(PluginEditorWindow&)> onWillDestroy;
-    private:
-        // ウィンドウのリサイズ制約をプラグインエディタ側の constrainer へ委譲し、タイトルバー等の
-        // 枠分を加味する (JUCE 公式 AudioPluginHost と同じ作法・Melodyne 等の可変エディタ用)。
-        class DecoratorConstrainer : public juce::BorderedComponentBoundsConstrainer
-        {
-        public:
-            explicit DecoratorConstrainer(juce::DocumentWindow& w) : window(w) {}
-            juce::ComponentBoundsConstrainer* getWrappedConstrainer() const override
-            {
-                auto* ed = dynamic_cast<juce::AudioProcessorEditor*>(window.getContentComponent());
-                return ed != nullptr ? ed->getConstrainer() : nullptr;
-            }
-            juce::BorderSize<int> getAdditionalBorder() const override
-            {
-                juce::BorderSize<int> frame;
-                if (auto* peer = window.getPeer())
-                    if (const auto f = peer->getFrameSizeIfPresent())
-                        frame = *f;
-                return frame.addedTo(window.getContentComponentBorder());
-            }
-        private:
-            juce::DocumentWindow& window;
-        };
-
-        juce::AudioPluginInstance& plugin;
-        juce::AudioProcessorEditor* editor { nullptr };
-        DecoratorConstrainer constrainer { *this };
-        std::function<void(PluginEditorWindow*)> onClose;
-        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginEditorWindow)
-    };
+    void placePlugin(const std::function<PluginChain*()>& chain, int slot, std::unique_ptr<juce::AudioPluginInstance>, bool bypassed = false);
+    void choosePluginFor(int trackIdx, int slot);                      // 一覧のメニューから選んで挿す
+    void removePlugin(int trackIdx, int slot);
+    void swapPlugins(int trackIdx, int a, int b);
+    void togglePluginBypassUndoable(int trackIdx, int slot);
+    void handlePluginDropAcrossTracks(int srcTrack, int srcSlot, int dstTrack, int dstSlot, bool copy);
+    void openPluginEditor(int trackIdx, int slot);
+    PluginEditorWindow* openPluginWindow(juce::AudioPluginInstance&);
+    void warnAboutPluginWindow(const juce::AudioPluginInstance&);
+    void closePluginEditorFor(juce::AudioPluginInstance*);
+    bool isPluginEditorWindowActive() const;                           // 手前の窓がプラグインの画面か
+    void onAraRenderersChanged();
+    void syncAraNow();
+    void openAraEditor(Track*, AudioClip*);
     juce::OwnedArray<PluginEditorWindow> pluginEditorWindows;
 
-    // ピアノロール 自己管理ウィンドウ
-    class PianoRollWindow : public juce::DocumentWindow
-    {
-    public:
-        PianoRollWindow(MidiClip& mc, Track& tr, double bpm,
-                        double initialFocusTimeSec,
-                        std::function<void(PianoRollWindow*)> onCloseCb,
-                        std::function<void()> onChangedCb,
-                        std::function<void(int, float, bool)> onPreviewCb,
-                        std::function<void(double /*secsInClip*/)> onSeekCb);
-        ~PianoRollWindow() override;
-        void closeButtonPressed() override;
-        MidiClip* getClip() const { return clipPtr; }
-        PianoRollEditor* getEditor() const { return editor.get(); }
-    private:
-        MidiClip* clipPtr { nullptr };
-        std::unique_ptr<PianoRollEditor> editor;
-        std::function<void(PianoRollWindow*)> onClose;
-        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollWindow)
-    };
+    // ── ピアノロール (MainComponent_PianoRoll.cpp) ──
+    void forEachPianoRoll(const std::function<void(PianoRollEditor&, MidiClip&)>&);
+    void openPianoRollFor(MidiClip* clip, Track* track);
+    void closePianoRollFor(const MidiClip* clip);
+    void reloadPianoRollFor(const MidiClip* clip);
+    void midiNotesEdited();
+    double nextMidiClipStart(const MidiClip* clip) const;
+    void propagatePlayheadToPianoRolls(double seconds);
+    void applyMidiPagingToOpenEditors();
     juce::OwnedArray<PianoRollWindow> pianoRollWindows;
 
-    // 歌詞表示 自己管理ウィンドウ (常に最前面)。歌唱中に歌詞をコピペして読む。
-    // テキストはプロジェクト (.uta) の AppSettings.lyrics に保存する。
-    class LyricsWindow : public juce::DocumentWindow
-    {
-    public:
-        LyricsWindow(const juce::String& initialText, int fontSize,
-                     const juce::String& savedState,
-                     std::function<void(LyricsWindow*)> onCloseCb,
-                     std::function<void(const juce::String&)> onTextChangedCb,
-                     std::function<void(int)> onFontSizeChangedCb);
-        ~LyricsWindow() override;
-        void closeButtonPressed() override;
-        LyricsView* getView() const { return view.get(); }
-    private:
-        std::unique_ptr<LyricsView> view;
-        std::function<void(LyricsWindow*)> onClose;
-        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricsWindow)
-    };
-    std::unique_ptr<LyricsWindow> lyricsWindow;
-    // 保存した位置/大きさ (getWindowStateAsString 形式) で窓を置く。半分以上が画面外
-    // (ディスプレイを外した等) や未保存ならそのまま (呼び出し前の配置 = 中央)
-    static void placeWindowFromState(juce::ResizableWindow& w, const juce::String& state);
+    // 歌詞パッド (歌詞は曲ごと、窓の位置や文字の大きさはアプリ全体の設定)
     void openLyricsWindow();
+    void toggleLyricsWindow();
+    void closeLyricsWindow();
+    std::unique_ptr<LyricsWindow> lyricsWindow;
+
     // ファイル > 使われていない音声ファイルを整理: どのクリップも使わない Audio フォルダのファイルを
     // 確認の上で OS のゴミ箱へ移す (Undo の履歴は消す = 戻したクリップの音声が無くならないように)
     void cleanUpUnusedAudio();
-    void toggleLyricsWindow();   // 開いていれば閉じる / 閉じていれば開く (ステータスバー用)
-    void closeLyricsWindow();    // 位置/大きさを appPrefs へ保存してから閉じる
-
     // ショートカット一覧は非モーダルの窓で保持し、ステータスバー再クリックでトグルできる
     std::unique_ptr<juce::DialogWindow> shortcutsWindow;
 
@@ -315,11 +240,6 @@ private:
 
     DeviceWatchdog deviceWatchdog;
 
-    void openPianoRollFor(class MidiClip* clip, class Track* track);
-    void closePianoRollFor(const MidiClip* clip);
-    void propagatePlayheadToPianoRolls(double playheadSecs);
-    // 開いている全ピアノロールへ自動ページング設定 (appPrefs.midiPagingEnabled) を反映
-    void applyMidiPagingToOpenEditors();
     // テイクレーンの採用中ハイライト (appPrefs.highlightUsedTakes) をタイムラインへ反映
     void applyUsedTakeHighlightFromPrefs()
     {
@@ -353,36 +273,23 @@ private:
     AppTrackCaptures appTrackCaptures;   // アプリケーショントラックの取り込み
 
 
-    // ── MIDI キーボード入力 (appPrefs.midiInput*) ──
-    // appPrefs.midiInput* に応じて MIDI 入力デバイスを開く / 閉じる (起動時・環境設定変更時・
-    // デバイスの抜き差し時)。showErrors = 開けなかった時にダイアログで知らせるか
-    // (起動時はキーボードの電源が入っていないのが普通なので false = 黙って諦める)
+    // ── MIDI キーボード (MainComponent_MidiKeyboard.cpp) ──
     void applyMidiInputFromPrefs(bool showErrors);
-    // ライブ MIDI の出力先トラックをエンジンへ publish する。選択中のトラックが MIDI トラック
-    // ならそこへ、そうでなければ最初の MIDI トラックへ (初心者がトラック選択を意識しなくても
-    // 鳴る)。選択/構成変更に確実に追従するよう timerCallback (20Hz) から毎 tick 呼ぶ (軽量)
+    void midiDevicesChanged();
+    Track* trackForKeyboard(PianoRollEditor*& stepInput);   // 弾いた音を鳴らすトラック
     void updateLiveMidiTarget();
-    // MIDI キーボードのノートを、ステップ入力が有効な開いているピアノロールへ転送する
-    // (message thread。MIDI スレッドからは callAsync 経由で届く)
-    void dispatchStepInputNote(int note, float velocity, bool isOn);
-    // MIDI 入力コールバック (MIDI スレッドで来る)。UI に触れず AudioEngine のキューへ積み、
-    // ノートだけ callAsync でステップ入力へ転送する
+    void captureMidi(const juce::MidiMessage&);             // MIDI のスレッドから
+    void dispatchStepInputNote(const juce::MidiMessage&);
     struct MidiKeyboardCallback : juce::MidiInputCallback
     {
         MainComponent* owner { nullptr };
-        // MIDI スレッドから安全に message thread へ渡すための弱参照 (ctor で message thread が
-        // 作成 = WeakReference の master はコピーだけがスレッド横断する)
-        juce::Component::SafePointer<MainComponent> ownerSafe;
+        juce::Component::SafePointer<MainComponent> ownerSafe;   // 画面のスレッドで作っておく (写すのはどのスレッドでもよい)
         void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage&) override;
     };
     MidiKeyboardCallback midiKeyboardCallback;
-    std::unique_ptr<juce::MidiInput> midiKeyboardInput;
-    // MIDI デバイスの抜き差しに追従して開き直す (電源を後から入れても設定し直し不要)
-    juce::MidiDeviceListConnection midiDeviceListConnection;
-    // ステップ入力が有効なピアノロールが開いているか。MIDI スレッドが「ノートを message
-    // thread へ転送 (callAsync) するか」の事前判定に読む (ライブ演奏中に毎ノートの
-    // 無駄なメッセージ post をしない)。updateLiveMidiTarget (20Hz) が更新する
-    std::atomic<bool> stepInputWanted { false };
+    std::unique_ptr<juce::MidiInput> midiKeyboardInput;          // つながっている間だけ
+    juce::MidiDeviceListConnection midiDeviceListConnection;     // 抜き差しの知らせ
+    std::atomic<bool> stepInputWanted { false };                 // ステップ入力中か (MIDI のスレッドが読む)
 
     // ── MIDI 録音 (MIDI キーボード → Rec アーム済み MIDI トラックへクリップ配置) ──
     // キャプチャは MIDI スレッド (MidiKeyboardCallback) がタイムライン秒のタイムスタンプ
@@ -514,21 +421,7 @@ private:
     void setSongBpm(double newBpm);
     void pushMusicUndoFromLists(const TimelineRuler::EditLists& before, const TimelineRuler::EditLists& after);
 
-    // ── プラグインチェーン操作の Undo (追加 / 削除 / バイパス / 並べ替え / トラック間移動) ──
-    // チェーンは Track* (nullptr=マスター) を apply 時に解決する。削除済みトラックなら no-op。
-    // (チェーン変更は onChainChanged で UI が自動更新されるため、onChange は markProjectDirty のみ)
-    PluginChain* resolveChainForUndo(Track* track);  // track==nullptr → マスター。削除済みは nullptr
-    std::function<PluginChain*()> makeChainResolver(Track* track);  // apply 時に解決するクロージャ
-    void swapTrackPluginsUndoable(int trackIdx, int a, int b);
-    void swapMasterPluginsUndoable(int a, int b);
-    void togglePluginBypassUndoable(int trackIdx, int slot);  // trackIdx<0 → マスター
-
     // プロジェクト管理
-    // いま前面 (キー入力を受ける) のウィンドウがプラグインの編集画面か
-    bool isPluginEditorWindowActive() const;
-    // ARA の再生役を付け外ししたら再生の準備を作り直す。停止中もすぐ作り直す
-    // (停止中もプラグインに位置を伝えるため。次の再生まで待つと Melodyne が頭のままになる)
-    void onAraRenderersChanged();
     void saveProject();        // 既存パスがあればそこへ、無ければ saveAs
     void saveProjectAs(std::function<void(bool savedOk)> onDone = {});  // 完了コールバック付き
     void openProject();        // ファイルチョーザでファイルを選択

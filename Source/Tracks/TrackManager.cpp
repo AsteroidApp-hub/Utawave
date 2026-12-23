@@ -240,6 +240,14 @@ std::vector<Track*> TrackManager::getTracks() const
     return all;
 }
 
+Track* TrackManager::trackOf(const MidiClip* clip) const
+{
+    for (auto& t : tracks)
+        for (int i = 0; i < t->getMidiClipCount(); ++i)
+            if (t->getMidiClip(i) == clip) return t.get();
+    return nullptr;
+}
+
 int TrackManager::folderRunEnd(int folderIdx) const
 {
     if (folderIdx < 0 || folderIdx >= (int) tracks.size()) return folderIdx;

@@ -113,9 +113,7 @@ void MainComponent::timerCallback()
 
 void MainComponent::followEdits()
 {
-    for (auto* w : pianoRollWindows)
-        if (w != nullptr)
-            if (auto* editor = w->getEditor()) editor->setTiming(appSettings);
+    forEachPianoRoll([this](PianoRollEditor& editor, MidiClip&) { editor.setTiming(appSettings); });
 
     if (isPlaying) audioEngine.refreshGainEnvelopes();
     if (std::exchange(midiEditedSincePlay, false)) audioEngine.invalidatePlayback();
@@ -130,7 +128,7 @@ void MainComponent::followEdits()
 void MainComponent::followAra()
 {
     if (exportInProgress) return;
-    if (araHost.sync(appSettings, audioEngine.getSampleRate(), audioEngine.getBufferSize())) onAraRenderersChanged();
+    syncAraNow();
     if (++araAnalysisTick % 4 == 0) timelineView.setAraAnalysing(araHost.getAnalysingFiles());   // 「解析中 n%」
 }
 
