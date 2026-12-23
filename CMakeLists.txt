@@ -203,6 +203,9 @@ target_sources(Utawave PRIVATE
     Source/VST/PluginScannerProcess.cpp
     Source/VST/PluginChain.cpp
     Source/ARA/AraHost.cpp
+    Source/ARA/AraDocument.cpp
+    Source/ARA/AraDocument_Archive.cpp
+    Source/ARA/AraDocument_Render.cpp
     Source/MIDI/MidiImporter.cpp
     Source/MIDI/MidiExporter.cpp
     Source/MIDI/MidiImportDialog.cpp
@@ -522,6 +525,9 @@ if(UTAWAVE_BUILD_TESTS)
         Source/VST/PluginManager.cpp
         Source/VST/PluginScannerProcess.cpp
         Source/ARA/AraHost.cpp
+        Source/ARA/AraDocument.cpp
+        Source/ARA/AraDocument_Archive.cpp
+        Source/ARA/AraDocument_Render.cpp
         Source/Export/ExportEngine.cpp
         Source/Export/Mp3EncoderWriter.cpp
         Source/Audio/AudioEngine.cpp

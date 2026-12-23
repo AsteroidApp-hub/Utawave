@@ -144,4 +144,61 @@ inline std::vector<juce::MemoryBlock> coresToKeep(const std::vector<Entry>& entr
     }
     return out;
 }
+
+//==============================================================================
+// 曲のフォルダの中の保存先 (プラグインごとに 1 ファイル)
+class Folder
+{
+public:
+    explicit Folder(const juce::File& d) : dir(d) {}
+
+    std::map<juce::String, Contents> load() const
+    {
+        std::map<juce::String, Contents> out;
+        for (const auto& f : files("*.araarchive"))
+        {
+            juce::MemoryBlock mb;
+            Contents c;
+            if (f.loadFileAsData(mb) && parse(mb, c)) out[c.pluginId] = std::move(c);
+        }
+        return out;
+    }
+
+    // 書き終えてから置き換える (途中で失敗しても、前の内容は残る)
+    void write(const juce::String& pluginId, const juce::MemoryBlock& bytes)
+    {
+        keep(pluginId);
+        dir.createDirectory();
+        const auto tmp = dir.getChildFile(nameFor(pluginId) + ".araarchive.tmp");
+        if (! tmp.replaceWithData(bytes.getData(), bytes.getSize()) || ! tmp.replaceFileIn(dir.getChildFile(nameFor(pluginId) + ".araarchive")))
+            ok = false;
+    }
+    // 取り出せなかった。前の内容をそのまま残す
+    void failed(const juce::String& pluginId) { keep(pluginId); ok = false; }
+    bool has(const juce::String& pluginId) const { return kept.count(nameFor(pluginId)) != 0; }
+
+    // 書かなかったファイル (もう使っていないプラグインの分) と、書きかけを消す。全部書けていれば true
+    bool finish()
+    {
+        for (const auto& f : files("*.araarchive"))
+            if (kept.count(f.getFileNameWithoutExtension()) == 0) f.deleteFile();
+        for (const auto& f : files("*.araarchive.tmp")) f.deleteFile();
+        return ok;
+    }
+
+private:
+    static juce::String nameFor(const juce::String& pluginId)
+    {
+        return juce::File::createLegalFileName(pluginId).replace(" ", "_").substring(0, 80);
+    }
+    void keep(const juce::String& pluginId) { kept.insert(nameFor(pluginId)); }
+    juce::Array<juce::File> files(const char* pattern) const
+    {
+        return dir.isDirectory() ? dir.findChildFiles(juce::File::findFiles, false, pattern) : juce::Array<juce::File>();
+    }
+
+    const juce::File       dir;
+    std::set<juce::String> kept;
+    bool                   ok { true };
+};
 } // namespace AraArchiveFile

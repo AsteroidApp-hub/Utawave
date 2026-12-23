@@ -158,10 +158,11 @@ private:
     }
     juce::String clipList()
     {
+        const auto num = [](double v) { return juce::String(v + 1.0e-9, 3); };   // 丸めの境目ちょうどの値が、保存の端数で別の表示にならないように
         juce::String s;
         for (int t = 0; t < app->tracks().getTrackCount(); ++t)
             for (auto* c : sortedClips(track(t), 0))
-                s << "  t" << t << " " << c->getFile().getFileName() << " " << juce::String(c->getStartPosition(), 3) << "-" << juce::String(c->getEndPosition(), 3) << " offset " << juce::String(c->getFileOffset(), 3)
+                s << "  t" << t << " " << c->getFile().getFileName() << " " << num(c->getStartPosition()) << "-" << num(c->getEndPosition()) << " offset " << num(c->getFileOffset())
                   << (c->getAra().isActive() ? (c->getAra().isRendered() ? " ARA" : " bypassed") : "") << "\n";
         return s;
     }

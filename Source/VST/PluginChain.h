@@ -18,14 +18,6 @@ public:
     PluginChain();
     ~PluginChain() override;
 
-    // プラグイン出力の安全上限 (絶対値・+18dBFS 相当)。processBlock が各プラグインの後で
-    // これを超えるサンプル / NaN / Inf を検出したブロックだけを修復する (正常時は検出スキャンのみ)。
-    // プラグインが UI 操作 (オーバーサンプリング切替等) の内部再構成中に未初期化バッファ由来の
-    // 巨大値や NaN を吐いても、爆音がスピーカーへ直行したり後段 (リバーブバス / PDC 遅延ライン /
-    // 他プラグイン) の内部状態を汚染したりしないための安全網。正規の信号がプラグイン間で
-    // +18dBFS を超えることは実用上無く、ゴミは桁違い (1e10 等) なので誤クランプは起きない。
-    static constexpr float kMaxPluginSample = 8.0f;
-
     // insertPluginAt が受け付けるスロット位置の上限 (UI はトラック 8 / マスター 6 枠)。
     // 壊れた .uta の巨大な slotIndex で空スロットを何十億も作らないための安全網。
     static constexpr int kMaxSlots = 64;

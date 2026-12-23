@@ -179,6 +179,7 @@ public:
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
         testArchiveFile();
+        testArchiveFolder();
         testScanFolderSettings();
         testSkippedPluginsCanBeRetried();
         testRealPluginArchiveOptIn();
@@ -876,6 +877,36 @@ private:
         v1.writeInt64(3); v1.write("old", 3);
         expect(parse(v1.getMemoryBlock(), e) && e.entries.size() == 1 && ! e.entries[0].hasMeta
                && e.entries[0].data == bytes("old"), "the first format can still be read");
+    }
+
+    // 曲のフォルダへの保存: 使わなくなった分だけを消し、取り出せなかった分は前の内容を残す
+    void testArchiveFolder()
+    {
+        beginTest("edit data folder: unused files go away, failed ones stay");
+        namespace F = AraArchiveFile;
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("UtawaveAraFolder", "", false);
+        const auto bytes = [](const juce::String& id, int size)
+        {
+            juce::MemoryBlock data((size_t) size, true);
+            return F::combine({ F::writeCore(id, "arch", { { "src:a.wav", 1 } }, { "mod:x:a.wav" }, data) });
+        };
+        expect(F::Folder(dir).load().empty(), "no folder yet");
+        { F::Folder f(dir); expect(f.finish()); expect(! dir.exists(), "nothing to save makes no folder"); }
+        { F::Folder f(dir); f.write("A plug/in", bytes("A plug/in", 10)); f.write("B", bytes("B", 20)); expect(f.has("B") && ! f.has("C")); expect(f.finish()); }
+        auto read = F::Folder(dir).load();
+        expectEquals((int) read.size(), 2);
+        expectEquals((int) read["A plug/in"].entries.at(0).data.getSize(), 10);
+
+        dir.getChildFile("B.araarchive.tmp").replaceWithText("half written");
+        { F::Folder f(dir); f.failed("A plug/in"); f.write("C", bytes("C", 30)); expect(! f.finish(), "tells that one failed"); }
+        read = F::Folder(dir).load();
+        expect(read.count("A plug/in") == 1, "the failed one keeps its old data");
+        expect(read.count("B") == 0, "the unused one is gone");
+        expect(read.count("C") == 1);
+        expectEquals(dir.findChildFiles(juce::File::findFiles, false, "*.tmp").size(), 0, "no half-written files stay");
+        { F::Folder f(dir); f.write("C", bytes("C", 40)); expect(f.finish()); }
+        expectEquals((int) F::Folder(dir).load()["C"].entries.at(0).data.getSize(), 40, "overwritten");
+        dir.deleteRecursively();
     }
 
     void testRealPluginArchiveOptIn()

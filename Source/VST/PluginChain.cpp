@@ -6,27 +6,6 @@
 #include "../RacePoint.h"
 #include <cmath>
 
-// プラグイン出力の修復 (kMaxPluginSample 超 / NaN / Inf を含むブロックのみ呼ばれる)。
-// NaN は 0 へ、有限の過大値は ±limit へクランプする。audio thread から呼ばれるため確保無し。
-static void repairPluginBlock(float* d, int n, float limit) noexcept
-{
-    for (int i = 0; i < n; ++i)
-    {
-        const float v = d[i];
-        d[i] = std::isfinite(v) ? juce::jlimit(-limit, limit, v) : 0.0f;
-    }
-}
-
-// 不正サンプルの検出。NaN はあらゆる比較が false になるため !(abs(v) <= limit) で確実に拾う
-// (SIMD の min/max は NaN を取りこぼすことがあり findMinAndMax では検出に使えない)。
-static bool pluginBlockNeedsRepair(const float* d, int n, float limit) noexcept
-{
-    bool bad = false;
-    for (int i = 0; i < n; ++i)
-        bad |= !(std::abs(d[i]) <= limit);
-    return bad;
-}
-
 PluginChain::PluginChain() = default;
 
 PluginChain::~PluginChain()
@@ -506,14 +485,8 @@ void PluginChain::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
         if (io != &buffer)
             for (int ch = 0; ch < buffer.getNumChannels(); ++ch) buffer.copyFrom(ch, 0, *io, ch, 0, n);
 
-        // 出力ガード: プラグインが内部再構成中 (UI のモード切替等) に吐く未初期化バッファ由来の
-        // 巨大値 / NaN / Inf を修復し、爆音の出力直行と後段の状態汚染を防ぐ。正常時は検出のみ。
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-        {
-            float* d = buffer.getWritePointer(ch);
-            if (pluginBlockNeedsRepair(d, n, kMaxPluginSample))
-                repairPluginBlock(d, n, kMaxPluginSample);
-        }
+            PluginGuard::repair(buffer.getWritePointer(ch), n);
     }
 }
 

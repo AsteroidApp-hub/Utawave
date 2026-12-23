@@ -6,7 +6,7 @@
 // (1) 出力サニタイズ: プラグインが内部再構成中 (UI のモード切替等) に吐く NaN / Inf /
 //     未初期化メモリ由来の巨大値を processBlock が修復し、爆音がそのまま出力へ直行したり
 //     後段プラグインの内部状態を汚染したりしないこと (「VST のボタン操作で爆音バチッ」の回帰テスト)。
-//     正常な信号 (±kMaxPluginSample 以内) はビット単位で不変であること。
+//     正常な信号 (±kMaxSample 以内) はビット単位で不変であること。
 // (2) レイテンシ変更通知: プラグインの setLatencySamples (ルックアヘッド切替等) が
 //     onLatencyChanged としてメッセージスレッドへ届くこと (PDC 再構築の配線の土台)。
 //     レイテンシ以外の変更では発火せず、チェーンから取り出したプラグインからは届かないこと。
@@ -563,7 +563,7 @@ private:
 
     void testHugeValuesAreClamped()
     {
-        beginTest("Huge garbage values are clamped to +/- kMaxPluginSample");
+        beginTest("Huge garbage values are clamped to +/- kMaxSample");
         {
             PluginChain chain; chain.prepareToPlay(48000.0, 512);
             chain.addPlugin(std::make_unique<FillFakePlugin>(1.0e10f));
@@ -575,9 +575,9 @@ private:
             {
                 const float* d = buf.getReadPointer(ch);
                 for (int i = 0; i < buf.getNumSamples(); ++i)
-                    clamped = clamped && (d[i] == PluginChain::kMaxPluginSample);
+                    clamped = clamped && (d[i] == PluginGuard::kMaxSample);
             }
-            expect(clamped, "1e10 must be clamped to +kMaxPluginSample");
+            expect(clamped, "1e10 must be clamped to +kMaxSample");
         }
         {
             PluginChain chain; chain.prepareToPlay(48000.0, 512);
@@ -590,9 +590,9 @@ private:
             {
                 const float* d = buf.getReadPointer(ch);
                 for (int i = 0; i < buf.getNumSamples(); ++i)
-                    clamped = clamped && (d[i] == -PluginChain::kMaxPluginSample);
+                    clamped = clamped && (d[i] == -PluginGuard::kMaxSample);
             }
-            expect(clamped, "-1e10 must be clamped to -kMaxPluginSample (sign preserved)");
+            expect(clamped, "-1e10 must be clamped to -kMaxSample (sign preserved)");
         }
     }
 
@@ -632,7 +632,7 @@ private:
     {
         beginTest("Hot-but-legit inter-plugin signal (below limit) is untouched");
         PluginChain chain; chain.prepareToPlay(48000.0, 512);
-        const float hot = PluginChain::kMaxPluginSample - 0.1f;
+        const float hot = PluginGuard::kMaxSample - 0.1f;
         chain.addPlugin(std::make_unique<FillFakePlugin>(hot));
 
         auto buf = makeBuffer(0.25f);
@@ -646,7 +646,7 @@ private:
             for (int i = 0; i < buf.getNumSamples(); ++i)
                 untouched = untouched && (d[i] == hot);
         }
-        expect(untouched, "signal just below kMaxPluginSample must not be clamped");
+        expect(untouched, "signal just below kMaxSample must not be clamped");
     }
 
     void testDownstreamPluginIsProtected()
@@ -663,7 +663,7 @@ private:
         chain.processBlock(buf, midi);
 
         expect(! cap->seenNonFinite, "downstream plugin must not receive NaN/Inf");
-        expect(cap->seenMaxAbs <= PluginChain::kMaxPluginSample,
+        expect(cap->seenMaxAbs <= PluginGuard::kMaxSample,
                "downstream plugin must not receive over-limit samples");
     }
 
