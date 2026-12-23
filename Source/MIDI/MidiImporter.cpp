@@ -5,7 +5,7 @@
 #include "../Localisation.h"
 #include "../Project/TextDecode.h"
 #include <algorithm>
-#include <cmath>
+#include <array>
 #include <vector>
 
 namespace
@@ -107,234 +107,185 @@ juce::String textOf(const juce::MidiMessage& m)
             return juce::String(gm);
         return "ch " + juce::String(channel0 + 1);
     }
+
+    // すべてのトラックのイベントを順に渡す
+    template <typename Fn>
+    void forEachMessage(const juce::MidiFile& mf, Fn&& fn)
+    {
+        for (int t = 0; t < mf.getNumTracks(); ++t)
+            if (auto* seq = mf.getTrack(t))
+                for (auto* e : *seq)
+                    fn(e->message);
+    }
+
+    // 位置の順に並べ、同じ位置に重なったもの (複数のトラックに同じ印がある等) は後のものだけを残す
+    template <typename T, typename GetPos>
+    void sortKeepingLast(std::vector<T>& v, GetPos&& pos)
+    {
+        std::stable_sort(v.begin(), v.end(), [&](const T& a, const T& b) { return pos(a) < pos(b); });
+        std::vector<T> kept;
+        for (auto& x : v)
+        {
+            if (! kept.empty() && pos(x) - pos(kept.back()) < 1.0e-6) kept.back() = x;
+            else                                                      kept.push_back(x);
+        }
+        v = std::move(kept);
+    }
+
+    bool readFile(juce::FileInputStream& stream, juce::MidiFile& mf)
+    {
+        if (mf.readFrom(stream)) return true;
+
+        // 末尾に独自チャンク (Yamaha XF の XFIH/XFKM 等) を持つ SMF は JUCE が余剰バイトを
+        // 嫌って false を返す。MThd + MTrk だけを抽出し直して読み直す (上記コメント参照)
+        juce::MemoryBlock raw, cleaned;
+        stream.setPosition(0);
+        if (! stream.readIntoMemoryBlock(raw) || ! extractStandardChunks(raw, cleaned)) return false;
+        juce::MemoryInputStream cleanedStream(cleaned, false);
+        return mf.readFrom(cleanedStream);
+    }
+
+    // 時間の単位が 0 (壊れたファイル) だと、秒への変換が 0 除算で NaN / 無限大になり、小節の計算まで壊れる
+    bool hasUsableTimeFormat(const juce::MidiFile& mf)
+    {
+        const short f = mf.getTimeFormat();
+        return f > 0 || (f < 0 && (f & 0xff) != 0);
+    }
+
+    // 拍子。時刻が「ティック」のうちに呼ぶ (秒へ変換する前)。拍子が変わる小節の番号は譜面の構造そのもので
+    // テンポに依らないので、秒から求めると、途中にテンポの変化がある曲で小節がずれる
+    void readMeters(const juce::MidiFile& mf, MidiImporter::ImportResult& result)
+    {
+        struct Meter { double tick; int num, den; };
+        std::vector<Meter> meters;
+        forEachMessage(mf, [&](const juce::MidiMessage& m)
+        {
+            if (! m.isTimeSignatureMetaEvent()) return;
+            int n = 4, d = 4;
+            m.getTimeSignatureInfo(n, d);
+            // 曲のファイルの読み込み (ProjectManager) と同じ 1〜64 に揃える。揃えないと、壊れた / 極端な拍子が
+            // 保存→開き直しで別の値になり小節がずれる
+            meters.push_back({ m.getTimeStamp(), juce::jlimit(1, 64, n), juce::jlimit(1, 64, d) });
+        });
+        sortKeepingLast(meters, [](const Meter& m) { return m.tick; });
+
+        // 先頭 (ティック 0) のものを曲頭の拍子にし、残りを「何小節目から」に直す。アプリでは 1 拍 = 四分音符・
+        // 1 小節 = 分子の拍数 (MidiExporter の逆なので、書き出し → 読み込みで一致する)
+        const double ppq = mf.getTimeFormat();   // 負は SMPTE (拍の長さが無いので小節を数えられない)
+        double bars = 0.0, lastTick = 0.0;
+        int    beatsPerBar = result.meterNumerator;
+        for (const auto& m : meters)
+        {
+            if (m.tick <= 1.0e-6)
+            {
+                result.meterNumerator   = m.num;
+                result.meterDenominator = m.den;
+            }
+            else if (ppq > 0.0)
+            {
+                bars += (m.tick - lastTick) / (ppq * beatsPerBar);
+                result.meterChanges.push_back({ juce::jmax(0, juce::roundToInt(bars)), { m.num, m.den } });
+            }
+            lastTick    = m.tick;
+            beatsPerBar = m.num;
+        }
+    }
+
+    // テンポとマーカー。時刻を秒へ変換した後に呼ぶ
+    void readTemposAndMarkers(const juce::MidiFile& mf, MidiImporter::ImportResult& result)
+    {
+        auto& tempos = result.tempoChanges;
+        forEachMessage(mf, [&](const juce::MidiMessage& m)
+        {
+            if (m.isTempoMetaEvent())
+            {
+                // 曲のファイルが受け付ける範囲 (0 < bpm < 1000) のテンポだけ使う。極端な値 (1 µs/拍 =
+                // 毎分 6000 万拍等) は小節線の描画などが膨大な回数になるうえ、保存→開き直しで 120 に戻って
+                // 位置がずれる
+                const double secsPerQuarter = m.getTempoSecondsPerQuarterNote();
+                const double bpm = secsPerQuarter > 0.0 ? 60.0 / secsPerQuarter : 0.0;
+                if (bpm > 0.0 && bpm < 1000.0)
+                    tempos.push_back({ m.getTimeStamp(), bpm });
+            }
+            else if (m.isTextMetaEvent() && m.getMetaEventType() == 0x06)
+                result.markers.push_back({ m.getTimeStamp(), textOf(m) });
+        });
+        sortKeepingLast(tempos, [](const auto& t) { return t.first; });
+
+        // 曲頭にあるテンポだけを曲頭のテンポとする。途中から始まるテンポは「変化」のまま
+        // (SMF はそれまで 120。曲頭のテンポにすると、音の位置は 120 のままで小節線だけがずれる)
+        if (! tempos.empty() && tempos.front().first < 1.0e-6)
+        {
+            result.initialBpm = tempos.front().second;
+            tempos.erase(tempos.begin());
+        }
+    }
+
+    // 1 つのトラックを MIDI チャンネルごとに分けて result.tracks へ足す。全パートが 1 トラックに同居する
+    // ファイル (Type 0) でも、楽器ごとに別のトラックになる。1 チャンネルだけなら 1 トラックのまま
+    void readParts(const juce::MidiMessageSequence& seq, juce::String trackName, MidiImporter::ImportResult& result)
+    {
+        struct Part { juce::MidiMessageSequence sequence; int notes = 0, program = -1; };
+        std::array<Part, 16> parts;
+
+        for (auto* e : seq)
+        {
+            const auto& m = e->message;
+            if (m.isTrackNameEvent())
+            {
+                if (const auto n = textOf(m).trim(); n.isNotEmpty()) trackName = n;
+                continue;
+            }
+            if (! (m.isNoteOnOrOff() || m.isPitchWheel() || m.isController() || m.isProgramChange()
+                   || m.isAftertouch() || m.isChannelPressure()))
+                continue;
+
+            auto& part = parts[(size_t) (m.getChannel() - 1)];
+            part.sequence.addEvent(m);
+            if (m.isNoteOn()) ++part.notes;
+            if (m.isProgramChange() && part.program < 0) part.program = m.getProgramChangeNumber();
+            result.endTimeSecs = juce::jmax(result.endTimeSecs, m.getTimeStamp());
+        }
+
+        const auto hasNotes = [](const Part& p) { return p.notes > 0; };
+        const bool single = std::count_if(parts.begin(), parts.end(), hasNotes) <= 1;
+
+        for (int ch = 0; ch < 16; ++ch)
+        {
+            auto& part = parts[(size_t) ch];
+            if (! hasNotes(part)) continue;
+
+            MidiImporter::ImportedTrack out;
+            out.sequence = std::move(part.sequence);
+            out.sequence.updateMatchedPairs();
+            out.primaryChannel  = ch;
+            out.isDrum          = (ch == 9);
+            out.numNoteOnEvents = part.notes;
+            out.name = single ? trackName : midiPartName(ch, part.program, out.isDrum);
+            result.tracks.push_back(std::move(out));
+        }
+    }
 }
 
 MidiImporter::ImportResult MidiImporter::load(const juce::File& smfFile)
 {
     ImportResult result;
-    if (!smfFile.existsAsFile())
-    {
-        result.error = tr(u8"ファイルが見つかりません");
-        return result;
-    }
+    const auto failed = [&](const juce::String& why) { result.error = why; return result; };
 
+    if (! smfFile.existsAsFile()) return failed(tr(u8"ファイルが見つかりません"));
     juce::FileInputStream stream(smfFile);
-    if (!stream.openedOk())
-    {
-        result.error = tr(u8"ファイルを開けません");
-        return result;
-    }
+    if (! stream.openedOk())      return failed(tr(u8"ファイルを開けません"));
 
     juce::MidiFile mf;
-    if (!mf.readFrom(stream))
-    {
-        // 末尾に独自チャンク (Yamaha XF の XFIH/XFKM 等) を持つ SMF は JUCE が余剰バイトを
-        // 嫌って false を返す。MThd + MTrk だけを抽出し直して読み直す (上記コメント参照)。
-        bool recovered = false;
-        juce::MemoryBlock raw, cleaned;
-        stream.setPosition(0);
-        if (stream.readIntoMemoryBlock(raw) && extractStandardChunks(raw, cleaned))
-        {
-            juce::MemoryInputStream cleanedStream(cleaned, false);
-            recovered = mf.readFrom(cleanedStream);
-        }
-        if (! recovered)
-        {
-            result.error = tr(u8"SMF を解析できません");
-            return result;
-        }
-    }
+    if (! readFile(stream, mf) || ! hasUsableTimeFormat(mf)) return failed(tr(u8"SMF を解析できません"));
 
-    // ── 拍子マップは「ティック」のまま収集する（秒へ変換する前）。
-    //    拍子変化の小節番号 (bar index) は譜面構造そのものでテンポに依存しない。
-    //    秒へ変換してから initialBpm で拍数換算すると、途中にテンポ変化があると小節番号が
-    //    ずれてしまう (旧実装のバグ)。ティックから直接求めればテンポ非依存で正確になる。 ──
-    const short  timeFormat = mf.getTimeFormat();
-    // 時間の単位が 0 (壊れたファイル) だと、秒への変換が 0 除算で NaN / 無限大になり、小節の計算まで壊れる
-    if (timeFormat == 0 || (timeFormat < 0 && (timeFormat & 0xff) == 0))
-    {
-        result.error = tr(u8"SMF を解析できません");
-        return result;
-    }
-    const double ppq = (timeFormat > 0) ? (double) timeFormat : 0.0;  // 正なら PPQ、負は SMPTE
-    {
-        struct MeterTick { double tick; int num; int den; };
-        std::vector<MeterTick> meterTicks;
-        for (int t = 0; t < mf.getNumTracks(); ++t)
-            if (auto* seq = mf.getTrack(t))
-                for (int i = 0; i < seq->getNumEvents(); ++i)
-                {
-                    const auto& m = seq->getEventPointer(i)->message;
-                    if (m.isTimeSignatureMetaEvent())
-                    {
-                        int n = 4, d = 4;
-                        m.getTimeSignatureInfo(n, d);
-                        // プロジェクトの読み込み (ProjectManager の sanitiseMeter) と同じ 1〜64 に揃える。
-                        // 揃えないと、壊れた/極端な拍子が保存→開き直しで別の値になり小節がずれる
-                        meterTicks.push_back({ m.getTimeStamp(),
-                                               juce::jlimit(1, 64, n), juce::jlimit(1, 64, d) });
-                    }
-                }
-        std::sort(meterTicks.begin(), meterTicks.end(),
-                  [](const MeterTick& a, const MeterTick& b) { return a.tick < b.tick; });
-
-        // 同一ティックの重複 (複数トラックに同じ拍子が入る等) は後勝ちで 1 件に統合
-        std::vector<MeterTick> uniq;
-        for (const auto& mt : meterTicks)
-        {
-            if (! uniq.empty() && std::abs(uniq.back().tick - mt.tick) < 1.0e-6)
-                uniq.back() = mt;
-            else
-                uniq.push_back(mt);
-        }
-
-        // 先頭の拍子イベント (通常ティック 0) を曲頭の拍子とする
-        size_t startIdx = 0;
-        double prevTick = 0.0;
-        int    prevNum  = result.meterNumerator;   // 既定 4 (拍子イベントが無い場合)
-        if (! uniq.empty() && uniq[0].tick <= 1.0e-6)
-        {
-            result.meterNumerator   = uniq[0].num;
-            result.meterDenominator = uniq[0].den;
-            prevNum  = uniq[0].num;
-            prevTick = uniq[0].tick;
-            startIdx = 1;
-        }
-
-        // 残りを meterChanges (0-based barIndex) へ。アプリのモデルは
-        // 「1 拍 = 四分音符・1 小節 = numerator 拍」(AppSettings::getMeterAtBar / beatsAtTime と一致)
-        // なので 1 小節 = numerator × PPQ ティック。これは MidiExporter::barStartTicks の逆変換で、
-        // 書き出し → 読み込みの往復が一致する。
-        if (ppq > 0.0)
-        {
-            double cumBars = 0.0;
-            for (size_t i = startIdx; i < uniq.size(); ++i)
-            {
-                const double ticksPerBar = ppq * (double) juce::jmax(1, prevNum);
-                cumBars += (uniq[i].tick - prevTick) / ticksPerBar;
-                const int barIndex = juce::jmax(0, juce::roundToInt(cumBars));
-                result.meterChanges.push_back({ barIndex, { uniq[i].num, uniq[i].den } });
-                prevTick = uniq[i].tick;
-                prevNum  = uniq[i].num;
-            }
-        }
-    }
-
-    // ティック→秒変換（テンポマップを反映）
+    readMeters(mf, result);
     mf.convertTimestampTicksToSeconds();
-
-    // ── テンポ / マーカーを秒で収集（変換後）──
-    // 曲頭のテンポを initialBpm に、それ以降を tempoChanges に積む。
-    // (SMF Type 1 ではテンポマップは通常トラック 0 にあるが、念のため全トラック走査)
-    {
-        for (int t = 0; t < mf.getNumTracks(); ++t)
-            if (auto* seq = mf.getTrack(t))
-                for (int i = 0; i < seq->getNumEvents(); ++i)
-                {
-                    const auto& m = seq->getEventPointer(i)->message;
-                    if (m.isTempoMetaEvent())
-                    {
-                        const double secsPerQuarter = m.getTempoSecondsPerQuarterNote();
-                        // プロジェクトが受け付ける範囲 (0 < bpm < 1000・ProjectManager::sanitiseBpm) の
-                        // テンポだけ使う。極端な値 (1 µs/拍 = 毎分 6000 万拍等) は小節線の描画などが
-                        // 膨大な回数になるうえ、保存→開き直しで 120 に戻って位置がずれる
-                        const double bpm = secsPerQuarter > 0.0 ? 60.0 / secsPerQuarter : 0.0;
-                        if (bpm > 0.0 && bpm < 1000.0)
-                            result.tempoChanges.push_back({ m.getTimeStamp(), bpm });
-                    }
-                    else if (m.isTextMetaEvent() && m.getMetaEventType() == 0x06)  // Marker
-                    {
-                        result.markers.push_back({ m.getTimeStamp(), textOf(m) });
-                    }
-                }
-
-        // 時刻順に整え (複数トラックに入っている場合)、同じ時刻の重複は後のものを残す
-        auto& tc = result.tempoChanges;
-        std::stable_sort(tc.begin(), tc.end(),
-                         [](const auto& a, const auto& b) { return a.first < b.first; });
-        for (size_t i = 1; i < tc.size();)
-        {
-            if (tc[i].first - tc[i - 1].first < 1.0e-6) tc.erase(tc.begin() + (std::ptrdiff_t) i - 1);
-            else ++i;
-        }
-        // 曲頭にあるテンポだけを曲頭のテンポとする。途中から始まるテンポは「変化」のまま
-        // (SMF はそれまで 120。曲頭のテンポにすると、音の位置は 120 のままで小節線だけがずれる)
-        if (! tc.empty() && tc.front().first < 1.0e-6)
-        {
-            result.initialBpm = tc.front().second;
-            tc.erase(tc.begin());
-        }
-    }
-
-    double maxEnd = 0.0;
-
+    readTemposAndMarkers(mf, result);
     for (int t = 0; t < mf.getNumTracks(); ++t)
-    {
-        auto* seq = mf.getTrack(t);
-        if (seq == nullptr) continue;
+        if (auto* seq = mf.getTrack(t))
+            readParts(*seq, "Track " + juce::String(t + 1), result);
 
-        juce::String baseName = "Track " + juce::String(t + 1);
-
-        // 演奏イベントを MIDI チャンネル単位に振り分ける。
-        // Type 0 (全パートが 1 MTrk に同居) や、複数チャンネルを含む Type 1 トラックを、
-        // チャンネルごとに別トラックへ分割する (各楽器が独立した Utawave トラックになる)。
-        // 単一チャンネルのトラックは従来どおり 1 トラックのまま (名前も尊重)。
-        std::array<juce::MidiMessageSequence, 16> perCh;
-        std::array<int, 16> noteCount{};
-        std::array<int, 16> firstProgram;
-        firstProgram.fill(-1);
-
-        for (int i = 0; i < seq->getNumEvents(); ++i)
-        {
-            const auto& m = seq->getEventPointer(i)->message;
-
-            // トラック名 Meta (このトラック全体の基準名)
-            if (m.isTrackNameEvent() || (m.isTextMetaEvent() && m.getMetaEventType() == 0x03))
-            {
-                auto n = textOf(m).trim();
-                if (n.isNotEmpty()) baseName = n;
-                continue;
-            }
-
-            // 演奏イベントだけをチャンネル別に取り込む
-            if (m.isNoteOnOrOff() || m.isPitchWheel() || m.isController()
-                || m.isProgramChange() || m.isAftertouch() || m.isChannelPressure()
-                || m.isSustainPedalOn() || m.isSustainPedalOff())
-            {
-                const int ch = m.getChannel() - 1;   // 1..16 -> 0..15 (0 は非チャンネルメッセージ)
-                if (ch < 0 || ch >= 16) continue;
-                perCh[(size_t)ch].addEvent(m);  // タイムスタンプは秒 (convertTimestampTicksToSeconds 済み)
-                if (m.isNoteOn()) ++noteCount[(size_t)ch];
-                if (m.isProgramChange() && firstProgram[(size_t)ch] < 0)
-                    firstProgram[(size_t)ch] = m.getProgramChangeNumber();
-                maxEnd = juce::jmax(maxEnd, m.getTimeStamp());
-            }
-        }
-
-        int channelsWithNotes = 0;
-        for (int ch = 0; ch < 16; ++ch)
-            if (noteCount[(size_t)ch] > 0) ++channelsWithNotes;
-
-        for (int ch = 0; ch < 16; ++ch)
-        {
-            if (noteCount[(size_t)ch] <= 0) continue;   // ノートの無いチャンネルは取り込まない
-
-            ImportedTrack out;
-            out.sequence = perCh[(size_t)ch];
-            out.sequence.updateMatchedPairs();          // Note On/Off の対応付け
-            out.primaryChannel  = ch;
-            out.isDrum          = (ch == 9);
-            out.numNoteOnEvents = noteCount[(size_t)ch];
-            // 1 チャンネルだけのトラックはトラック名を尊重 (Type 1 の通常ケース)。
-            // 複数チャンネルが同居していた場合はチャンネル + 楽器名で各パートを区別する。
-            out.name = (channelsWithNotes <= 1)
-                           ? baseName
-                           : midiPartName(ch, firstProgram[(size_t)ch], out.isDrum);
-            result.tracks.push_back(std::move(out));
-        }
-    }
-
-    result.endTimeSecs = maxEnd;
     result.ok = true;
     return result;
 }
