@@ -10,6 +10,9 @@
 // 画面の部品は表示されている文字で探すので、画面の作り方を変えてもこのテストは変えなくてよい。
 // UTAWAVE_PREFS_IMAGE=フォルダ で、画面全体の画像を残す (見た目を比べる時に使う)。
 
+#ifdef __APPLE__
+ #include <CoreMIDI/CoreMIDI.h>   // JUCE より先に読む (Point などの名前が重なるため)
+#endif
 #include "FlowCommon.h"
 #include "../../Source/UI/PianoRollEditor.h"
 #include "../../Source/VST/PluginChain.h"
@@ -376,6 +379,7 @@ private:
             checkScale(app, scratch);
             checkMirror(app, scratch);
             checkMidiKeyboard(app, scratch);
+            expect(waitFor([] { return ! keyboardListed(); }, 5000), "the virtual keyboard is gone");
 
             beginTest("everything changed: the reopened window shows the same values");
             {
@@ -383,6 +387,12 @@ private:
                 juce::String before;
                 for (auto& it : items()) change(w.control(u(it.label)), it, true, before);
                 select(w, u8"画面の表示倍率", "110%");
+                for (auto* label : { u8"配信ミラー出力", u8"MIDIキーボードを使用" })   // 機器は選ばない
+                {
+                    toggle(w.control(u(label)));
+                    juce::PopupMenu::dismissAllActiveMenus();
+                    pump(60);
+                }
                 changedScreen = w.shown();
                 saveImage(w, "changed");
                 for (int i = 0; i < changedScreen.size(); ++i)
@@ -556,13 +566,23 @@ private:
         for (auto& k : changed) expect(k.startsWith("app.uiScale"), "nothing else changed: " + k);   // 上のリセットで自動へ戻る
     }
 
+    static bool keyboardListed()
+    {
+        for (auto& d : juce::MidiInput::getAvailableDevices()) if (d.name == "Flow Keyboard") return true;
+        return false;
+    }
+
     void checkMidiKeyboard(App& app, const juce::File& scratch)
     {
         beginTest("MIDI keyboard: opens the chosen device, closes when turned off");
-        std::unique_ptr<juce::MidiOutput> keyboard;
        #if JUCE_MAC
-        keyboard = juce::MidiOutput::createNewDevice("Flow Keyboard");   // 仮のキーボード (無い環境では機器なしの動きだけ見る)
-        pump(200);
+        // 仮のキーボード (無い環境では機器なしの動きだけ見る)。JUCE で作ったものは同じアプリの一覧に出ない
+        MIDIClientRef client = 0;
+        MIDIEndpointRef keyboard = 0;
+        if (MIDIClientCreate(CFSTR("Flow"), nullptr, nullptr, &client) == noErr)
+            MIDISourceCreate(client, CFSTR("Flow Keyboard"), &keyboard);
+        const juce::ScopeGuard unplug { [&] { if (client != 0) MIDIClientDispose(client); } };
+        waitFor([] { return keyboardListed(); }, 2000);
        #endif
         auto opened = [&] { return PREF_GET(app.mc, MainComponent, midiKeyboardInput) != nullptr; };
         const auto was = everySetting(app, scratch);
