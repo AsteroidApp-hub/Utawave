@@ -5,6 +5,7 @@
 
 #include <JuceHeader.h>
 #include "../Source/Project/UnusedAudioFiles.h"
+#include "../Source/Project/CopyIntoFolder.h"
 
 namespace
 {
@@ -82,6 +83,43 @@ public:
                              "same file identity -> kept");
             }
             tmp.deleteRecursively();
+        }
+
+        beginTest("collecting audio files into one folder (save as)");
+        {
+            const juce::TemporaryFile scratch;
+            const auto root = scratch.getFile().getSiblingFile(scratch.getFile().getFileNameWithoutExtension() + "_copy");
+            const auto file = [&](const juce::String& path, const juce::String& text)
+            {
+                const auto made = root.getChildFile(path);
+                made.getParentDirectory().createDirectory();
+                made.replaceWithText(text);
+                return made;
+            };
+            const auto one   = file("old/take.wav", "one"), two = file("other/take.wav", "two"), sameAsOne = file("copy/take.wav", "one");
+            const auto audio = root.getChildFile("new/Audio");
+            CopyIntoFolder copier(audio);
+            const auto first = copier.bring(one);
+            expect(first == audio.getChildFile("take.wav") && first.loadFileAsString() == "one");
+            expect(copier.bring(one) == first, "the same file is copied once");
+            expect(copier.bring(sameAsOne) == first, "same name and same contents: the copy is shared");
+            const auto second = copier.bring(two);
+            expect(second == audio.getChildFile("take_1.wav") && second.loadFileAsString() == "two", "same name, other contents: numbered");
+            expect(copier.bring(first) == first, "already inside");
+            const auto missing = root.getChildFile("old/gone.wav");
+            expect(copier.bring(missing) == missing && copier.bring({}) == juce::File(), "nothing to copy");
+            expect(copier.getFailed().isEmpty() && one.existsAsFile());
+            expectEquals(audio.getNumberOfChildFiles(juce::File::findFiles), 2);
+           #if ! JUCE_WINDOWS
+            const auto locked = root.getChildFile("locked");
+            locked.createDirectory();
+            locked.setReadOnly(true);
+            CopyIntoFolder cannot(locked);
+            expect(cannot.bring(one) == one, "cannot be written: keeps using the original");
+            expectEquals(cannot.getFailed().joinIntoString(","), juce::String("take.wav"));
+            locked.setReadOnly(false);
+           #endif
+            root.deleteRecursively();
         }
     }
 };

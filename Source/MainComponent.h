@@ -428,6 +428,11 @@ private:
     // announce=true のときだけ保存成功をステータスバーに表示する (明示保存のみ。
     // クラッシュ復旧・新規作成の内部保存では false にして誤った通知を出さない)
     bool saveProjectTo(const juce::File& f, bool announce = true);
+    ProjectManager::State projectState(std::vector<Marker>& markers, double& pixelsPerBeat);
+    bool writeProject(const juce::File& f);   // 曲のファイルだけを書く
+    void closeProject();
+    void showLoadedProject(const std::vector<Marker>& markers, double pixelsPerBeat);
+    void applyRecordingFormat();
     // 未保存変更の追跡
     void markProjectDirty()  { projectDirty = true; }
     // 録音中にテンポ/拍子を変えようとした時の案内 (録音中は変えない・ユーザー決定 2026-12)
@@ -488,7 +493,9 @@ private:
     std::vector<const Track*> lastTrackOrder;
     void applyPendingPluginRestore(const ProjectManager::DeferredPlugin& d);
     void startPendingPluginRestores();       // 読み込み完了後に非同期復元を開始
-    void processNextPendingPluginRestore();  // 1 件生成して次を予約
+    void schedulePluginRestore(int delayMs);
+    bool restoreNextPlugin();
+    void finishPluginRestores();
     void flushPendingPluginRestores();       // 残り全件を同期で確定 (保存/書き出し前)
 
     // プロジェクトフォルダ取得（未保存なら untitled、保存済みなら current の親）
@@ -496,9 +503,11 @@ private:
     juce::File getProjectAudioFolder() const;
     juce::File getProjectCacheFolder() const;
     juce::File getProjectExportFolder() const;
-    // 全クリップの音声ファイルを新プロジェクトの Audio フォルダへ移動
     // 音声を新しいフォルダへ写す。写せなかったファイルの名前を返す (元の場所のファイルを使い続ける)
     juce::StringArray migrateAudioToProjectFolder(const juce::File& newProjectFile);
+    bool usesAudioOutside(const juce::File& folder);
+    juce::Array<juce::File> audioFilesInUse();
+    void moveToTrash(const juce::Array<juce::File>& files);
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 

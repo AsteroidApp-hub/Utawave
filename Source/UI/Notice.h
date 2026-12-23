@@ -55,6 +55,17 @@ namespace Notice
     inline void warn(const juce::String& title, const juce::String& text) { show(Icon::WarningIcon, title, text); }
     inline void info(const juce::String& title, const juce::String& text) { show(Icon::InfoIcon,    title, text); }
 
+    // 名前の一覧 (1 行に 1 つ)。多い時は most 個までにして、残りは数だけ
+    inline juce::String list(const juce::StringArray& names, int most = 10)
+    {
+        juce::StringArray lines;
+        for (int i = 0; i < juce::jmin(most, names.size()); ++i)
+            lines.add(juce::String::fromUTF8(u8"  • ") + names[i]);
+        if (names.size() > most)
+            lines.add("  " + tr(u8"ほか {N} 件").replace("{N}", juce::String(names.size() - most)));
+        return lines.joinIntoString("\n");
+    }
+
     // 読み終わるまで戻らない。この後アプリが終わるかもしれない所だけで使う (待つ間もタイマーなどは動き続ける)
     inline void warnAndWait(const juce::String& title, const juce::String& text)
     {

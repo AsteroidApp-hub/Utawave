@@ -139,6 +139,9 @@ target_sources(Utawave PRIVATE
     Source/MainComponent_Export.cpp
     Source/MainComponent_Plugins.cpp
     Source/MainComponent_Project.cpp
+    Source/MainComponent_AudioFiles.cpp
+    Source/MainComponent_PluginRestore.cpp
+    Source/MainComponent_SampleRate.cpp
     Source/MainComponent_Dialogs.cpp
     Source/MainComponent_Setup.cpp
     Source/MainComponent_Transport.cpp

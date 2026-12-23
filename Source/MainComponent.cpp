@@ -142,41 +142,6 @@ bool MainComponent::computeLoudnessTargetVol(const juce::File& file, double file
     return true;
 }
 
-void MainComponent::applyProjectSampleRateToDevice()
-{
-    auto& dm = audioEngine.getDeviceManager();
-    auto setup = dm.getAudioDeviceSetup();
-    // 録音/取り込み済みの音声があれば、そのレートを優先して機器へ要求する。保存されている
-    // projectSampleRate は、過去に機器が別レートで動いていた時に下で機器側へ書き換えられて
-    // いることがあり、それを信じると機器が音声と違うレートへ切り替わってしまう
-    const double audioSr = SampleRateCheck::dominantRate(scanProjectAudioRates());
-    const double targetSr = audioSr > 0.0 ? audioSr : appSettings.projectSampleRate;
-
-    // プロジェクト SR をデバイスへ要求する (既に一致していれば触らない)。デバイスを再設定すると
-    // 一瞬途切れるため、不要な設定変更は避ける。失敗しても続行 — 下でデバイスが実際に動いている
-    // SR を projectSampleRate に採用する。
-    if (targetSr > 0.0 && std::abs(setup.sampleRate - targetSr) >= 0.5)
-    {
-        setup.sampleRate = targetSr;
-        dm.setAudioDeviceSetup(setup, true);
-    }
-
-    // 【肝】プロジェクト SR を「デバイスが実際に動いている SR」に確定する。Windows (WASAPI 共有
-    // モード等) では要求 SR を出せず別 SR のままになることがあるが、その場合でも
-    // projectSampleRate == 実デバイス SR に揃えることで、録音 (デバイス SR) とインポート
-    // (projectSampleRate へリサンプル) の不一致 = 音切れ/再生速度ずれを構造的に防ぐ。
-    double actualSr = dm.getAudioDeviceSetup().sampleRate;
-    if (auto* dev = dm.getCurrentAudioDevice())
-        if (dev->getCurrentSampleRate() > 0.0) actualSr = dev->getCurrentSampleRate();
-
-    if (actualSr > 0.0 && std::abs(actualSr - appSettings.projectSampleRate) >= 0.5)
-    {
-        appSettings.projectSampleRate = actualSr;
-        audioEngine.setAppSettings(appSettings);
-    }
-    statusBar.setSampleRate((int) appSettings.projectSampleRate);
-}
-
 void MainComponent::mouseDown(const juce::MouseEvent&)
 {
     // どこをクリックしてもキーボードフォーカスをメインに戻す
