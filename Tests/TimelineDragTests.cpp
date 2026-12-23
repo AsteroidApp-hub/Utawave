@@ -217,14 +217,15 @@ public:
         // MidHz のノード中心 (ゲイン 0 dB = グラフの縦中央) から 5px ずらして掴む
         const juce::Rectangle<int> graph = ed->getLocalBounds().withTrimmedTop(34).reduced(12);
         const float cx = (float) (graph.getX() + std::log(before / 20.0) / std::log(1000.0) * graph.getWidth());
+        const juce::Point<float> down { cx + 5.0f, (float) graph.getCentreY() + 5.0f };
         auto ev = [&](juce::Point<float> p)
         {
             return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p,
                                     juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
-                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, ed.get(), ed.get(), juce::Time::getCurrentTime(), p,
+                                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, ed.get(), ed.get(), juce::Time::getCurrentTime(), down,
                                     juce::Time::getCurrentTime(), 1, false);
         };
-        const juce::Point<float> p { cx + 5.0f, (float) graph.getCentreY() + 5.0f };
+        const juce::Point<float> p = down;
         comp.mouseDown(ev(p));
         comp.mouseDrag(ev(p));
         expectWithinAbsoluteError(eq.getP(BuiltInEQ::MidHz), before, before * 0.001f, "frequency unchanged");

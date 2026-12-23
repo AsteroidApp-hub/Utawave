@@ -19,7 +19,7 @@
 // 結果ハンドラ一式。項目 ID 体系: 100-107=色 / 300 番台=編集操作 / 500 番台=キー変更 / 400=削除
 void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::MouseEvent& e)
 {
-    grabKeyboardFocus();
+    if (isShowing() || isOnDesktop()) grabKeyboardFocus();
     // 右クリックしたクリップを選択
     if (!isClipInSelection(rcRef.clip))
     {
@@ -233,11 +233,14 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& rcRef, const juce::Mo
                 std::vector<EditActions::ClipState> oldS, newS;
                 for (auto& r : all)
                 {
-                    EditActions::ClipState s; s.capture(r.clip); oldS.push_back(s);
+                    EditActions::ClipState s, ns;
+                    s.capture(r.clip);
                     r.clip->setColour(newCol);
-                    EditActions::ClipState ns; ns.capture(r.clip); newS.push_back(ns);
+                    ns.capture(r.clip);
+                    if (! ns.differsFrom(s)) continue;   // 既にその色
+                    oldS.push_back(s); newS.push_back(ns);
                 }
-                if (undoManager)
+                if (undoManager && ! newS.empty())
                 {
                     undoManager->beginNewTransaction();
                     undoManager->perform(new EditActions::ClipsPropertyAction(

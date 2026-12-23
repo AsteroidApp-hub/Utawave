@@ -49,6 +49,7 @@ protected:
     juce::Rectangle<int> graph;
 
 private:
+    bool graphDragMoved { false };   // 押してから 3px 以上動いたか (クリックの手ぶれでは値を動かさない)
     void timerCallback() override;
 
     UtawaveLookAndFeel laf;

@@ -213,6 +213,7 @@ public:
         cachedSampleRate = 0.0;
     }
     bool hasCustomColour() const        { return customColour; }
+    void restoreColour(juce::Colour c, bool custom) { colour = c; customColour = custom; }   // Undo 用 (トラック色に従う状態へも戻せる)
 
     const ClipStretch& getStretch() const          { return stretch; }
     void setStretch(const ClipStretch& st)         { stretch = st.isActive() ? st : ClipStretch{}; }

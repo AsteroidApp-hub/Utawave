@@ -1168,7 +1168,7 @@ void MainComponent::cleanUpUnusedAudio()
             {
                 if (! f.existsAsFile()) continue;
                 const auto sz = f.getSize();
-                if (f.moveToTrash()) { ++moved; movedBytes += sz; }
+                if (UnusedAudioFiles::trashMover()(f)) { ++moved; movedBytes += sz; }
                 else ++failed;
             }
             auto done = tr(u8"{N} 件 ({SIZE}) をゴミ箱へ移しました。")

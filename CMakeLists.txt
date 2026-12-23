@@ -557,6 +557,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/AudioWorkerPoolTests.cpp
         Tests/StreamMirrorTests.cpp
         Tests/PianoRollLaneTests.cpp
+        Tests/EffectEditorTests.cpp
         Tests/TimelineDragTests.cpp
         Tests/TimelineMouseTests.cpp
         Tests/TimelineEditTests.cpp
@@ -636,6 +637,9 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/ShortcutTests.cpp
         Tests/Flow/StartupTests.cpp
         Tests/Flow/TempoDialogTests.cpp
+        Tests/Flow/ContextMenuTests.cpp
+        Tests/Flow/SmallWindowTests.cpp
+        Tests/Flow/AudioFilesTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)

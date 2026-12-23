@@ -43,8 +43,9 @@ private:
     juce::Label            titleLabel;
     juce::Label            statusLabel;
     juce::ProgressBar      progressBar;
-    double                 progressValue { 0.0 };
-    juce::String           currentStatus;
+    double                 progressValue { 0.0 };     // 進み具合の棒が直接読む (画面側だけで書く)
+    juce::String           currentStatus;             // 以下 2 つはスキャンスレッドが書く (statusLock)
+    double                 currentProgress { 0.0 };
 
     juce::TextButton       scanVST3Btn  { tr(u8"プラグインをスキャン") };
     juce::TextButton       rescanAllBtn { tr(u8"全て再スキャン") };
@@ -95,7 +96,7 @@ private:
                 {
                     const juce::ScopedLock sl(owner.statusLock);
                     owner.currentStatus = scanner.getNextPluginFileThatWillBeScanned();
-                    owner.progressValue = scanner.getProgress();
+                    owner.currentProgress = scanner.getProgress();
                 }
                 if (! scanner.scanNextFile(dontRescanIfAlreadyInList, current))
                     break;

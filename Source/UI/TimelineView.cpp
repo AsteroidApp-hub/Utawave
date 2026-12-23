@@ -164,7 +164,8 @@ void TimelineRuler::showMarkerContextMenu(int idx)
     m.addItem(300, tr(u8"このマーカーを削除"));
 
     m.showMenuAsync(juce::PopupMenu::Options(),
-        [this, idx](int result) {
+        [this, safe = juce::Component::SafePointer<TimelineRuler>(this), idx](int result) {
+            if (safe == nullptr) return;   // メニューを開いたまま画面が閉じられた
             if (idx >= (int)markers.size()) return;
             if (result >= 100 && result <= 107)
             {
@@ -300,7 +301,8 @@ void TimelineRuler::showRulerContextMenuAt(int mx, int my)
         juce::PopupMenu m;
         m.addItem(1, tr(u8"このテンポ変更を削除"), ! tempoLocked());
         m.showMenuAsync(juce::PopupMenu::Options(),
-            [this, hitBpmR](int result) {
+            [this, safe = juce::Component::SafePointer<TimelineRuler>(this), hitBpmR](int result) {
+                if (safe == nullptr) return;
                 if (result == 1 && hitBpmR < (int)bpmChanges.size() && ! tempoLocked())
                 {
                     beginMusicEdit();
@@ -319,7 +321,8 @@ void TimelineRuler::showRulerContextMenuAt(int mx, int my)
         juce::PopupMenu m;
         m.addItem(1, tr(u8"この拍子変更を削除"), ! tempoLocked());
         m.showMenuAsync(juce::PopupMenu::Options(),
-            [this, hitMeterR](int result) {
+            [this, safe = juce::Component::SafePointer<TimelineRuler>(this), hitMeterR](int result) {
+                if (safe == nullptr) return;
                 if (result == 1 && hitMeterR < (int)meterChanges.size() && ! tempoLocked())
                 {
                     beginMusicEdit();
@@ -345,7 +348,8 @@ void TimelineRuler::showRulerContextMenuAt(int mx, int my)
     m.addItem(40, tr(u8"時刻を表示"),   /*enabled*/ true, /*ticked*/ timeRowVisible);
     m.addItem(41, tr(u8"時刻を非表示"), /*enabled*/ true, /*ticked*/ !timeRowVisible);
     m.showMenuAsync(juce::PopupMenu::Options(),
-        [this, t](int result) {
+        [this, safe = juce::Component::SafePointer<TimelineRuler>(this), t](int result) {
+            if (safe == nullptr) return;
             if (result == 1 && onAddMarker)     onAddMarker(t);
             if (result == 22 && onClearLoop)    onClearLoop();
             if (result == 30 && onClearMarkers) onClearMarkers();

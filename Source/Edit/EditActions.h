@@ -185,6 +185,8 @@ struct ClipState
     FadeCurve  fadeInCurve  { FadeCurve::Linear };
     FadeCurve  fadeOutCurve { FadeCurve::Linear };
     juce::String name;
+    juce::Colour colour;
+    bool         customColour { false };
     std::vector<GainPoint> gainPoints;
 
     void capture(AudioClip* c)
@@ -204,6 +206,8 @@ struct ClipState
         fadeInCurve  = c->getFadeInCurve();
         fadeOutCurve = c->getFadeOutCurve();
         name         = c->getName();
+        colour       = c->getColour();
+        customColour = c->hasCustomColour();
         gainPoints   = c->getGainPoints();
     }
 
@@ -231,6 +235,7 @@ struct ClipState
         clip->setFadeInCurve(fadeInCurve);
         clip->setFadeOutCurve(fadeOutCurve);
         if (name.isNotEmpty()) clip->setName(name);
+        clip->restoreColour(colour, customColour);
         clip->getGainPointsRW() = gainPoints;
     }
 
@@ -252,6 +257,8 @@ struct ClipState
          || gain         != other.gain
          || fadeInCurve  != other.fadeInCurve
          || fadeOutCurve != other.fadeOutCurve
+         || customColour != other.customColour
+         || (customColour && colour != other.colour)
          || name         != other.name) return true;
         if (gainPoints.size() != other.gainPoints.size()) return true;
         for (size_t i = 0; i < gainPoints.size(); ++i)

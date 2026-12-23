@@ -19,7 +19,7 @@ public:
           doneCb(std::move(done))
     {}
 
-    ~ScanThread() override { stopThread(5000); }
+    ~ScanThread() override { stopThread(OutOfProcessPluginScanner::kStopTimeoutMs); }
 
     void run() override
     {
@@ -79,7 +79,7 @@ class PluginManager::AraRecheckThread : public juce::Thread
 public:
     AraRecheckThread(PluginManager& pm, std::function<void(int, bool)> done)
         : juce::Thread("PluginAraRecheck"), owner(pm), doneCb(std::move(done)) {}
-    ~AraRecheckThread() override { stopThread(5000); }
+    ~AraRecheckThread() override { stopThread(OutOfProcessPluginScanner::kStopTimeoutMs); }
 
     void run() override
     {
@@ -184,7 +184,7 @@ void PluginManager::cancelScan()
     {
         araRecheckThread->signalThreadShouldExit();
         if (oopScanner) oopScanner->abortScan();
-        araRecheckThread->stopThread(5000);
+        araRecheckThread->stopThread(OutOfProcessPluginScanner::kStopTimeoutMs);
         araRecheckThread.reset();
         if (oopScanner) oopScanner->resetAbortFlag();
     }
@@ -194,7 +194,7 @@ void PluginManager::cancelScan()
         // 別プロセススキャナの応答待ちブロックを起こす (50ms 以内に空結果で抜ける)。
         // これをしないと子プロセスのスキャンが終わるまで stopThread が待たされる
         if (oopScanner) oopScanner->abortScan();
-        scanThread->stopThread(5000);
+        scanThread->stopThread(OutOfProcessPluginScanner::kStopTimeoutMs);
         scanThread.reset();
     }
 }

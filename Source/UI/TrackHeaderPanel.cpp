@@ -106,7 +106,8 @@ void TrackHeaderPanel::showAddTrackMenu()
     m.addItem(3, tr(u8"クリックトラックを追加"),
               !trackManager.hasClickTrack());
     m.showMenuAsync(juce::PopupMenu::Options(),
-        [this](int result) {
+        [this, safe = juce::Component::SafePointer<TrackHeaderPanel>(this)](int result) {
+            if (safe == nullptr) return;
             if (result == 1 && onAddTrackWithMode) onAddTrackWithMode(false, /*appendAtBottom=*/false);
             else if (result == 2 && onAddTrackWithMode) onAddTrackWithMode(true, /*appendAtBottom=*/false);
             else if (result == 4 && onAddMidiTrack) onAddMidiTrack();
@@ -199,9 +200,9 @@ void TrackHeaderPanel::mouseDown(const juce::MouseEvent& e)
         const auto screenPt = e.getScreenPosition();
         const juce::Rectangle<int> targetArea(screenPt.x, screenPt.y, 1, 1);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(targetArea),
-            [this](int result)
+            [this, safe = juce::Component::SafePointer<TrackHeaderPanel>(this)](int result)
             {
-                if (result == 1 || result == 2)
+                if (safe != nullptr && (result == 1 || result == 2))
                 {
                     const bool show = (result == 1);
                     for (int i = 0; i < trackManager.getTrackCount(); ++i)

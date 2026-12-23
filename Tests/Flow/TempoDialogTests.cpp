@@ -25,7 +25,7 @@ void press(juce::DialogWindow* d, const char* text)
 {
     for (int i = 0; auto* b = part<juce::TextButton>(d, i); ++i)
         if (b->getButtonText() == juce::String::fromUTF8(text)) { b->triggerClick(); break; }
-    pump(60);
+    settle();
 }
 constexpr const char* kBpm = u8"BPM の設定"; constexpr const char* kMeter = u8"拍子の設定"; constexpr const char* kClick = u8"メトロノーム設定";
 }
@@ -44,7 +44,7 @@ public:
         auto& s = a.settings();
         auto bpmAt = [&](double sec, double wanted, const char* button)
         {
-            ruler.onEditBpm(sec); pump(40);
+            ruler.onEditBpm(sec); settle();
             auto* d = dialog(kBpm);
             expect(d != nullptr, "opens"); if (d == nullptr) return 0.0;
             auto* slider = part<juce::Slider>(d);
@@ -55,7 +55,7 @@ public:
         };
         auto meterAt = [&](int bar, int n, int d2, const char* button, int insertAtBar = 0)
         {
-            ruler.onEditMeter(bar); pump(40);
+            ruler.onEditMeter(bar); settle();
             auto* d = dialog(kMeter);
             expect(d != nullptr, "opens"); if (d == nullptr) return juce::String();
             auto* num = part<juce::ComboBox>(d, 0); auto* den = part<juce::ComboBox>(d, 1); auto* at = part<juce::Slider>(d);
@@ -87,6 +87,7 @@ public:
         meterAt(9, 5, 8, u8"挿入"); meterAt(9, 7, 8, u8"挿入", 5);
         expect(s.meterChanges.size() == 2 && s.meterChanges[0].barIndex == 4 && s.meterChanges[0].numerator == 7 && s.meterChanges[1].numerator == 5, "in order, at the bar typed in");
         expectEquals(meterAt(9, 6, 8, u8"挿入"), juce::String("9: 5/8")); expectEquals((int) s.meterChanges.size(), 2);
+        if (s.meterChanges.size() != 2) return;   // 以下は 2 つあることが前提
         a.pressUndo(); expectEquals(s.meterChanges[1].numerator, 5);
         s.meterChanges[1] = { 8, 13, 32 };   // 一覧に無い拍子 (MIDI 取り込み)
         expectEquals(meterAt(9, 13, 32, u8"キャンセル"), juce::String("9: 13/32"));
@@ -94,13 +95,13 @@ public:
         beginTest("while recording: tempo and meter stay as they are");
         auto* t = a.addTrack(); a.arm(t);
         a.pressRecord(); expect(waitFor([&] { return a.recording(); }));
-        ruler.onEditBpm(0.0); ruler.onEditMeter(1); pump(40);
+        ruler.onEditBpm(0.0); ruler.onEditMeter(1); settle();
         expect(dialog(kBpm) == nullptr && dialog(kMeter) == nullptr);
         a.pressStop(); expect(waitFor([&] { return ! a.recording(); }));
 
         beginTest("click settings without a click track go straight to the engine");
         auto& e = a.engine();
-        a.toolbar().onMetronomeSettings(); pump(40);
+        a.toolbar().onMetronomeSettings(); settle();
         auto* d = dialog(kClick); expect(d != nullptr); if (d == nullptr) return;
         part<juce::Slider>(d, 0)->setValue(-12.0, juce::sendNotificationSync); part<juce::Slider>(d, 1)->setValue(-0.5, juce::sendNotificationSync);
         part<juce::ComboBox>(d)->setSelectedId(3, juce::sendNotificationSync); part<juce::ToggleButton>(d)->setToggleState(! e.getMetronomeAccent(), juce::sendNotificationSync);

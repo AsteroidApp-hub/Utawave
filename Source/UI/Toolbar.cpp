@@ -369,8 +369,8 @@ TransportBar::TransportBar()
         m.addItem(9,  tr(u8"1/8 T  八分三連"));
         m.addItem(10, tr(u8"1/16 T 十六分三連"));
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(snapBtn),
-            [this](int result) {
-                if (result <= 0) return;
+            [this, safe = juce::Component::SafePointer<juce::Component>(&snapBtn)](int result) {
+                if (result <= 0 || safe == nullptr) return;
                 if (onSnapModeSelected) onSnapModeSelected(result - 1);
             });
     };
@@ -402,8 +402,8 @@ TransportBar::TransportBar()
         m.addItem(3, tr(u8"2 小節"));
         m.addItem(4, tr(u8"4 小節"));
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(countInBtn),
-            [this](int r) {
-                if (r <= 0 || !onCountInChanged) return;
+            [this, safe = juce::Component::SafePointer<juce::Component>(&countInBtn)](int r) {
+                if (r <= 0 || safe == nullptr || !onCountInChanged) return;
                 int bars = (r == 1 ? 0 : r == 2 ? 1 : r == 3 ? 2 : 4);
                 onCountInChanged(bars);
             });
@@ -426,8 +426,8 @@ TransportBar::TransportBar()
         m.addItem(3, tr(u8"2 秒"));
         m.addItem(4, tr(u8"3 秒"));
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(preRollBtn),
-            [this](int r) {
-                if (r <= 0 || !onPreRollChanged) return;
+            [this, safe = juce::Component::SafePointer<juce::Component>(&preRollBtn)](int r) {
+                if (r <= 0 || safe == nullptr || !onPreRollChanged) return;
                 double secs = (r == 1 ? 0.0 : r == 2 ? 1.0 : r == 3 ? 2.0 : 3.0);
                 onPreRollChanged(secs);
             });

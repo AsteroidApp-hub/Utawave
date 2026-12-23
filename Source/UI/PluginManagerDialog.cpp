@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PluginManagerDialog.h"
+#include "../VST/PluginScannerProcess.h"
 #include "../Localisation.h"
 
 PluginManagerDialog::PluginManagerDialog(PluginManager& mgr)
@@ -119,7 +120,7 @@ PluginManagerDialog::~PluginManagerDialog()
         // 応答待ち中の Subprocess (mutex/condvar) ごと解放 = UAF クラッシュだった
         // (クラッシュレポート id19/id32・MSVCP140 条件変数内部で read AV)
         pm.abortOutOfProcessScan();
-        scanThread->waitForThreadToExit(10000);
+        scanThread->waitForThreadToExit(OutOfProcessPluginScanner::kStopTimeoutMs);
         scanThread.reset();
         pm.save();
     }
@@ -136,6 +137,8 @@ void PluginManagerDialog::startScan(juce::AudioPluginFormat& fmt, bool forceResc
     pm.resetOutOfProcessScanAbortFlag();
     if (forceRescan) pm.prepareFullRescan();
     statusLabel.setTooltip({});
+    currentStatus.clear();   // 前のスキャンの表示を持ち越さない (スレッドはまだ動いていない)
+    currentProgress = 0.0;
     auto paths = pm.getSearchPathsForFormat(fmt.getName());
     scanThread = std::make_unique<ScanThread>(*this, fmt, paths,
                                               PluginManager::getDeadMansPedalFile(),
@@ -235,6 +238,7 @@ void PluginManagerDialog::timerCallback()
         {
             const juce::ScopedLock sl(statusLock);
             s = currentStatus;
+            progressValue = currentProgress;
         }
         statusLabel.setText(s.isEmpty() ? tr(u8"スキャン中...")
                                        : tr(u8"検証中: ") + s,

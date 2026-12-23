@@ -564,9 +564,9 @@ void MasterPanel::mouseDown(const juce::MouseEvent& e)
         const auto screenPt = e.getScreenPosition();
         const juce::Rectangle<int> targetArea(screenPt.x, screenPt.y, 1, 1);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(targetArea),
-            [this](int result)
+            [this, safe = juce::Component::SafePointer<MasterPanel>(this)](int result)
             {
-                if (result == 1 || result == 2)
+                if (safe != nullptr && (result == 1 || result == 2))
                     setInsertSlotsVisible(result == 1);
             });
         return;
@@ -610,8 +610,9 @@ void MasterPanel::mouseDown(const juce::MouseEvent& e)
                 m.addItem(3, tr(u8"削除"));
                 const int slotIdx = i;
                 m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(fxChips[i]),
-                    [this, slotIdx](int result)
+                    [this, safe = juce::Component::SafePointer<MasterPanel>(this), slotIdx](int result)
                     {
+                        if (safe == nullptr) return;
                         switch (result)
                         {
                             case 1: if (onPluginEditRequest) onPluginEditRequest(slotIdx); break;

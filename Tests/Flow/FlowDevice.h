@@ -23,10 +23,11 @@ public:
     std::atomic<bool> silent { false };             // 入力が無音 (マイクの許可が無い時と同じ)
     std::atomic<int>  numInputs { 2 };              // 次に開く時から効く
     std::atomic<int>  latencyIn { 0 }, latencyOut { 0 };
+    std::atomic<int>  onlyRate { 0 };               // 0 でなければ、このサンプリングレートでしか動かない機器
 
     void resetSettings()
     {
-        hang = false; silent = false; numInputs = 2; latencyIn = 0; latencyOut = 0;
+        hang = false; silent = false; numInputs = 2; latencyIn = 0; latencyOut = 0; onlyRate = 0;
         const juce::ScopedLock sl(lock);
         blocks.clear();
     }

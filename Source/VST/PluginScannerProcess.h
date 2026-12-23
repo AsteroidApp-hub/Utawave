@@ -47,7 +47,12 @@ public:
     // ブロック中の応答待ちを 50ms 以内に起こして「空結果の成功」で抜けさせる
     // (false で抜けるとキャンセルしただけのプラグインがブラックリスト化されるため)。
     void abortScan()      { aborted.store(true); }
-    void resetAbortFlag() { aborted.store(false); }
+    // スキャンを始める前に呼ぶ (スキャンスレッドが止まっている時だけ)
+    void resetAbortFlag() { aborted.store(false); childUnavailable = false; }
+
+    // 中止してからスキャンスレッドが止まるまで待つ上限。普段はすぐ止まるが、子プロセスが動き出せない時は
+    // 起動と片付けの時間切れ (各 8 秒) を待つ。それより先に強制終了するとロックを持ったまま消えて固まる / 落ちる
+    static constexpr int kStopTimeoutMs = 30 * 1000;
 
     // 1 プラグインあたりの応答待ち上限。子が生きたままハングした場合の打ち切り
     // (打ち切り後はクラッシュと同じ扱い = ブラックリスト化して次へ進む)
@@ -57,6 +62,7 @@ private:
     class Subprocess;   // ChildProcessCoordinator ラッパ (実装は .cpp)
     std::unique_ptr<Subprocess> subprocess;
     std::atomic<bool> aborted { false };
+    bool childUnavailable { false };   // 子プロセスを起動できなかった (次のスキャンでまた試す)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OutOfProcessPluginScanner)
 };

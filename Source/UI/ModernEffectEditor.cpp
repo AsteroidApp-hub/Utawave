@@ -181,9 +181,14 @@ void ModernEffectEditor::paint(juce::Graphics& g)
 
 void ModernEffectEditor::mouseDown(const juce::MouseEvent& e)
 {
+    graphDragMoved = false;
     if (graph.contains(e.getPosition())) onGraphMouseDown(e);
 }
-void ModernEffectEditor::mouseDrag(const juce::MouseEvent& e) { onGraphMouseDrag(e); }
+void ModernEffectEditor::mouseDrag(const juce::MouseEvent& e)
+{
+    graphDragMoved = graphDragMoved || e.getDistanceFromDragStart() >= 3;
+    if (graphDragMoved) onGraphMouseDrag(e);
+}
 void ModernEffectEditor::mouseUp(const juce::MouseEvent& e)   { onGraphMouseUp(e); }
 
 void ModernEffectEditor::timerCallback()

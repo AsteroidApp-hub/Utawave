@@ -287,12 +287,14 @@ void BuiltInEQEditor::paint(juce::Graphics& g)
 void BuiltInEQEditor::mouseDown(const juce::MouseEvent& e)
 {
     dragNode = hitTestNode(e.position);
+    dragMoved = false;
     if (dragNode >= 0) dragOffset = nodePos(nodes[(size_t) dragNode]) - e.position;
 }
 
 void BuiltInEQEditor::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragNode < 0) return;
+    dragMoved = dragMoved || e.getDistanceFromDragStart() >= 3;
+    if (dragNode < 0 || ! dragMoved) return;
     const auto& nd = nodes[(size_t) dragNode];
     const auto pos = e.position + dragOffset;
 

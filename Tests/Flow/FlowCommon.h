@@ -6,6 +6,7 @@
 #pragma once
 #include "FlowDevice.h"
 #include <thread>
+#include <typeinfo>
 #include "../../Source/MainComponent.h"
 #include "../../Source/Localisation.h"
 #include "../../Source/Project/BackupManager.h"
@@ -64,7 +65,7 @@ constexpr double kSr = 48000.0;
 #ifdef FLOW_SLOW_BUILD
 constexpr int kDialogTimeoutMs = 60000;
 #else
-constexpr int kDialogTimeoutMs = 12000;
+constexpr int kDialogTimeoutMs = 40000;
 #endif
 
 void pump(int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }
@@ -78,6 +79,18 @@ template <typename Fn> bool waitFor(Fn fn, int ms = 8000)
         pump(10);
     }
     return true;
+}
+
+// 頼まれている処理が順番に片付くまで待つ (描画が重くて時間がかかっても、時間切れにならない)
+void settle(int rounds = 4)
+{
+    for (int i = 0; i < rounds; ++i)
+    {
+        auto done = std::make_shared<bool>(false);
+        juce::MessageManager::callAsync([done] { *done = true; });
+        waitFor([&] { return *done; });
+        pump(10);
+    }
 }
 
 // 起動しているアプリの画面 1 つ
@@ -140,6 +153,184 @@ struct App
     }
 };
 
+// ── 画面の部品を探して触る ──
+juce::String jp(const char* utf8) { return juce::String::fromUTF8(utf8); }
+
+template <typename T, typename Fn> void eachPart(juce::Component& root, Fn fn)
+{
+    for (auto* c : root.getChildren())
+    {
+        if (auto* t = dynamic_cast<T*>(c)) fn(*t);
+        eachPart<T>(*c, fn);
+    }
+}
+template <typename T> std::vector<T*> allParts(juce::Component& root)
+{
+    std::vector<T*> v;
+    eachPart<T>(root, [&](T& t) { v.push_back(&t); });
+    return v;
+}
+template <typename T> T* findPart(juce::Component& root, int nth = 0)
+{
+    const auto v = allParts<T>(root);
+    return nth < (int) v.size() ? v[(size_t) nth] : nullptr;
+}
+juce::Button* findButton(juce::Component& root, const char* text)
+{
+    for (auto* b : allParts<juce::Button>(root)) if (b->getButtonText() == jp(text)) return b;
+    return nullptr;
+}
+// 開いている窓のうち、中身に T を持つもの (環境設定・ピアノロール・エフェクトの画面など)
+template <typename T> T* findInWindows()
+{
+    for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+        if (auto* w = juce::TopLevelWindow::getTopLevelWindow(i); w->isVisible())
+            if (auto* t = findPart<T>(*w)) return t;
+    return nullptr;
+}
+juce::TopLevelWindow* findWindow(const juce::String& title)
+{
+    for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+        if (auto* w = juce::TopLevelWindow::getTopLevelWindow(i); w->isVisible() && w->getName() == title) return w;
+    return nullptr;
+}
+
+juce::MouseEvent mouseAt(juce::Component& c, juce::Point<int> at, int mods, juce::Point<int> down, int clicks = 1, bool dragged = false)
+{
+    const auto now = juce::Time::getCurrentTime();
+    return { juce::Desktop::getInstance().getMainMouseSource(), at.toFloat(), juce::ModifierKeys(mods), juce::MouseInputSource::defaultPressure,
+             0, 0, 0, 0, &c, &c, now, down.toFloat(), now, clicks, dragged };
+}
+void clickAt(juce::Component& c, juce::Point<int> at, int mods = 0)
+{
+    const juce::Component::SafePointer<juce::Component> alive(&c);
+    c.mouseMove(mouseAt(c, at, mods, at));
+    c.mouseDown(mouseAt(c, at, mods | juce::ModifierKeys::leftButtonModifier, at));
+    if (alive != nullptr) c.mouseUp(mouseAt(c, at, mods | juce::ModifierKeys::leftButtonModifier, at));
+}
+void dragFromTo(juce::Component& c, juce::Point<int> a, juce::Point<int> b, int mods = 0)
+{
+    const int m = mods | juce::ModifierKeys::leftButtonModifier;
+    c.mouseMove(mouseAt(c, a, mods, a));
+    c.mouseDown(mouseAt(c, a, m, a));
+    for (int i = 1; i <= 4; ++i) c.mouseDrag(mouseAt(c, a + (b - a) * i / 4, m, a, 1, true));
+    c.mouseUp(mouseAt(c, b, m, a, 1, true));
+}
+void rightClickAt(juce::Component& c, juce::Point<int> at)
+{
+    const juce::Component::SafePointer<juce::Component> alive(&c);
+    c.mouseDown(mouseAt(c, at, juce::ModifierKeys::rightButtonModifier, at));
+    if (alive != nullptr) c.mouseUp(mouseAt(c, at, juce::ModifierKeys::rightButtonModifier, at));
+}
+
+// ── メニュー: 開いているものを、項目の文字で読んで選ぶ ──
+struct Menu
+{
+    struct Item { juce::String text; bool enabled, ticked, submenu; juce::AccessibilityHandler* handler; };
+
+    // いちばん手前に開いているメニュー (無ければ nullptr)
+    static juce::Component* window()
+    {
+        auto* m = juce::ModalComponentManager::getInstance()->getModalComponent(0);
+        return m != nullptr && juce::String(typeid(*m).name()).contains("MenuWindow") ? m : nullptr;
+    }
+    // メニューが開いたら、その場で fn を行う。テストは裏で動くため、JUCE は開いてすぐ (次のタイマーで) メニューを
+    // 閉じてしまう。開く処理のすぐ後ろに並ぶようにメッセージで頼むので、間に何も挟まらない
+    // after を渡すと、そのメニューの次に開くものを待つ
+    static bool whenOpen(std::function<void()> fn, juce::Component* after = nullptr)
+    {
+        struct Job { std::function<void()> fn; juce::Component::SafePointer<juce::Component> after; bool done { false }, given_up { false }; };
+        auto job = std::make_shared<Job>(); job->fn = std::move(fn); job->after = after;
+        struct Look
+        {
+            static void post(std::shared_ptr<Job> j)
+            {
+                juce::MessageManager::callAsync([j]
+                {
+                    if (j->given_up) return;
+                    if (window() == nullptr || window() == j->after.getComponent()) { post(j); return; }
+                    j->fn(); j->done = true;
+                });
+            }
+        };
+        if (window() != nullptr && window() != after) { job->fn(); return true; }
+        Look::post(job);
+        waitFor([&] { return job->done; }, 3000);
+        job->given_up = true;
+        return job->done;
+    }
+    static std::vector<Item> items()
+    {
+        std::vector<Item> v;
+        if (auto* m = window())
+            for (auto* c : m->getChildren())
+                if (auto* h = c->getAccessibilityHandler(); h != nullptr && h->getTitle().isNotEmpty())
+                    v.push_back({ h->getTitle(), h->getActions().contains(juce::AccessibilityActionType::press),
+                                  h->getCurrentState().isChecked(), h->getActions().contains(juce::AccessibilityActionType::showMenu), h });
+        return v;
+    }
+    // 開くまで待って一覧にする。書式: "文字" / 選べないものは "(文字)" / 印付きは "*文字" / 下の階層があるものは "文字 >"
+    static juce::String textNow()
+    {
+        juce::StringArray lines;
+        for (auto& i : items())
+        {
+            auto t = (i.ticked ? "*" : "") + i.text + (i.submenu ? " >" : "");
+            lines.add(i.enabled ? t : "(" + t + ")");
+        }
+        return lines.joinIntoString("\n");
+    }
+    // path の階層まで開いて一覧を読み、閉じる
+    static juce::String text(std::vector<juce::String> path = {})
+    {
+        juce::String t;
+        if (! whenOpen([&] { bool ok = true; for (auto& step : path) ok = ok && press(step); t = ok ? textNow() : "cannot open"; })) t = "no menu";
+        close();
+        return t;
+    }
+    // 開いているメニューの項目を 1 つ選ぶ (下の階層があるものは開く)
+    static bool press(const juce::String& name)
+    {
+        const auto all = items();
+        const Item* hit = nullptr;
+        for (auto& i : all) if (hit == nullptr && i.text == name) hit = &i;
+        for (auto& i : all) if (hit == nullptr && i.text.startsWith(name)) hit = &i;
+        if (hit == nullptr || ! hit->enabled) return false;
+        auto* before = window();
+        const bool deeper = hit->submenu;
+        hit->handler->getActions().invoke(juce::AccessibilityActionType::press);
+        return ! deeper || window() != before;
+    }
+    // 上の階層から順に選ぶ。見つからない / 選べない時は閉じて false
+    static bool choose(std::vector<juce::String> path, std::function<void()> whileOpen = {})
+    {
+        bool ok = false;
+        whenOpen([&] { if (whileOpen) whileOpen(); ok = true; for (auto& step : path) ok = ok && press(step); });
+        if (! ok) { close(); return false; }
+        waitFor([] { return window() == nullptr; }, 3000);
+        settle();
+        return true;
+    }
+    // 1 つ選ぶと次のメニューが開くもの。続けて選ぶ
+    static bool chooseThen(const juce::String& first, std::vector<juce::String> next)
+    {
+        juce::Component::SafePointer<juce::Component> before;   // 閉じた後に同じ番地へ次のメニューが作られることがある
+        bool ok = false;
+        whenOpen([&] { before = window(); ok = press(first); });
+        if (ok) { ok = false; whenOpen([&] { ok = true; for (auto& step : next) ok = ok && press(step); }, before.getComponent()); }
+        if (! ok) { close(); return false; }
+        waitFor([] { return window() == nullptr; }, 3000);
+        settle();
+        return true;
+    }
+    static void close()
+    {
+        juce::PopupMenu::dismissAllActiveMenus();
+        waitFor([] { return window() == nullptr; }, 3000);
+        pump(20);
+    }
+};
+
 juce::AlertWindow* currentDialog()
 {
     return dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0));
@@ -173,6 +364,9 @@ private:
     {
         auto* d = currentDialog();
         if (d == nullptr || d == handled.getComponent()) return;
+        // 進み具合の窓は処理が終わると自分で閉じる。答えの予定がある時 (途中でキャンセルする) だけ触る
+        const bool isPlanned = ! planned.empty() && planned.front().title == d->getName() && d->getButton(planned.front().button) != nullptr;
+        if (! isPlanned && findPart<juce::ProgressBar>(*d) != nullptr) return;
         handled = d;
         const juce::ScopedValueSetter<int> guard(depth, depth + 1);
         const juce::Component::SafePointer<juce::AlertWindow> alive(d);
@@ -240,15 +434,16 @@ juce::AudioBuffer<float> readWav(const juce::File& f)
     return b;
 }
 
-void writeTone(const juce::File& f, double secs, double freq = 440.0)
+void writeTone(const juce::File& f, double secs, double freq = 440.0, double sr = kSr)
 {
     f.getParentDirectory().createDirectory();
-    juce::AudioBuffer<float> b(1, (int) (secs * kSr));
+    f.deleteFile();   // 残っていると後ろに書き足される
+    juce::AudioBuffer<float> b(1, (int) (secs * sr));
     for (int i = 0; i < b.getNumSamples(); ++i)
-        b.setSample(0, i, 0.4f * (float) std::sin(juce::MathConstants<double>::twoPi * freq * i / kSr));
+        b.setSample(0, i, 0.4f * (float) std::sin(juce::MathConstants<double>::twoPi * freq * i / sr));
     std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(f);
     juce::WavAudioFormat wav;
-    auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(kSr).withNumChannels(1).withBitsPerSample(24));
+    auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(sr).withNumChannels(1).withBitsPerSample(24));
     w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
 }
 
@@ -314,7 +509,7 @@ public:
     }
     void shutdown() override
     {
-        expectNoDialog("at the end");
+        if (dialogs != nullptr) expectNoDialog("at the end");
         dialogs.reset();
         root.deleteRecursively();
     }

@@ -49,6 +49,44 @@ int relaunchWithTemporaryHome(char** argv)
 }
 #endif
 
+// プラグインを調べる子プロセスの代わり。本物のプラグインは開かず、名前どおりにふるまう:
+//   Good… = 見つかる / Crash… = 調べる途中で落ちる / Hang… = 返事をしない / その他 = 何も入っていない
+// 一時フォルダに UtawaveFlowNoScanner があれば、起動してすぐ終わる (子プロセスを動かせない環境の代わり)
+struct FakeScanner : juce::ChildProcessWorker
+{
+    void handleMessageFromCoordinator(const juce::MemoryBlock& mb) override
+    {
+        juce::MemoryInputStream in(mb, false);
+        const auto format = in.readString(), id = in.readString();
+        const auto name = juce::File(id).getFileNameWithoutExtension();
+        if (name.startsWith("Crash")) std::_Exit(1);
+        if (name.startsWith("Hang")) return;
+        juce::XmlElement list("LIST");
+        if (name.startsWith("Good"))
+        {
+            juce::PluginDescription d;
+            d.name = name; d.pluginFormatName = format; d.fileOrIdentifier = id; d.uniqueId = name.hashCode();
+            d.lastFileModTime = juce::File(id).getLastModificationTime();
+            list.addChildElement(d.createXml().release());
+        }
+        const auto s = list.toString();
+        sendMessageToCoordinator({ s.toRawUTF8(), s.getNumBytesAsUTF8() });
+    }
+    void handleConnectionLost() override { std::_Exit(0); }
+};
+int runAsScanner(const juce::String& argument)
+{
+    if (juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveFlowNoScanner").exists()) return 0;
+    juce::ScopedJuceInitialiser_GUI gui;
+   #if JUCE_MAC
+    juce::Process::setDockIconVisible(false);
+   #endif
+    FakeScanner worker;
+    if (worker.initialiseFromCommandLine(argument, "utawavePluginScanner"))
+        for (;;) juce::MessageManager::getInstance()->runDispatchLoopUntil(100);   // 親が切れば handleConnectionLost で終わる
+    return 0;
+}
+
 int runTests()
 {
     // アプリとして動いていると JUCE に伝える (Mac のメニューバーは単独のアプリでしか使えない)
@@ -81,9 +119,9 @@ int runTests()
 
 int main(int argc, char** argv)
 {
-    // プラグインスキャナの子として起動された場合は何もしない (ExportEngineTests.cpp の main と同じ)
+    // プラグインスキャナの子として起動された場合
     for (int i = 1; i < argc; ++i)
-        if (juce::String(argv[i]).contains("utawavePluginScanner")) return 0;
+        if (juce::String(argv[i]).contains("utawavePluginScanner")) return runAsScanner(argv[i]);
 
    #if JUCE_MAC
     const char* homeEnv = getenv(kHomeEnv);

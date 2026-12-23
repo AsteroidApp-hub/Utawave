@@ -28,7 +28,11 @@ public:
         for (int i = 0; i < inputs; ++i) s.add("In " + juce::String(i + 1));
         return s;
     }
-    juce::Array<double> getAvailableSampleRates() override { return { 44100.0, 48000.0 }; }
+    juce::Array<double> getAvailableSampleRates() override
+    {
+        if (const int only = FlowDevice::get().onlyRate; only > 0) return { (double) only };
+        return { 44100.0, 48000.0 };
+    }
     juce::Array<int>    getAvailableBufferSizes() override { return { 512 }; }
     int  getDefaultBufferSize() override { return 512; }
 
@@ -40,6 +44,7 @@ public:
         activeIn.setRange(inputs, 64, false);
         activeOut.setRange(2, 64, false);
         rate = sr > 0.0 ? sr : 48000.0;
+        if (const int only = FlowDevice::get().onlyRate; only > 0) rate = only;
         opened = true;
         return {};
     }

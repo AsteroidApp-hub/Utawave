@@ -58,6 +58,7 @@ public:
     {
         testClipsProperty();
         testClipsPropertyValidator();
+        testClipStateColour();
         testHistoryAcrossLaneSnapshot();
         testStackingOrderKept();
         testClipsPropertyFileAndStretch();
@@ -218,6 +219,26 @@ public:
         expect(approxEq(d->getDuration(), 10.0, 1e-9)
                && approxEq(d->getFileOffset(), 0.25, 1e-9),
                "undo restores original clip");
+    }
+
+    // ── ClipState: 色の往復 (右クリックの色変更の Undo。2026-12 までは元に戻せなかった) ──
+    void testClipStateColour()
+    {
+        beginTest("ClipState: colour captured/restored, back to following the track colour");
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        juce::AudioThumbnailCache cache(4);
+        Lane lane;
+        auto* c = lane.addClip(juce::File("/tmp/colour.wav"), 0.0, 2.0, fmt, cache);
+        EditActions::ClipState plain, red, blue;
+        plain.capture(c);
+        c->setColour(juce::Colours::red);  red.capture(c);
+        c->setColour(juce::Colours::blue); blue.capture(c);
+        expect(red.differsFrom(plain) && blue.differsFrom(red) && ! red.differsFrom(red));
+        red.restoreTo(c);   expect(c->hasCustomColour() && c->getColour() == juce::Colours::red);
+        plain.restoreTo(c); expect(! c->hasCustomColour(), "follows the track again");
+        EditActions::ClipsPropertyAction act({ plain }, { blue }, nullptr, nullptr);
+        act.perform(); expect(c->hasCustomColour() && c->getColour() == juce::Colours::blue);
+        act.undo();    expect(! c->hasCustomColour());
     }
 
     // ── ClipState: name の往復 (クリップ名変更の Undo) ──

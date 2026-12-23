@@ -56,6 +56,7 @@ private:
     juce::Rectangle<int> graph;     // アナライザー/カーブ描画域
     std::vector<Node> nodes;
     int dragNode { -1 };
+    bool dragMoved { false };        // 押してから 3px 以上動いたか (クリックの手ぶれでは値を動かさない)
     juce::Point<float> dragOffset;   // 掴んだ所とノード中心の差 (クリックしただけで値を動かさない)
     int hoverNode { -1 };
 

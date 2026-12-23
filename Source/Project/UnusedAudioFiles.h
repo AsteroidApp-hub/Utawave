@@ -5,6 +5,7 @@
 // 溜まっていくのを整理するため (ファイル > 使われていない音声ファイルを整理)。
 
 #include <JuceHeader.h>
+#include <functional>
 #include <set>
 
 namespace UnusedAudioFiles
@@ -63,5 +64,12 @@ namespace UnusedAudioFiles
             out.add(f);
         }
         return out;
+    }
+
+    // ゴミ箱へ移す処理。通しテストでは差し替える (テストのファイルを利用者のゴミ箱に入れないため)
+    inline std::function<bool(const juce::File&)>& trashMover()
+    {
+        static std::function<bool(const juce::File&)> move = [](const juce::File& f) { return f.moveToTrash(); };
+        return move;
     }
 }

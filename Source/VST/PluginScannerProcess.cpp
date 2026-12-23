@@ -211,17 +211,21 @@ bool OutOfProcessPluginScanner::findPluginTypesFor(juce::AudioPluginFormat& form
     // キャンセル済み: 空結果の「成功」で即抜ける (false はブラックリスト化されるため不可)
     if (aborted.load()) return true;
 
-    if (subprocess == nullptr)
-        subprocess = std::make_unique<Subprocess>();
-
-    if (!subprocess->isLaunched())
+    // 子プロセスを起動できない環境 (セキュリティソフトに止められる / 特殊なパッケージング) では
+    // インプロセスで走査するフォールバック。隔離は効かないが機能は維持される
+    const auto scanHere = [&]
     {
-        // 子プロセスを起動できない環境 (テストバイナリ / 特殊なパッケージング) では
-        // インプロセスで走査するフォールバック。隔離は効かないが機能は維持される
         subprocess.reset();
-        format.findAllTypesForFile(result, fileOrIdentifier);
+        childUnavailable = true;   // 起動待ちの時間切れ (十数秒) をプラグインの数だけ繰り返さない
+        if (! aborted.load()) format.findAllTypesForFile(result, fileOrIdentifier);
         return true;
-    }
+    };
+    if (childUnavailable) return scanHere();
+
+    const bool fresh = subprocess == nullptr;
+    if (fresh) subprocess = std::make_unique<Subprocess>();
+    if (! subprocess->isLaunched()) return scanHere();
+    if (aborted.load()) return true;   // 起動を待つ間に中止された
 
     juce::MemoryBlock block;
     juce::MemoryOutputStream stream { block, true };
@@ -230,6 +234,8 @@ bool OutOfProcessPluginScanner::findPluginTypesFor(juce::AudioPluginFormat& form
 
     if (!subprocess->sendMessageToWorker(block))
     {
+        // 起動したばかりの子に一度も届かない = 子が動き出せていない。プラグインのせいではないので除外しない
+        if (fresh) return scanHere();
         subprocess.reset();   // 送信失敗 = 子が既に死んでいる → クラッシュ扱い
         return false;
     }
