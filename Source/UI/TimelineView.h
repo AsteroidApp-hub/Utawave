@@ -597,28 +597,53 @@ private:
     }
 
     void timerCallback() override;
+
+    // ── 描画: 行 (TimelineView_Drawing.cpp) ──
     void drawTrackRows(juce::Graphics& g, juce::Rectangle<int> area);
-    void drawClip(juce::Graphics& g, AudioClip& clip,
-                  juce::Rectangle<int> laneBounds, juce::Colour trackColour,
-                  bool isSelected = false, Lane* ownerLane = nullptr);
-    // 高ズーム時のサンプル単位波形描画
-    void drawClipSamples(juce::Graphics& g, AudioClip& clip,
-                          juce::Rectangle<int> wfRect, juce::Colour wfColour,
-                          float verticalZoom);
-    // ズームアウト時の波形シルエットを area へ AA 描画する。サムネイルの min/max を
-    // フロート座標の Path 塗りにすることで、整数矩形の櫛状エッジを滑らかにする
-    void drawClipWaveform(juce::Graphics& g, AudioClip& clip, juce::Rectangle<int> area,
-                          double fileStart, double durationSecs, float verticalZoom,
-                          juce::Colour colour);
+    void drawGrid(juce::Graphics& g, juce::Rectangle<int> area);
+    void collectGridLines(juce::Rectangle<int> area, int clipL, int clipR);
+    void drawFolderRow(juce::Graphics& g, Track& folder, juce::Rectangle<int> bounds);
+    void drawTrackRow(juce::Graphics& g, Track& track, juce::Rectangle<int> bounds);
+    void drawLaneRow(juce::Graphics& g, Track& track, int laneIdx, juce::Rectangle<int> bounds);
+    void drawLaneClips(juce::Graphics& g, Track& track, int laneIdx, juce::Rectangle<int> bounds);
+    void drawMidiRecording(juce::Graphics& g, const Track& track, juce::Rectangle<int> bounds);
+    void drawLiveRecording(juce::Graphics& g, Track& track, juce::Rectangle<int> bounds);
     // 重なり領域に X 字のクロスフェードカーブを上書き描画
-    void drawCrossfadeOverlay(juce::Graphics& g, struct Lane* lane,
-                               juce::Rectangle<int> laneBounds);
-    // MIDI クリップ描画（ノートピアノロール風プレビュー）
+    void drawCrossfadeOverlay(juce::Graphics& g, struct Lane* lane, juce::Rectangle<int> laneBounds);
+    void drawCrossfadeHandles(juce::Graphics& g, const Lane& lane, juce::Rectangle<int> bounds);
     // テイクレーンのうち Lane 0 に採用中の区間を緑で強調 (TakeUsage::usedRanges)
-    void drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane,
-                            const Lane& lane0, juce::Rectangle<int> laneBounds);
-    void drawMidiClip(juce::Graphics& g, class MidiClip& clip,
-                      juce::Rectangle<int> laneBounds, juce::Colour trackColour);
+    void drawUsedTakeRanges(juce::Graphics& g, const Lane& takeLane, const Lane& lane0, juce::Rectangle<int> laneBounds);
+    void drawMidiClip(juce::Graphics& g, class MidiClip& clip, juce::Rectangle<int> laneBounds, juce::Colour trackColour);
+    void drawSelectedRange(juce::Graphics& g, juce::Rectangle<int> area);
+    void drawSwipeRange(juce::Graphics& g);
+
+    // ── 描画: 波形クリップ 1 つ (TimelineView_DrawClip.cpp)。上から順に描く ──
+    struct ClipPaint { AudioClip& clip; juce::Rectangle<int> rect; juce::Colour colour; bool selected; };
+    struct WaveLook  { juce::Rectangle<int> rect; juce::Colour colour; float zoom { 1.0f }; float pixelScale { 1.0f }; };
+    void drawClip(juce::Graphics& g, AudioClip& clip, juce::Rectangle<int> laneBounds, juce::Colour trackColour,
+                  bool isSelected = false, Lane* ownerLane = nullptr);
+    void drawClipWaveImage(juce::Graphics& g, const ClipPaint& p, float alpha);
+    void drawWholeWaveImage(juce::Graphics& g, AudioClip& clip, const WaveLook& look, int scaledW, int scaledH);
+    void drawWaveBand(juce::Graphics& g, AudioClip& clip, const WaveLook& look);
+    static void pasteWave(juce::Graphics& g, const juce::Image& image, juce::Rectangle<int> rect, double left, double width);
+    // 波形の形そのものを area へ描く。サムネイルの min/max をフロート座標の Path 塗りに
+    // することで、整数矩形の櫛状エッジを滑らかにする
+    void drawClipWaveform(juce::Graphics& g, AudioClip& clip, juce::Rectangle<int> area,
+                          double fileStart, double durationSecs, float verticalZoom, juce::Colour colour);
+    void drawClipFades(juce::Graphics& g, const ClipPaint& p, const Lane* lane);
+    void drawFadeHandles(juce::Graphics& g, const ClipPaint& p);
+    void drawStretchCorners(juce::Graphics& g, const ClipPaint& p);
+    void drawClipBadges(juce::Graphics& g, const ClipPaint& p);
+    void drawClipGainLine(juce::Graphics& g, const ClipPaint& p);
+    void drawClipGainValue(juce::Graphics& g, const ClipPaint& p);
+    void drawClipGripsAndName(juce::Graphics& g, const ClipPaint& p);
+    void drawClipFrame(juce::Graphics& g, const ClipPaint& p);
+
+    // クリップの画面上の左端と幅 (波形 / MIDI 共通。描画と掴む判定で同じ値を使う)
+    template <typename Clip> int clipLeftX(const Clip& c) const   { return (int) (c.getStartPosition() * (bpm / 60.0) * pixelsPerBeat - scrollX); }
+    template <typename Clip> int clipWidthPx(const Clip& c) const { return juce::jmax(4, (int) (c.getDuration() * (bpm / 60.0) * pixelsPerBeat)); }
+    // 音量の線の高さ (-1..1): 0dB = 中央、+12dB = 上端、-60dB (無音) = 下端
+    static float gainLineNorm(float dB) { return dB >= 0.0f ? juce::jlimit(0.0f, 1.0f, dB / 12.0f) : juce::jlimit(-1.0f, 0.0f, dB / 60.0f); }
 
     // マウス操作
     void mouseDown(const juce::MouseEvent&) override;

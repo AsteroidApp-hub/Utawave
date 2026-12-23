@@ -200,6 +200,7 @@ target_sources(Utawave PRIVATE
     Source/UI/TrackHeaderView_Interaction.cpp
     Source/UI/TimelineView.cpp
     Source/UI/TimelineView_Drawing.cpp
+    Source/UI/TimelineView_DrawClip.cpp
     Source/UI/TimelineView_Mouse.cpp
     Source/UI/TimelineView_MousePress.cpp
     Source/UI/TimelineView_MouseDrag.cpp
@@ -494,6 +495,7 @@ if(UTAWAVE_BUILD_TESTS)
     set(UTAWAVE_TIMELINE_SOURCES
         Source/UI/TimelineView.cpp
         Source/UI/TimelineView_Drawing.cpp
+        Source/UI/TimelineView_DrawClip.cpp
         Source/UI/TimelineView_Mouse.cpp
         Source/UI/TimelineView_MousePress.cpp
         Source/UI/TimelineView_MouseDrag.cpp
@@ -561,6 +563,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/EffectEditorTests.cpp
         Tests/TimelineDragTests.cpp
         Tests/TimelineMouseTests.cpp
+        Tests/TimelineDrawTests.cpp
         Tests/TimelineEditTests.cpp
         Tests/MidiTimelineTests.cpp
         Tests/TimelineClipToolsTests.cpp

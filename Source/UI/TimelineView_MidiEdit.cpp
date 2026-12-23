@@ -632,7 +632,7 @@ void TimelineView::beginNameEditing(const ClipRef& ref)
 
     // クリップの位置とサイズ
     const double bps = bpm / 60.0;
-    int cx = (int)(ref.clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
+    int cx = clipLeftX(*ref.clip);
     int cw = juce::jmax(40, (int)(ref.clip->getDuration() * bps * pixelsPerBeat));
     const int lTop2 = laneRow(ref.trackIdx, ref.laneIdx).top;
 

@@ -6,6 +6,131 @@
 #include "TimelineView.h"
 #include "../Localisation.h"
 
+// クリップのこの場所を押すと何を掴むか (カーソルの形もこれで決まる)
+TimelineView::DragMode TimelineView::getDragMode(const ClipRef& ref, int mouseX, int mouseY) const
+{
+    if (!ref.valid()) return DragMode::None;
+
+    const double bps = bpm / 60.0;
+    const int cx = clipLeftX(*ref.clip);
+    const int cw = clipWidthPx(*ref.clip);
+
+    // クリップ上端の Y を計算してチップ領域を検出
+    const auto row       = laneRow(ref.trackIdx, ref.laneIdx);
+    const int  clipTopY  = row.top + 1;
+
+    // クリップ上部 12px がフェードチップヒットエリア
+    if (mouseY >= clipTopY && mouseY < clipTopY + 12)
+    {
+        int fiPx    = (int)(ref.clip->getFadeInSecs()  * bps * pixelsPerBeat);
+        int foPx    = (int)(ref.clip->getFadeOutSecs() * bps * pixelsPerBeat);
+        int fiChipX = cx + fiPx;
+        int foChipX = cx + cw - foPx;
+
+        if (std::abs(mouseX - fiChipX) <= kHandleHitPx) return DragMode::FadeIn;
+        if (std::abs(mouseX - foChipX) <= kHandleHitPx) return DragMode::FadeOut;
+    }
+
+    // クロスフェード境界ハンドル（XFADE ON 時、全高さで有効）
+    if (appSettings.autoCrossfade)
+    {
+        auto* lane = ref.track->getLane(ref.laneIdx);
+        if (lane)
+        {
+            // 左隣クリップ（異ファイル）が接触 → このクリップの FadeIn 境界
+            for (auto& cPtr : lane->clips)
+            {
+                auto* nb = cPtr.get();
+                if (nb == ref.clip || AudioClip::isSameContinuousAudio(*nb, *ref.clip)) continue;
+                if (std::abs(nb->getEndPosition() - ref.clip->getStartPosition()) > 0.002) continue;
+
+                int boundary = (int)((ref.clip->getStartPosition() + ref.clip->getFadeInSecs())
+                                     * bps * pixelsPerBeat - scrollX);
+                if (std::abs(mouseX - boundary) <= kHandleHitPx) return DragMode::FadeIn;
+            }
+            // 右隣クリップ（異ファイル）が接触 → このクリップの FadeOut 境界
+            for (auto& cPtr : lane->clips)
+            {
+                auto* nb = cPtr.get();
+                if (nb == ref.clip || AudioClip::isSameContinuousAudio(*nb, *ref.clip)) continue;
+                if (std::abs(nb->getStartPosition() - ref.clip->getEndPosition()) > 0.002) continue;
+
+                int boundary = (int)((ref.clip->getEndPosition() - ref.clip->getFadeOutSecs())
+                                     * bps * pixelsPerBeat - scrollX);
+                if (std::abs(mouseX - boundary) <= kHandleHitPx) return DragMode::FadeOut;
+            }
+        }
+    }
+
+    // 下側の角 = タイムストレッチ (左右端のリサイズ域の下部・上部はフェード三角と対になる)
+    {
+        const int bottomY = row.bottom() - 2;
+        // ARA 適用中はファイルを差し替える伸縮を出さない (キー変更と同じ。差し替えると ARA の修正が外れる)
+        if (timeStretchEnabled && ! ref.clip->getAra().isActive() && cw >= 24 && bottomY - clipTopY >= 24
+            && mouseY >= bottomY - kStretchHitPx && mouseY <= bottomY + 1)
+        {
+            if (mouseX <= cx + 10)      return DragMode::StretchLeft;
+            if (mouseX >= cx + cw - 10) return DragMode::StretchRight;
+        }
+    }
+
+    // 左右端 8px がリサイズエリア（クリップ幅が 20px 以上のとき有効）
+    if (cw >= 20)
+    {
+        if (mouseX <= cx + 8)      return DragMode::ResizeLeft;
+        if (mouseX >= cx + cw - 8) return DragMode::ResizeRight;
+    }
+
+    // 左下ゲインウィジェット（常時）
+    const int clipBottomY = row.bottom() - 2;
+    if (cw >= 70 && (clipBottomY - clipTopY) >= 30)
+    {
+        juce::Rectangle<int> gWidget { cx + 4, clipBottomY - 13, 56, 12 };
+        if (gWidget.contains(mouseX, mouseY))
+            return DragMode::Gain;
+    }
+
+    // GAIN ON 時: ブレークポイント or ゲインラインのヒット検出
+    if (appSettings.showClipGain)
+    {
+        int clipMidY = (clipTopY + clipBottomY) / 2;
+        int halfH    = (clipBottomY - clipTopY) / 2;
+
+        // 既存ブレークポイント上か
+        const auto& pts = ref.clip->getGainPoints();
+        const float baseDB = juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f);
+        for (size_t i = 0; i < pts.size(); ++i)
+        {
+            int px = cx + (int)(pts[i].time * bps * pixelsPerBeat);
+            int py = clipMidY - (int)(gainLineNorm(baseDB + pts[i].dB) * halfH);
+            if (std::abs(mouseX - px) <= kHandleHitPx && std::abs(mouseY - py) <= kHandleHitPx)
+                return DragMode::GainPoint;
+        }
+
+        // ライン上（ポイント追加可能エリア）
+        if (mouseY >= clipTopY + 14 && mouseY <= clipBottomY - 14
+            && mouseX > cx + 8 && mouseX < cx + cw - 8)
+            return DragMode::GainPoint;  // クリックで新規ポイント追加
+    }
+
+    // ── ツールモードに応じた挙動 ──
+    switch (appSettings.toolMode)
+    {
+        case ToolMode::Click:
+            return DragMode::Move;
+        case ToolMode::Selection:
+            return DragMode::Selection;
+        case ToolMode::Both:
+        {
+            int smartMidY = (clipTopY + clipBottomY) / 2;
+            if ((clipBottomY - clipTopY) >= 30 && mouseY < smartMidY)
+                return DragMode::Selection;
+            return DragMode::Move;
+        }
+    }
+    return DragMode::Move;
+}
+
 // 波形クリップの右クリックメニュー。クリップの上でなければ false
 bool TimelineView::openAudioClipMenu(const juce::MouseEvent& e)
 {
@@ -261,19 +386,15 @@ bool TimelineView::pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref
     int clipBotY2  = row2.bottom() - 2;
     int clipMidY2  = (clipTopY2 + clipBotY2) / 2;
     int halfH2     = (clipBotY2 - clipTopY2) / 2;
-    int cx2        = (int)(ref.clip->getStartPosition() * bps_ * pixelsPerBeat - scrollX);
+    int cx2        = clipLeftX(*ref.clip);
 
     // 既存ポイントヒット
-    auto dbToNormY = [](float dB) -> float {
-        if (dB >= 0.0f) return juce::jlimit(0.0f, 1.0f, dB / 12.0f);
-        return juce::jlimit(-1.0f, 0.0f, dB / 60.0f);
-    };
     const float baseDB = juce::Decibels::gainToDecibels(ref.clip->getGain(), -60.0f);
     int hitIndex = -1;
     for (size_t i = 0; i < pts.size(); ++i)
     {
         int px = cx2 + (int)(pts[i].time * bps_ * pixelsPerBeat);
-        int py = clipMidY2 - (int)(dbToNormY(baseDB + pts[i].dB) * halfH2);
+        int py = clipMidY2 - (int)(gainLineNorm(baseDB + pts[i].dB) * halfH2);
         if (std::abs(e.x - px) <= kHandleHitPx && std::abs(e.y - py) <= kHandleHitPx) { hitIndex = (int)i; break; }
     }
 

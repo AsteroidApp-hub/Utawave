@@ -1073,8 +1073,8 @@ ClipRef TimelineView::getClipAt(int mouseX, int mouseY) const
     for (int ci = (int)lane->clips.size() - 1; ci >= 0; --ci)
     {
         auto* clip = lane->clips[(size_t)ci].get();
-        const int cx = (int)(clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
-        const int cw = juce::jmax(4, (int)(clip->getDuration() * bps * pixelsPerBeat));
+        const int cx = clipLeftX(*clip);
+        const int cw = clipWidthPx(*clip);
         if (mouseX < cx || mouseX >= cx + cw) continue;
 
         ClipRef ref;
@@ -1357,8 +1357,8 @@ void TimelineView::paint(juce::Graphics& g)
         {
             const auto row = laneRow(dragHoverTrackIdx, dragHoverLaneIdx);
             const double bps = bpm / 60.0;
-            int cx = (int)(selectedClip.clip->getStartPosition() * bps * pixelsPerBeat - scrollX);
-            int cw = juce::jmax(4, (int)(selectedClip.clip->getDuration() * bps * pixelsPerBeat));
+            int cx = clipLeftX(*selectedClip.clip);
+            int cw = clipWidthPx(*selectedClip.clip);
             juce::Rectangle<int> ghostRect { cx, row.top + 1, cw, row.height - 2 };
 
             g.saveState();
