@@ -622,6 +622,7 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/Flow/SessionTests.cpp
         Tests/Flow/PokeTests.cpp
         Tests/Flow/PreferencesTests.cpp
+        Tests/Flow/ShortcutTests.cpp
         ${_flow_app_sources}
     )
     target_include_directories(UtawaveFlowTests SYSTEM PRIVATE Source/ThirdParty/r8brain)
@@ -634,6 +635,7 @@ if(UTAWAVE_BUILD_TESTS)
         ${UTAWAVE_ARA_DEFS}
         $<$<PLATFORM_ID:Darwin>:JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1>
         JUCE_APPLICATION_NAME_STRING="UtawaveFlowTests"
+        UTAWAVE_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests"
         JUCE_APPLICATION_VERSION_STRING="0.1.0"
         JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0
     )

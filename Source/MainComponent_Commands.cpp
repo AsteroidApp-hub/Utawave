@@ -458,13 +458,15 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
         }
     }
 
-    // ← → = 選択クリップ群をナッジ
-    if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+    // ← → = 選択クリップ群をナッジ (Shift 付きは大きく)
+    // KeyPress::operator==(int) は修飾キーがあると false を返すので、keyCode で比べる
+    if (const int kc = key.getKeyCode(); (kc == juce::KeyPress::leftKey || kc == juce::KeyPress::rightKey)
+        && ! (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown() || key.getModifiers().isCtrlDown()))
     {
         if (timelineView.hasSelectedClip())
         {
             double nudge = key.getModifiers().isShiftDown() ? 0.1 : 0.01;
-            if (key == juce::KeyPress::leftKey) nudge = -nudge;
+            if (kc == juce::KeyPress::leftKey) nudge = -nudge;
             timelineView.nudgeSelectedClips(nudge);
             return true;
         }
