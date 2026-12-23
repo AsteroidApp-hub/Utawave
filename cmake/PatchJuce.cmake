@@ -5,7 +5,11 @@
 #   - 1 枚でも確保できなければ「画像なし」として扱う (JUCE の呼び出し側はこの場合の処理を持っている)
 #   - 画像なしの状態を覚え込まず、次に描く時に確保し直す (一時的な失敗なら表示が戻る)
 #
-# 行の追加だけなので何度実行しても同じ結果になる (CI の JUCE キャッシュにもそのまま使える)。
+# あわせて、補助プロセス (プラグイン検索) との接続が切れた知らせを、画面のスレッドを通さずその場で届ける。
+# JUCE の元の作りでは、検索のスレッドが接続を片付けている最中に画面のスレッドが同じ接続を触ることがある
+# (TSan で検出)。受け取る側 (PluginScannerProcess.cpp) はどのスレッドから呼ばれてもよい作りになっている。
+#
+# 行の追加・置き換えだけなので何度実行しても同じ結果になる (CI の JUCE キャッシュにもそのまま使える)。
 # JUCE を更新して目印の行が無くなると configure で止まる。JUCE 側で直っていればこのファイルごと消す。
 function(_utawave_patch_line file anchor replacement)
     file(READ "${file}" text)
@@ -43,5 +47,8 @@ function(utawave_patch_juce juce_dir)
     _utawave_patch_line("${src}" "${a}"
         "/* Utawave */ if (pages.isEmpty()) return false; ${a}")
 
-    message(STATUS "JUCE: Direct2D の修正を適用 (cmake/PatchJuce.cmake)")
+    _utawave_patch_line("${juce_dir}/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp"
+        "{ triggerAsyncUpdate(); }" "{ /* Utawave */ pingFailed(); }")
+
+    message(STATUS "JUCE: Direct2D と補助プロセスの修正を適用 (cmake/PatchJuce.cmake)")
 endfunction()

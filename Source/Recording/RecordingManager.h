@@ -3,6 +3,7 @@
 
 #pragma once
 #include <JuceHeader.h>
+#include <limits>
 #include "../Tracks/TrackManager.h"
 
 class AudioEngine;
@@ -159,7 +160,6 @@ private:
         bool loopRec { false };
         double loopStart { 0.0 };
         double loopEnd   { 0.0 };
-        juce::int64 wallStartMs { 0 };
         // リアルタイムに作成済みのテイク数（ループラップ毎に増える）
         int  takesAddedRealtime { 0 };
         // この録音セッションで最後にテイクを置いたレーン index (0 = 未配置)。
@@ -170,6 +170,18 @@ private:
         // リアルタイムに追加された AudioClip 群（停止時にサムネイルを再読込する）
         std::vector<class AudioClip*> realtimeClips;
     };
+
+    // これより短い録音は残さない / 遅れの補正で頭を切った後、これより短くなったクリップは置かない
+    static constexpr double kMinTakeSecs = 0.05, kMinClipSecs = 0.01;
+    using RemovedClips = std::vector<std::unique_ptr<AudioClip>>;
+    void finishPunchFromRetro(double endPos, bool takesOnly, RemovedClips& removed);
+    void finishRecording(ActiveRecording& ar, double endPos, bool takesOnly, RemovedClips& removed);
+    void finishLoopRecording(ActiveRecording& ar, bool takesOnly, RemovedClips& removed);
+    void placeRecording(Track& track, const juce::File& file, double start, double endPos, double fileStart,
+                        double latency, bool takesOnly, RemovedClips& removed);
+    void placeOnMainLane(Track& track, const juce::File& file, const ClipPlacement& p, RemovedClips& removed);
+    AudioClip* placeLoopTake(ActiveRecording& ar, int pass, double sung = std::numeric_limits<double>::max());
+    static AudioClip* addClip(Track& track, int laneIdx, const juce::File& file, const ClipPlacement& p);
 
     std::vector<ActiveRecording> activeRecordings;
     juce::StringArray lastStartFailures;

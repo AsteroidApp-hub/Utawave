@@ -541,7 +541,7 @@ private:
         openMidi(0); expect(Menu::choose({ open }));
         auto* roll = findInWindows<PianoRollEditor>();
         expect(roll != nullptr, "the piano roll opens"); if (roll == nullptr) return;
-        roll->keyPressed(juce::KeyPress('a', kCmdKey, 0));
+        roll->keyPressed(juce::KeyPress('A', kCmdKey, 0));
         const auto openNotes = [&] { rightClickAt(*roll, noteAt(*roll)); };
         const auto q = jp(u8"クォンタイズ (開始位置)  (Q)"), ends = jp(u8"終端をグリッドへ"), same = jp(u8"長さを揃える"), overlap = jp(u8"重なりを解消"), legato = jp(u8"レガート  (L)"),
                    copy = jp(u8"複製") + platformShortcutText("  (Cmd+D)"), remove = jp(u8"削除  (Delete)");
@@ -555,6 +555,26 @@ private:
         edits("end to the grid", openNotes, { ends }, [&] { expectWithinAbsoluteError(noteOnTime(midi(0)), 0.57, 1.0e-3); expectWithinAbsoluteError(noteEnd(), 1.0, 1.0e-3); });
         edits("copy", openNotes, { copy }, [&] { expectEquals(noteCount(), 2); });
         edits("remove", openNotes, { remove }, [&] { expectEquals(noteCount(), 0); });
+        // 2 つ以上の音に効く項目: 同じ高さで重なる音と、離れた短い音を足す
+        for (auto& n : { std::tuple<int, double, double> { 60, 0.8, 1.2 }, { 64, 1.6, 1.7 } })
+        {
+            midi(0)->getSequence().addEvent(juce::MidiMessage::noteOn (1, std::get<0>(n), (juce::uint8) 90), std::get<1>(n));
+            midi(0)->getSequence().addEvent(juce::MidiMessage::noteOff(1, std::get<0>(n)), std::get<2>(n));
+        }
+        midi(0)->getSequence().updateMatchedPairs();
+        roll->reloadNotesFromClip();
+        roll->keyPressed(juce::KeyPress('A', kCmdKey, 0));
+        a.undo().clearUndoHistory();
+        const auto noteLength = [&](int nth)
+        {
+            for (auto* e : midi(0)->getSequence())
+                if (e->message.isNoteOn() && nth-- == 0) return e->noteOffObject->message.getTimeStamp() - e->message.getTimeStamp();
+            return -1.0;
+        };
+        const auto openAll = [&] { roll->keyPressed(juce::KeyPress('A', kCmdKey, 0)); openNotes(); };
+        items("several notes", openAll, { q, ends, same, overlap, legato, copy, remove });
+        edits("same length", openAll, { same }, [&] { expectWithinAbsoluteError(noteLength(2), noteLength(0), 1.0e-3); });
+        edits("legato", openAll, { legato }, [&] { expectWithinAbsoluteError(noteOnTime(midi(0), 1) + noteLength(1), 1.6, 1.0e-3); expectWithinAbsoluteError(noteLength(2), 0.1, 1.0e-3); });
 
         beginTest("piano roll: the menu of the lane below");
         auto* lane = [&]() -> juce::Button* { for (auto* b : allParts<juce::TextButton>(*roll)) if (b->getButtonText().contains(jp(u8"▾"))) return b; return nullptr; }();

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <utility>
 
 // MIDI ノート編集を main UndoManager に乗せるための UndoableAction。
 // (#36: PianoRoll の独自 Undo スタックを main 統合)
@@ -505,6 +506,11 @@ void PianoRollEditor::writeNotesToClip()
 }
 
 // ── ヒットテスト ──────────────────────────────────────────────────────────
+bool PianoRollEditor::inGrid(juce::Point<int> p) const
+{
+    return p.x >= keyboardW && p.y >= topH() && p.y < getHeight() - velocityH - kVelResizeHitPx;
+}
+
 PianoRollEditor::HitResult PianoRollEditor::hitTestNote(juce::Point<int> p) const
 {
     // velocity area は除外
@@ -578,6 +584,7 @@ void PianoRollEditor::mouseDown(const juce::MouseEvent& e)
     // 戻らないことがある。mouseUp で 1 アクションとして確定する
     gestureActive = true;
     dragStart   = e.getPosition();
+    dragMoved   = false;
     draggedIdx  = -1;
     velocityIdx = -1;
 
@@ -667,6 +674,8 @@ void PianoRollEditor::mouseDown(const juce::MouseEvent& e)
                 // クレッシェンド/デクレッシェンドを一筆で描く)
                 snapshotForUndo();
                 dragMode = DragMode::VelocityRamp;
+                velDragOrig.clear();
+                for (int i = 0; i < (int) notes.size(); ++i) velDragOrig.emplace_back(i, notes[(size_t) i].velocity);
                 const int top    = getHeight() - velocityH;
                 const int bottom = getHeight() - kScrollBarH;
                 rampT0 = rampT1 = juce::jmax(0.0, xToTime(e.x));
@@ -849,6 +858,11 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
     }
     const int dx = e.x - dragStart.x;
     const int dy = e.y - dragStart.y;
+    // レーンの棒や点をクリックしただけの手ぶれでは、値も時刻も変えない (ポインタの高さへ飛んでしまう)
+    if (std::abs(dx) >= kNoteDragStartPx || std::abs(dy) >= kNoteDragStartPx) dragMoved = true;
+    if (! dragMoved && (dragMode == DragMode::AdjustVelocity || dragMode == DragMode::VelocityRamp
+                        || dragMode == DragMode::MoveCtrlPoint))
+        return;
     const double dtSec  = (double) dx / juce::jmax(1e-9, pixelsPerSec);
     const int    dPitch = -dy / pitchHeight;  // 上方向で音高アップ
     const double clipLen = clip.getDuration();  // 0 以下なら無制限
@@ -1048,9 +1062,9 @@ void PianoRollEditor::mouseDrag(const juce::MouseEvent& e)
     else if (dragMode == DragMode::ResizeVelocityArea)
     {
         // 境界を上へドラッグ = 領域を広げる。グリッド域を最低 kGridMinH 残す
-        const int maxH = juce::jmax(kVelMinH, getHeight() - topH() - kGridMinH);
-        velocityH = juce::jlimit(kVelMinH, juce::jmin(kVelMaxH, maxH),
-                                 velResizeStartH - dy);
+        wantedVelocityH = velResizeStartH - dy;
+        fitVelocityArea();
+        wantedVelocityH = velocityH;
         layoutLaneBox();
         repaint();
     }
@@ -1143,12 +1157,11 @@ void PianoRollEditor::mouseDoubleClick(const juce::MouseEvent& e)
         return;
     }
     // ペン中は無効 (penMode ON、または Cmd 一時ペン。1 クリック目で既にノートを作成済みで、
-    // ここで既存ノート削除を走らせると作ったばかりのノートがダブルクリック判定で即消える)
-    if (penMode || e.mods.isCommandDown()) return;
-    // ツールバー / ルーラー段ではノートを作らない (グリッド域のみ)
-    if (e.y < topH()) return;
-    // 空エリアダブルクリック: 新規ノート追加
-    if (e.y > getHeight() - velocityH) return;
+    // ここで既存ノート削除を走らせると作ったばかりのノートがダブルクリック判定で即消える)。
+    // Option (分割) と右クリックを続けて 2 回押した時も同じ
+    if (penMode || e.mods.isCommandDown() || e.mods.isAltDown() || e.mods.isPopupMenu()) return;
+    // グリッドの中だけ (鍵盤の試聴を続けて押しただけでノートが増えないように)
+    if (! inGrid(e.getPosition())) return;
     auto hit = hitTestNote(e.getPosition());
     if (hit.noteIdx >= 0)
     {
@@ -1278,7 +1291,8 @@ void PianoRollEditor::updateHoverCursor(juce::Point<int> pos, const juce::Modifi
             setMouseCursor(juce::MouseCursor::NormalCursor);
         return;
     }
-    auto hit = hitTestNote(pos);
+    const bool grid = inGrid(pos);
+    const auto hit = grid ? hitTestNote(pos) : HitResult {};   // 鍵盤やルーラーの裏に隠れたノートには反応しない
     if (hit.noteIdx >= 0)
     {
         if (mods.isCommandDown() && mods.isShiftDown())
@@ -1291,9 +1305,7 @@ void PianoRollEditor::updateHoverCursor(juce::Point<int> pos, const juce::Modifi
         else
             setMouseCursor(juce::MouseCursor::DraggingHandCursor);
     }
-    else if ((penMode || mods.isCommandDown())
-             && pos.y >= topH() && pos.y <= getHeight() - velocityH
-             && pos.x >= keyboardW)
+    else if ((penMode || mods.isCommandDown()) && grid)
     {
         // ペン (または Cmd 一時ペン) で書ける空きエリア
         setMouseCursor(juce::MouseCursor::CrosshairCursor);
@@ -1317,6 +1329,15 @@ void PianoRollEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
     // 修飾キー判定: 両押しは Cmd を優先
     // 横スクロールは Option(Alt) または Ctrl のどちらでも発動できるよう許容する。
     // (macOS の Accessibility が Option+scroll を吸ってしまう環境への保険)
+    const int  oldScrollX = e.mods.isCommandDown() || e.mods.isAltDown() || e.mods.isCtrlDown() ? 0 : scrollX;
+    // トラックパッドでゆっくり動かすと 1 回の量は 1 ピクセルに満たない。端数は次の回へ足す
+    auto wholePixels = [](double& rest, double amount)
+    {
+        rest += amount;
+        const int whole = (int) rest;
+        rest -= whole;
+        return whole;
+    };
     const bool cmdHeld = e.mods.isCommandDown();
     const bool hScrollMod = !cmdHeld && (e.mods.isAltDown() || e.mods.isCtrlDown());
 
@@ -1366,14 +1387,18 @@ void PianoRollEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
         // Shift + スクロール: 横スクロール
         // 環境により deltaY が 0 で deltaX に入る場合があるので両方足す
         const double dx = w.deltaX + w.deltaY;
-        scrollX = juce::jmax(0, scrollX - (int)(dx * 400));
+        scrollX = juce::jmax(0, scrollX - wholePixels(wheelRest.x, dx * 400.0));
     }
     else
     {
         // 縦スクロール (deltaY) と横スクロール (deltaX)
-        scrollY = juce::jmax(0, scrollY - (int)(w.deltaY * 60));
-        scrollX = juce::jmax(0, scrollX - (int)(w.deltaX * 200));
+        scrollY = juce::jmax(0, scrollY - wholePixels(wheelRest.y, w.deltaY * 60.0));
+        scrollX = juce::jmax(0, scrollX - wholePixels(wheelRest.x, w.deltaX * 200.0));
     }
+    // 端より先の何も無い所までは動かさない
+    const int gridH = juce::jmax(0, getHeight() - velocityH - topH());
+    scrollY = juce::jlimit(0, juce::jmax(0, (maxPitch + 1) * pitchHeight - gridH), scrollY);
+    scrollX = juce::jmin(scrollX, juce::jmax(oldScrollX, maxScrollX()));
     noteManualHScroll();  // 再生バーがビュー外に出たら追従 (ページング) を一時停止
     updateScrollBarRange();
     repaint();
@@ -1930,6 +1955,9 @@ void PianoRollEditor::resolveOverlaps()
 // ドラッグ中に毎回呼ばれ、範囲/傾きの変化へリアルタイム追従する (確定は mouseUp)
 void PianoRollEditor::applyVelocityRamp()
 {
+    // 引いた線を戻して範囲から外れた音は、元の強さに戻す
+    for (const auto& [idx, orig] : velDragOrig)
+        if (idx < (int) notes.size()) notes[(size_t) idx].velocity = orig;
     const double t0 = juce::jmin(rampT0, rampT1);
     const double t1 = juce::jmax(rampT0, rampT1);
     if (t1 - t0 <= 1e-6) return;
@@ -2692,17 +2720,21 @@ void PianoRollEditor::beginCtrlValueEdit(juce::Point<int> pos)
     ctrlValueEditor->setText(juce::String(ctrlLane == CtrlLane::PitchBend ? eff - 8192 : eff),
                              juce::dontSendNotification);
     ctrlValueEditor->selectAll();
-    ctrlValueEditor->onReturnKey = [this]
-    {
-        if (ctrlValueEditor != nullptr)
-            applyCtrlValueEdit(ctrlValueEditor->getText());
-        ctrlValueEditor.reset();
-        repaint();
-    };
-    ctrlValueEditor->onEscapeKey  = [this] { ctrlValueEditor.reset(); repaint(); };
-    ctrlValueEditor->onFocusLost  = [this] { ctrlValueEditor.reset(); repaint(); };
+    ctrlValueEditor->onReturnKey = [this] { closeCtrlValueEditor(true, true); };
+    ctrlValueEditor->onEscapeKey = [this] { closeCtrlValueEditor(false, true); };
+    ctrlValueEditor->onFocusLost = [this] { closeCtrlValueEditor(false, false); };
     addAndMakeVisible(*ctrlValueEditor);
     ctrlValueEditor->grabKeyboardFocus();
+}
+
+// 入力欄の中から呼ばれる。欄を消すと呼び出し元の関数も一緒に消えるので、ここ (本体側) で片付ける
+void PianoRollEditor::closeCtrlValueEditor(bool apply, bool backToRoll)
+{
+    const auto closing = std::exchange(ctrlValueEditor, nullptr);
+    if (closing == nullptr) return;
+    if (apply) applyCtrlValueEdit(closing->getText());
+    if (backToRoll && isShowing()) grabKeyboardFocus();   // 続けて Cmd+Z 等が効くように
+    repaint();
 }
 
 void PianoRollEditor::applyCtrlValueEdit(const juce::String& text)
@@ -2819,6 +2851,13 @@ void PianoRollEditor::clearReadout()
     repaint();
 }
 
+void PianoRollEditor::fitVelocityArea()
+{
+    // 大きさが決まる前 (高さ 0) は、希望の高さをそのまま持っておく
+    const int room = getHeight() > 0 ? juce::jmax(kVelMinH, getHeight() - topH() - kGridMinH) : kVelMaxH;
+    velocityH = juce::jlimit(kVelMinH, juce::jmin(kVelMaxH, room), wantedVelocityH);
+}
+
 void PianoRollEditor::layoutLaneBox()
 {
     // 左ヘッダセル (鍵盤列と同じ幅) の上部に収める
@@ -2837,6 +2876,8 @@ void PianoRollEditor::resized()
     followBtn.setBounds(penBtn.getX() - 4 - 28, ty, 28, th);
     stepBtn.setBounds(followBtn.getX() - 4 - 28, ty, 28, th);
     stepLenBox.setBounds(stepBtn.getX() - 4 - 110, ty, 110, th);
+    // 窓を縮めた時は下のレーンも縮め、広げたら戻す (境目が画面の外へ出ると、つかんで直せなくなる)
+    fitVelocityArea();
     // 下部レーンの種類選択 (Velocity 領域の左上・velocityH に追従)
     layoutLaneBox();
     // 底部に横スクロールバー (Velocity 領域の下)
@@ -2845,15 +2886,23 @@ void PianoRollEditor::resized()
     updateScrollBarRange();
 }
 
-void PianoRollEditor::updateScrollBarRange()
+double PianoRollEditor::contentSeconds() const
 {
-    // 表示すべき総時間 = ノート末尾 + 余裕 (最低 30 秒) を秒で確保
-    double endSec = 30.0;
+    // 表示すべき総時間 = クリップとノートの末尾 + 余裕 (最低 30 秒)
+    double endSec = juce::jmax(30.0, clip.getDuration());
     for (auto& n : notes)
         endSec = juce::jmax(endSec, n.startSec + n.durationSec);
-    endSec += 4.0;  // 末尾に少し余白
+    return endSec + 4.0;
+}
 
-    const double totalPx  = endSec * pixelsPerSec;
+int PianoRollEditor::maxScrollX() const
+{
+    return juce::jmax(0, (int) std::ceil(contentSeconds() * pixelsPerSec) - juce::jmax(1, getWidth() - keyboardW));
+}
+
+void PianoRollEditor::updateScrollBarRange()
+{
+    const double totalPx  = contentSeconds() * pixelsPerSec;
     const double viewPx   = juce::jmax(1, getWidth() - keyboardW);
     hScrollBar.setRangeLimits(0.0, juce::jmax(viewPx, totalPx));
     hScrollBar.setCurrentRange((double) scrollX, viewPx, juce::dontSendNotification);

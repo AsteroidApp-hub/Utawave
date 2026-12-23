@@ -4,6 +4,8 @@
 #include "RecordingManager.h"
 #include "CheckedAudioWriter.h"
 #include "../Audio/AudioEngine.h"
+#include <set>
+#include <utility>
 
 RecordingManager::RecordingManager(AudioEngine& eng, TrackManager& tracks,
                                    juce::AudioFormatManager& fmt)
@@ -153,8 +155,6 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
         ar.loopRec       = loopRecording;
         ar.loopStart     = loopStart;
         ar.loopEnd       = loopEnd;
-        ar.wallStartMs   = juce::Time::currentTimeMillis()
-                           + (juce::int64)((recStartSec - playFromSec) * 1000.0);
         // テイクのレーンは配置時に findFreeTakeLaneIndex で決める (通常録音の
         // backupToTakeLane と同じく、空いている既存テイクレーンを再利用してから新規作成)
         ar.takesAddedRealtime = 0;
@@ -176,255 +176,20 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec,
 void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
 {
     if (!recording) return;
-
     audioEngine.setRecordingActive(false);
 
     // 新しい録音に覆われて消えるクリップ。再生中の音声処理がまだ読んでいるので破棄を遅らせる
-    std::vector<std::unique_ptr<AudioClip>> removed;
+    RemovedClips removed;
 
-    // ── Punch From Retro: retro ライターをそのまま終了し、offset 付きクリップで配置 ──
-    // (他のアームトラックが併走録音していれば activeRecordings 側にあり、下の通常処理で配置)
-    if (punchFromRetro)
-    {
-        audioEngine.setRetrospectiveTarget(nullptr);
-        retroWriter.reset();  // フラッシュ・クローズ
-
-        // 遡及ファイルの先頭はエンジンの実書き込み開始位置 (writer 登録は play() 後の
-        // message thread なので retroPlayStart より 0〜数ブロック遅れ得る。登録遅れ対策)
-        const double fileStart = audioEngine.getRetroFirstWritePosSecs(retroPlayStart);
-        const double recStart  = punchInRecStart;
-        const double stopPos   = endPositionSeconds;
-
-        if (retroTrack && retroFile.existsAsFile())
-        {
-            retroTrack->cancelLiveRecording();  // ライブ波形オーバーレイを消す
-            const double dur = stopPos - recStart;
-            if (dur > 0.05)
-            {
-                // レイテンシ補正: retro ファイル基準の fileOffset を保ったまま手前へ
-                const auto p = compensateLatency(recStart, dur,
-                                                 juce::jmax(0.0, recStart - fileStart),
-                                                 retroLatencyComp, recStart);
-                auto* lane = retroTrack->getLane(0);
-                if (!takesOnly && lane && p.dur > 0.01)
-                {
-                    auto* clip = lane->addClip(retroFile, p.start, p.dur,
-                                                retroTrack->getFormatManager(),
-                                                retroTrack->getThumbnailCache());
-                    if (clip)
-                    {
-                        clip->setFileOffset(p.fileOffset);
-                        // 録音直後のファイルはキャッシュが古い/未完なので必ず再読込
-                        clip->refreshThumbnail();
-                        // パンチイン境界に最小クロスフェード作成
-                        retroTrack->trimAndCrossfadeOnLane0(clip, p.start, p.dur, &removed);
-                    }
-                }
-                // Take レーンにもバックアップ (録音履歴を残す)
-                if (p.dur > 0.01)
-                    if (auto* bk = retroTrack->backupToTakeLane(retroFile, p.start, p.dur,
-                                                                p.fileOffset))
-                        bk->refreshThumbnail();
-            }
-        }
-
-        retroTrack    = nullptr;
-        retroFile     = juce::File();
-        retroActive   = false;
-        punchFromRetro = false;
-        // return しない: 併走した通常録音 (activeRecordings) を下で配置する
-    }
+    // 裏で録っていたファイルを使う 1 トラックと、R を押してから録り始めたトラックが混ざることがある
+    if (punchFromRetro) finishPunchFromRetro(endPositionSeconds, takesOnly, removed);
 
     audioEngine.setRecordingTarget(nullptr, nullptr);
-
     for (auto& ar : activeRecordings)
     {
         ar.writer.reset(); // フラッシュ・クローズ（ファイルが完全に書き終わる）
-
-        // リアルタイムに作成されたクリップのサムネイルを再生成
-        // （録音中はファイル末尾が伸び続けていて全体が読めていないため）
-        // (録音中の編集で消えたものは触らない)
-        auto stillThere = [&ar](AudioClip* clip)
-        {
-            for (int li = 0; li < ar.track->getLaneCount(); ++li)
-                if (auto* lane = ar.track->getLane(li))
-                    for (auto& c : lane->clips)
-                        if (c.get() == clip) return true;
-            return false;
-        };
-        ar.realtimeClips.erase(std::remove_if(ar.realtimeClips.begin(), ar.realtimeClips.end(),
-            [&](AudioClip* c) { return ! stillThere(c); }), ar.realtimeClips.end());
-        for (auto* clip : ar.realtimeClips)
-            clip->refreshThumbnail();
-
-        // 通常録音は再生位置ベースで尺を出す（ループ無し前提）
-        // ループ録音時は AudioEngine が書き込んだサンプル数で実書き出し時間を出す
-        // (currentPosition はループで巻き戻るため使えない。wall clock は OS 時計補正・
-        //  スリープでズレるためサンプル数ベースの方が確実)
-        double dur = 0.0;
-        if (ar.loopRec)
-        {
-            const double sr = audioEngine.getSampleRate() > 0.0
-                                ? audioEngine.getSampleRate() : 48000.0;
-            dur = (double) audioEngine.getRecordedSampleCount() / sr;
-        }
-        else
-        {
-            dur = endPositionSeconds - ar.startPosition;
-        }
-
-        // ファイル先頭の実タイムライン位置。再生中に始めた録音では、ターゲット登録が message thread で
-        // 行われるため、書き込みはゲート位置 (ar.fileStartPos = writeFrom) より 0〜数ブロック
-        // 遅れて始まることがある。writeFrom 仮定のまま配置すると、その取りこぼし分だけ
-        // fileOffset のトリムが過剰になり内容が手前へずれる (テイクごとにランダムな
-        // ブロック粒度のズレ。Q リテイクの検証で顕在化)。エンジンが記録した
-        // 「最初に書き込んだブロックの位置」を真のファイル先頭として使う
-        const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
-
-        // カウントイン/プリロールの先行録音分 (ファイル先頭の読み飛ばし量)。
-        // クリップ左端を伸ばすとこの区間 (ブレス等) を復元できる
-        const double preRecDur = juce::jmax(0.0, ar.startPosition - fileStart);
-
-        if (!ar.loopRec)
-        {
-            // 書き込みが R 位置より後から始まった場合 (カウントイン無し + 登録遅れ) は
-            // 左端をファイル先頭へ寄せる (fileOffset は負にできないため)
-            const double placeStart = juce::jmax(ar.startPosition, fileStart);
-            const auto p = compensateLatency(placeStart, endPositionSeconds - placeStart,
-                                             juce::jmax(0.0, placeStart - fileStart),
-                                             activeLatencyComp, placeStart);
-            if (p.dur > 0.01 && ar.file.existsAsFile())
-            {
-                if (takesOnly)
-                {
-                    // テイクレーンだけに確定 (Lane 0 は触らない = 録り直し前提)
-                    if (auto* bk = ar.track->backupToTakeLane(ar.file, p.start, p.dur,
-                                                              p.fileOffset))
-                        bk->refreshThumbnail();
-                    ar.track->cancelLiveRecording();
-                }
-                else
-                    ar.track->finishLiveRecording(ar.file, p.start, p.dur, p.fileOffset, &removed);
-            }
-            else
-                ar.track->cancelLiveRecording();
-            continue;
-        }
-
-        // ── ループ録音: ファイルをループ区間ごとにスライスして Take レーンへ ──
-        ar.track->cancelLiveRecording();
-
-        const double loopDur = ar.loopEnd - ar.loopStart;
-        if (loopDur < 0.05 || !ar.file.existsAsFile()) continue;
-
-        // 最後に配置したテイクのジオメトリ。停止後に Lane 0 へも同内容を置く
-        // (歌い終わったらすぐ聴ける状態にする)。リアルタイム配置分を初期値にし、
-        // 停止時スライスで更新する
-        double lastStart = 0.0, lastDur = 0.0, lastFO = 0.0;
-        bool   lastValid = false;
-        if (!ar.realtimeClips.empty())
-            if (auto* rc = ar.realtimeClips.back())
-            {
-                lastStart = rc->getStartPosition();
-                lastDur   = rc->getDuration();
-                lastFO    = rc->getFileOffset();
-                lastValid = true;
-            }
-
-        if (dur >= 0.05)
-        {
-            // テイクの位置/フル尺/fileOffset は純関数 loopTakeSlice (ヘッダ・onLoopWrap と
-            // 共通) で求め、ここでは「録り切れた分」への尺クランプだけを行う。
-            // dur (書き込みサンプル数) はカウントイン/プリロールの先行録音分 (preRecDur) を含む
-            const double firstPassDur  = loopTakeSlice(0, ar.startPosition, fileStart,
-                                                       ar.loopStart, ar.loopEnd).dur;
-            const double durFromStart  = juce::jmax(0.0, dur - preRecDur);
-
-            // リアルタイム配置済みの take は再追加しない
-            const int alreadyAdded = ar.takesAddedRealtime;
-
-            // Take 1（まだ配置されていなければ）= 録音開始位置から 1 周目末尾まで
-            // (1 周目の途中で停止した場合は録音できた所まで)
-            if (alreadyAdded == 0)
-            {
-                const auto s0 = loopTakeSlice(0, ar.startPosition, fileStart,
-                                              ar.loopStart, ar.loopEnd);
-                const double take1Dur = juce::jmin(durFromStart, s0.dur);
-                const auto p = compensateLatency(s0.pos, take1Dur, s0.fileOffset,
-                                                 activeLatencyComp, s0.pos);
-                if (p.dur > 0.01)
-                {
-                    const int laneIdx = ar.track->findFreeTakeLaneIndex(
-                        p.start, p.start + p.dur, ar.lastTakeLaneIdx + 1);
-                    auto* lane = ar.track->getLane(laneIdx);
-                    auto* clip = lane ? lane->addClip(ar.file, p.start, p.dur,
-                                                      ar.track->getFormatManager(),
-                                                      ar.track->getThumbnailCache())
-                                      : nullptr;
-                    if (clip)
-                    {
-                        clip->setFileOffset(p.fileOffset);
-                        clip->refreshThumbnail();
-                        ar.lastTakeLaneIdx = laneIdx;
-                        lastStart = p.start; lastDur = p.dur; lastFO = p.fileOffset;
-                        lastValid = true;
-                    }
-                }
-            }
-
-            // 2周目以降の周回（まだ配置されていないものだけ追加）。位置/fileOffset は
-            // loopTakeSlice、尺は録り切れた分 (rest) にクランプ
-            const double rest = juce::jmax(0.0, durFromStart - firstPassDur);
-            const int numRestPasses = (rest > 0.0) ? (int)std::ceil(rest / loopDur) : 0;
-            for (int it = juce::jmax(1, alreadyAdded); it <= numRestPasses; ++it)
-            {
-                const auto sit = loopTakeSlice(it, ar.startPosition, fileStart,
-                                               ar.loopStart, ar.loopEnd);
-                const double inRestOffset = (double)(it - 1) * loopDur;
-                const double sliceDur = juce::jmin(sit.dur, rest - inRestOffset);
-                if (sliceDur < 0.05) continue;
-
-                const auto p = compensateLatency(sit.pos, sliceDur, sit.fileOffset,
-                                                 activeLatencyComp, sit.pos);
-                if (p.dur < 0.01) continue;
-                const int laneIdx = ar.track->findFreeTakeLaneIndex(
-                    p.start, p.start + p.dur, ar.lastTakeLaneIdx + 1);
-                auto* lane = ar.track->getLane(laneIdx);
-                if (!lane) continue;
-                auto* clip = lane->addClip(ar.file, p.start, p.dur,
-                                           ar.track->getFormatManager(),
-                                           ar.track->getThumbnailCache());
-                if (clip)
-                {
-                    clip->setFileOffset(p.fileOffset);
-                    clip->refreshThumbnail();
-                    ar.lastTakeLaneIdx = laneIdx;
-                    lastStart = p.start; lastDur = p.dur; lastFO = p.fileOffset;
-                    lastValid = true;
-                }
-            }
-        }
-
-        // ── 最後のテイクを Lane 0 にも配置 (要望 2026-07) ──
-        // テイクリストに入るだけだと Lane 0 が空のままで、停止後すぐに聴けない。
-        // パンチインと同じ作法 (trimAndCrossfadeOnLane0) で既存クリップをトリムして置く。
-        // 同じテイクはテイクレーンにも残っているので、別テイクの採用は Shift+↑ で可能
-        // (takesOnly = Q リテイクの「テイクを残す」ではこの Lane 0 配置だけを省く)
-        if (!takesOnly && lastValid && lastDur > 0.01)
-        {
-            if (auto* lane0 = ar.track->getLane(0))
-            {
-                auto* c = lane0->addClip(ar.file, lastStart, lastDur,
-                                         ar.track->getFormatManager(),
-                                         ar.track->getThumbnailCache());
-                if (c)
-                {
-                    c->setFileOffset(lastFO);
-                    c->refreshThumbnail();
-                    ar.track->trimAndCrossfadeOnLane0(c, lastStart, lastDur, &removed);
-                }
-            }
-        }
+        if (ar.loopRec) finishLoopRecording(ar, takesOnly, removed);
+        else            finishRecording(ar, endPositionSeconds, takesOnly, removed);
     }
 
     if (! removed.empty())
@@ -432,6 +197,124 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
 
     activeRecordings.clear();
     recording = false;
+}
+
+// 再生中のパンチイン (Punch From Retro): 裏で録っていたファイルをそのまま使い、R を押した位置から見せる
+void RecordingManager::finishPunchFromRetro(double endPos, bool takesOnly, RemovedClips& removed)
+{
+    audioEngine.setRetrospectiveTarget(nullptr);
+    retroWriter.reset();  // フラッシュ・クローズ
+
+    auto* track     = std::exchange(retroTrack, nullptr);
+    const auto file = std::exchange(retroFile, juce::File());
+    retroActive     = false;
+    punchFromRetro  = false;
+    if (track == nullptr) return;
+
+    const double fileStart = audioEngine.getRetroFirstWritePosSecs(retroPlayStart);
+    placeRecording(*track, file, punchInRecStart, endPos, fileStart, retroLatencyComp, takesOnly, removed);
+    track->cancelLiveRecording();  // ライブ波形オーバーレイを消す
+}
+
+// 普通の録音
+void RecordingManager::finishRecording(ActiveRecording& ar, double endPos, bool takesOnly, RemovedClips& removed)
+{
+    // 書き込みが R 位置より後から始まった時 (カウントイン無しでファイルの用意が遅れた) は、
+    // 左端をファイルの先頭へ寄せる (fileOffset は負にできない)
+    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
+    placeRecording(*ar.track, ar.file, juce::jmax(ar.startPosition, fileStart), endPos, fileStart,
+                   activeLatencyComp, takesOnly, removed);
+    ar.track->cancelLiveRecording();
+}
+
+// start 〜 endPos に歌った 1 回分を、メインのレーンとテイクレーンへ置く。
+// fileStart = ファイルの先頭の、タイムライン上の位置。カウントインなどで start より前から録れている分は
+// fileOffset に入るので、左端を伸ばすとブレスを復元できる
+void RecordingManager::placeRecording(Track& track, const juce::File& file, double start, double endPos, double fileStart,
+                                      double latency, bool takesOnly, RemovedClips& removed)
+{
+    if (! file.existsAsFile() || endPos - start <= kMinTakeSecs) return;   // R を続けて 2 回押した等
+    const auto p = compensateLatency(start, endPos - start, juce::jmax(0.0, start - fileStart), latency, start);
+    if (p.dur <= kMinClipSecs) return;
+
+    if (! takesOnly)
+        track.finishLiveRecording(file, p.start, p.dur, p.fileOffset, &removed);   // テイクレーンにも置かれる
+    else if (auto* take = track.backupToTakeLane(file, p.start, p.dur, p.fileOffset))
+        take->refreshThumbnail();
+}
+
+// メインのレーンへ置き、重なる波形はそこで切って短いクロスフェードでつなぐ
+void RecordingManager::placeOnMainLane(Track& track, const juce::File& file, const ClipPlacement& p, RemovedClips& removed)
+{
+    auto* clip = addClip(track, 0, file, p);
+    if (clip == nullptr) return;
+    clip->refreshThumbnail();   // 録音直後のファイルはキャッシュが古い/未完なので必ず再読込
+    track.trimAndCrossfadeOnLane0(clip, p.start, p.dur, &removed);
+}
+
+AudioClip* RecordingManager::addClip(Track& track, int laneIdx, const juce::File& file, const ClipPlacement& p)
+{
+    auto* lane = track.getLane(laneIdx);
+    auto* clip = lane != nullptr ? lane->addClip(file, p.start, p.dur, track.getFormatManager(), track.getThumbnailCache()) : nullptr;
+    if (clip != nullptr) clip->setFileOffset(p.fileOffset);
+    return clip;
+}
+
+// ── ループ録音: 1 つのファイルを周回ごとに区切り、1 周 = 1 テイクとして上から下へ置く ──
+
+// pass 周目 (0 始まり) のテイクを、空いているテイクレーンへ置く。sung = その周で録れた長さ (歌い切った周は省く)
+AudioClip* RecordingManager::placeLoopTake(ActiveRecording& ar, int pass, double sung)
+{
+    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
+    const auto slice = loopTakeSlice(pass, ar.startPosition, fileStart, ar.loopStart, ar.loopEnd);
+    const auto p = compensateLatency(slice.pos, juce::jmin(slice.dur, sung), slice.fileOffset, activeLatencyComp, slice.pos);
+    if (p.dur <= kMinClipSecs) return nullptr;
+
+    // 前のテイクより下から探すので、必ず下へ積まれる (停止後の Undo は上から下 = 古い順を前提にしている)
+    const int laneIdx = ar.track->findFreeTakeLaneIndex(p.start, p.start + p.dur, ar.lastTakeLaneIdx + 1);
+    auto* clip = addClip(*ar.track, laneIdx, ar.file, p);
+    if (clip != nullptr) ar.lastTakeLaneIdx = laneIdx;
+    return clip;
+}
+
+void RecordingManager::finishLoopRecording(ActiveRecording& ar, bool takesOnly, RemovedClips& removed)
+{
+    ar.track->cancelLiveRecording();
+
+    // 録音中に置いたテイクは、ファイルがまだ伸びている途中だったので波形を読み直す (録音中に消されたものは除く)
+    std::set<const AudioClip*> present;
+    for (int li = 0; li < ar.track->getLaneCount(); ++li)
+        for (auto& c : ar.track->getLane(li)->clips) present.insert(c.get());
+    AudioClip* last = nullptr;   // いちばん新しいテイク
+    for (auto* clip : ar.realtimeClips)
+        if (present.count(clip) > 0) { clip->refreshThumbnail(); last = clip; }
+
+    const double loopDur = ar.loopEnd - ar.loopStart;
+    if (loopDur < kMinTakeSecs || !ar.file.existsAsFile()) return;
+
+    // 録れた長さは書き込んだサンプル数で数える (再生位置はループで戻り、時計は OS の補正やスリープでずれる)
+    const double rate      = audioEngine.getSampleRate() > 0.0 ? audioEngine.getSampleRate() : 48000.0;
+    const double written   = (double) audioEngine.getRecordedSampleCount() / rate;
+    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
+    const double sung      = written - juce::jmax(0.0, ar.startPosition - fileStart);   // カウントインの分を除く
+    const double firstPass = loopTakeSlice(0, ar.startPosition, fileStart, ar.loopStart, ar.loopEnd).dur;
+
+    // まだ置いていない周回 (最後の途中の周回と、画面側が気づく前に止められた周回)
+    if (written >= kMinTakeSecs)
+        for (int pass = ar.takesAddedRealtime; ; ++pass)
+        {
+            const double left = pass == 0 ? sung : sung - firstPass - (pass - 1) * loopDur;
+            if (pass > 0 && left < kMinTakeSecs) break;
+            if (auto* clip = placeLoopTake(ar, pass, left))
+            {
+                clip->refreshThumbnail();
+                last = clip;
+            }
+        }
+
+    // 最後のテイクはメインのレーンにも置く (止めてすぐ聴けるように・要望 2026-07)。別のテイクは Shift+↑ で採用できる
+    if (! takesOnly && last != nullptr && last->getDuration() > kMinClipSecs)
+        placeOnMainLane(*ar.track, ar.file, { last->getStartPosition(), last->getDuration(), last->getFileOffset() }, removed);
 }
 
 void RecordingManager::discardRecording()
@@ -504,39 +387,10 @@ void RecordingManager::onLoopWrap()
     for (auto& ar : activeRecordings)
     {
         if (!ar.loopRec || !ar.writer || !ar.track) continue;
+        if (ar.loopEnd - ar.loopStart < kMinTakeSecs) continue;
 
-        const double loopDur = ar.loopEnd - ar.loopStart;
-        if (loopDur < 0.05) continue;
-
-        // テイクの位置/尺/fileOffset は純関数 loopTakeSlice (ヘッダ) に一本化。
-        // 停止時スライス (stopRecording) と RecordingTests も同じ式を使う。
-        // ファイル先頭はエンジンの実書き込み開始位置 (登録遅れ対策・stopRecording と同じ)
-        const int it = ar.takesAddedRealtime;
-        const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
-        const auto slice = loopTakeSlice(it, ar.startPosition, fileStart,
-                                         ar.loopStart, ar.loopEnd);
-
-        const auto p = compensateLatency(slice.pos, slice.dur, slice.fileOffset,
-                                         activeLatencyComp, slice.pos);
-        if (p.dur > 0.01)
-        {
-            // 空いている既存テイクレーンを再利用 (通常録音の backupToTakeLane と同じ)。
-            // lastTakeLaneIdx + 1 から探すので、セッション内では必ず下方向へ積まれる
-            const int laneIdx = ar.track->findFreeTakeLaneIndex(
-                p.start, p.start + p.dur, ar.lastTakeLaneIdx + 1);
-            auto* lane = ar.track->getLane(laneIdx);
-            auto* clip = lane ? lane->addClip(ar.file, p.start, p.dur,
-                                              ar.track->getFormatManager(),
-                                              ar.track->getThumbnailCache())
-                              : nullptr;
-            if (clip)
-            {
-                clip->setFileOffset(p.fileOffset);
-                ar.realtimeClips.push_back(clip);
-                ar.lastTakeLaneIdx = laneIdx;
-            }
-        }
-
+        if (auto* clip = placeLoopTake(ar, ar.takesAddedRealtime))
+            ar.realtimeClips.push_back(clip);
         ++ar.takesAddedRealtime;
 
         // 2 周目以降のライブ波形オーバーレイ (録音バー) はループ頭から表示する。
@@ -631,26 +485,12 @@ bool RecordingManager::stopRetrospective(bool commit, double playEndSec)
         const double dur = playEndSec - fileStart;
         const auto p = compensateLatency(fileStart, dur, 0.0, retroLatencyComp,
                                          fileStart);
-        if (dur > 0.05 && p.dur > 0.01)
+        if (dur > kMinTakeSecs && p.dur > kMinClipSecs)
         {
-            auto* lane = retroTrack->getLane(0);
-            if (lane)
-            {
-                auto* clip = lane->addClip(retroFile, p.start, p.dur,
-                              retroTrack->getFormatManager(),
-                              retroTrack->getThumbnailCache());
-                // 録音直後のファイルはキャッシュが古い/未完なので必ず再読込
-                if (clip)
-                {
-                    clip->setFileOffset(p.fileOffset);
-                    clip->refreshThumbnail();
-                    // 通常の録音と同じく、重なる既存クリップは上書きする (両方が同時に鳴らないように)
-                    std::vector<std::unique_ptr<AudioClip>> removed;
-                    retroTrack->trimAndCrossfadeOnLane0(clip, p.start, p.dur, &removed);
-                    if (! removed.empty()) audioEngine.deferClipDestruction(std::move(removed));
-                    placed = true;
-                }
-            }
+            RemovedClips removed;
+            placeOnMainLane(*retroTrack, retroFile, p, removed);
+            if (! removed.empty()) audioEngine.deferClipDestruction(std::move(removed));
+            placed = true;
         }
     }
     if (! placed && retroFile.existsAsFile()) retroFile.deleteFile();

@@ -153,7 +153,8 @@ public:
     // (AppPreferences::pianoRollVelocityH) から生成時に適用し、変更を保存する
     void setVelocityAreaHeight(int h)
     {
-        velocityH = juce::jlimit(kVelMinH, kVelMaxH, h);
+        wantedVelocityH = h;
+        fitVelocityArea();
         layoutLaneBox();
         repaint();
     }
@@ -185,6 +186,7 @@ private:
     enum class HitKind { None, NoteBody, NoteLeftEdge, NoteRightEdge };
     struct HitResult { int noteIdx { -1 }; HitKind kind { HitKind::None }; };
     HitResult hitTestNote(juce::Point<int> p) const;
+    bool      inGrid(juce::Point<int> p) const;   // ノートを置く領域か (鍵盤・ルーラー・下のレーンを除く)
     int       hitTestVelocityBar(juce::Point<int> p) const;  // noteIdx, -1 = none
 
     // ─ シーケンス変換 ─
@@ -271,6 +273,7 @@ private:
     double ctrlValueEditT { 0.0 };
     void beginCtrlValueEdit(juce::Point<int> pos);
     void applyCtrlValueEdit(const juce::String& text);
+    void closeCtrlValueEditor(bool apply, bool backToRoll);
 
     // 数値の見える化: ドラッグ / ホバー中に「レーン名 値」をカーソル脇に表示する
     juce::String     ctrlReadout;
@@ -288,11 +291,14 @@ private:
     int    pitchHeight  { 14 };
     int    scrollX      { 0 };
     int    scrollY      { 0 };
+    juce::Point<double> wheelRest;   // ホイールの 1 ピクセル未満の残り
     int    keyboardW    { 48 };
     // Velocity 領域の高さ。上端の境界を上下ドラッグで調整できる (kVelMinH〜、上限は
     // グリッド域を最低 kGridMinH 残す)。値はアプリ全体設定 (AppPreferences::pianoRollVelocityH)
     // として記憶し、次に開くピアノロールにも引き継ぐ
     int    velocityH    { 80 };
+    int    wantedVelocityH { 80 };   // 利用者が決めた高さ。窓が低い間は velocityH だけを縮める
+    void   fitVelocityArea();
     static constexpr int kVelMinH        { 40 };
     static constexpr int kVelMaxH        { 400 };
     static constexpr int kGridMinH       { 100 };  // 調整中もノートグリッドを最低これだけ残す
@@ -338,6 +344,7 @@ private:
     int    rulerZoomAnchorX    { 0 };
     DragMode          dragMode { DragMode::None };
     juce::Point<int>  dragStart;
+    bool              dragMoved { false };   // 押してから手ぶれ以上に動いたか
     int               draggedIdx { -1 };
     int               velocityIdx { -1 };
     std::vector<Note> dragOrigNotes;
@@ -439,6 +446,8 @@ private:
     // 横スクロールバー (底部)
     juce::ScrollBar hScrollBar { false };  // false = 横方向
     static constexpr int kScrollBarH = 12;
+    double contentSeconds() const;         // 横スクロールで動ける長さ
+    int  maxScrollX() const;
     void updateScrollBarRange();           // 内容幅と現在のビュー幅をスクロールバーに反映
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PianoRollEditor)

@@ -584,6 +584,8 @@ if(UTAWAVE_BUILD_TESTS)
         Tests/MidiTimelineTests.cpp
         Tests/TimelineClipToolsTests.cpp
         Tests/PianoRollEditTests.cpp
+        Tests/PianoRollScreenTests.cpp
+        Tests/RecordingStopTests.cpp
         ${UTAWAVE_TIMELINE_SOURCES}
         Tests/TrackHeaderTests.cpp
         Source/UI/TrackHeaderPanel.cpp

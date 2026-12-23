@@ -145,6 +145,9 @@ public:
             /*timeoutMs*/ 0, /*streamFlags*/ 0);
     }
 
+    // 受け取りのスレッドを止めてから、下のメンバーを片付ける (親クラスに任せると、消えた後の mutex に触れることがある)
+    ~Subprocess() override { killWorkerProcess(); }
+
     bool isLaunched() const { return launched; }
 
     enum class State { timeout, gotResult, connectionLost };
