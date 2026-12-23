@@ -45,11 +45,13 @@ struct Start
 
     explicit Start(bool ads = false) : screen(std::make_unique<StartupComponent>(ads))
     {
-        screen->onProjectChosen = [this](const juce::File& f, double sr, int b, bool n)
+        // self で受けるのは、片付けた後に関数自身の中身を読むと、どの OS のメモリ検査でも見つかるようにするため
+        // (this だと clang は先に読み終えるので、Windows でだけ落ちる)
+        screen->onProjectChosen = [self = this](const juce::File& f, double sr, int b, bool n)
         {
             const auto file = f;
-            screen.reset();
-            chosen = file; sampleRate = sr; bits = b; isNew = n; ++times;
+            self->screen.reset();
+            self->chosen = file; self->sampleRate = sr; self->bits = b; self->isNew = n; ++self->times;
         };
         pump(20);
     }

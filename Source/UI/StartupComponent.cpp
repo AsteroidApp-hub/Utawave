@@ -400,10 +400,10 @@ void StartupComponent::browseExisting()
         [this](const juce::FileChooser& fc)
         {
             auto f = fc.getResult();
-            if (f.existsAsFile() && onProjectChosen)
+            if (auto chosen = onProjectChosen; chosen && f.existsAsFile())   // 呼ぶとこの画面ごと片付くので、写しを呼ぶ
             {
                 startupDeviceManager.closeAudioDevice();
-                onProjectChosen(f, 0.0, 0, false);
+                chosen(f, 0.0, 0, false);
             }
         });
 }
@@ -489,10 +489,10 @@ void StartupComponent::createNewProject()
     else
         persistProjectLocation(loc.getFullPathName());
 
-    if (onProjectChosen)
+    if (auto chosen = onProjectChosen)   // 呼ぶとこの画面ごと片付くので、写しを呼ぶ
     {
         startupDeviceManager.closeAudioDevice();
-        onProjectChosen(projectFile, sr, bd, true);
+        chosen(projectFile, sr, bd, true);
     }
 }
 
@@ -533,10 +533,10 @@ void StartupComponent::listBoxItemDoubleClicked(int row, const juce::MouseEvent&
         refreshRecents();
         return;
     }
-    if (onProjectChosen)
+    if (auto chosen = onProjectChosen)   // 呼ぶとこの画面ごと片付くので、写しを呼ぶ
     {
         startupDeviceManager.closeAudioDevice();
-        onProjectChosen(f, 0.0, 0, false);
+        chosen(f, 0.0, 0, false);
     }
 }
 
