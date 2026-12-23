@@ -129,507 +129,318 @@ void MainComponent::connectStatusBar()
 // 上部のツールバー
 void MainComponent::connectToolbar()
 {
-    // Transport
-    toolbar.onPlay          = [this] { togglePlay(); };
-    toolbar.onStop          = [this] { stopTransport(); };
-    toolbar.onRecord        = [this] { toggleRecord(); };
-    toolbar.onRewind        = [this] { rewindToStart(); };
-    toolbar.onAudioSettings = [this] { showAudioSettings(); };
-    toolbar.onPreferences   = [this] { showPreferences(); };
-    toolbar.onImport        = [this] { showImportAnyDialog(); };
-    toolbar.onExport        = [this] { showExportDialog(); };
+    toolbar.onPlay              = [this] { togglePlay(); };
+    toolbar.onStop              = [this] { stopTransport(); };
+    toolbar.onRecord            = [this] { toggleRecord(); };
+    toolbar.onRewind            = [this] { rewindToStart(); };
+    toolbar.onAudioSettings     = [this] { showAudioSettings(); };
+    toolbar.onPreferences       = [this] { showPreferences(); };
+    toolbar.onImport            = [this] { showImportAnyDialog(); };
+    toolbar.onExport            = [this] { showExportDialog(); };
+    toolbar.onMetronomeSettings = [this] { showMetronomeSettings(); };
+    toolbar.onBpmChanged        = [this](double newBpm) { setSongBpm(newBpm); };
+    toolbar.onLoopToggle        = [this](bool on)       { setLooping(on); };
 
     toolbar.onSnapModeSelected = [this](int mode)
     {
-        if (appSettings.snapMode != (SnapMode) mode) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.snapMode = (SnapMode)mode;
+        changeSetting(&AppSettings::snapMode, (SnapMode) mode);
         timelineView.setAppSettings(appSettings);
         syncSnapLabelToSettings();
     };
-
-    toolbar.onLoopToggle = [this](bool v)
-    {
-        // 録音中の LOOP 切替は禁止: 通常録音中に ON にするとラップで位置が巻き戻り
-        // 尺計算が壊れ、ループ録音中に OFF にするとテイクスライスの前提が崩れる。
-        // ボタンは setClickingTogglesState でクリック時に自前トグル済みなので表示を戻す
-        if (isRecording) { toolbar.setLoopActive(loopActive); return; }
-        loopActive = v && (loopEndSecs > loopStartSecs + 0.001);
-        timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        applyLoopRange();
-        toolbar.setLoopActive(loopActive);
-    };
     toolbar.onToolModeChanged = [this](int mode)
     {
-        if (appSettings.toolMode != (ToolMode) mode) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.toolMode = (ToolMode)mode;
+        changeSetting(&AppSettings::toolMode, (ToolMode) mode);
         timelineView.setAppSettings(appSettings);
         toolbar.setToolMode(mode);
     };
-
-    toolbar.onBpmChanged = [this](double newBpm) { setSongBpm(newBpm); };
-
+    // カウントインとプリロールは、どちらか片方だけ
+    toolbar.onCountInChanged = [this](int bars)
+    {
+        changeSetting(&AppSettings::countInBars, bars);
+        if (bars > 0) changeSetting(&AppSettings::preRollSecs, 0.0);
+        toolbar.setCountInBars(appSettings.countInBars);
+        toolbar.setPreRollSecs(appSettings.preRollSecs);
+    };
+    toolbar.onPreRollChanged = [this](double secs)
+    {
+        changeSetting(&AppSettings::preRollSecs, secs);
+        if (secs >= 0.5) changeSetting(&AppSettings::countInBars, 0);
+        toolbar.setCountInBars(appSettings.countInBars);
+        toolbar.setPreRollSecs(appSettings.preRollSecs);
+    };
+    // CLICK トラックがあれば、そのミュートを切り替える。エンジンだけを切り替えると、次に
+    // どこかのフェーダーを触った時にトラックの状態へ戻って勝手に鳴り出し、書き出しにも残る
     toolbar.onMetronomeToggle = [this](bool on)
     {
-        // CLICK トラックがあればそのミュートを切り替える。エンジンだけを切り替えると、次に
-        // どこかのフェーダーを触った時にトラックの状態へ戻って勝手に鳴り出し、書き出しにも残る
-        if (auto* t = trackManager.getClickTrack())
-        {
-            applyTrackEditUndoable(t, [t, on] { t->setMuted(! on); });
-            return;
-        }
-        audioEngine.setMetronomeEnabled(on);
+        if (auto* t = trackManager.getClickTrack()) applyTrackEditUndoable(t, [t, on] { t->setMuted(! on); });
+        else                                        audioEngine.setMetronomeEnabled(on);
     };
-
-    toolbar.onCountInChanged = [this](int bars) {
-        if (appSettings.countInBars != bars) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.countInBars = bars;
-        // 排他: カウントインを設定したらプリロールはオフ
-        if (bars > 0)
-        {
-            appSettings.preRollSecs = 0.0;
-            toolbar.setPreRollSecs(0.0);
-        }
-        toolbar.setCountInBars(bars);
-    };
-
-    toolbar.onPreRollChanged = [this](double secs) {
-        if (appSettings.preRollSecs != secs) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.preRollSecs = secs;
-        // 排他: プリロールを設定したらカウントインはオフ
-        if (secs >= 0.5)
-        {
-            appSettings.countInBars = 0;
-            toolbar.setCountInBars(0);
-        }
-        toolbar.setPreRollSecs(secs);
-    };
-
-    toolbar.onMetronomeSettings = [this] { showMetronomeSettings(); };
 }
 
 // 左のトラック欄
 void MainComponent::connectTrackHeader()
 {
+    auto& panel = trackHeaderPanel;
     trackManager.onChanged = [this] { refreshTracks(); };
 
-    trackHeaderPanel.onAddTrackWithMode    = [this](bool stereo, bool atBottom) { addAudioTrack(stereo, atBottom); };
-    trackHeaderPanel.onAddMidiTrack        = [this] { addMidiTrack(); };
-    // フォルダトラック: 環境設定「フォルダトラックを追加できるようにする」ON の時だけメニューに出る
-    trackHeaderPanel.folderTracksEnabled   = [this] { return appPrefs.enableFolderTracks; };
-    trackHeaderPanel.onAddAppTrack         = [this] { addAppCaptureTrack(); };
-    trackHeaderPanel.appTracksEnabled      = [this]
-        { return AppAudioCapture::releaseUnlocked && AppAudioCapture::isSupported()
-              && appPrefs.enableAppCaptureTracks; };
-    // フォルダトラックの Pan/Rev 表示 (環境設定「Pan・Rev をフォルダトラックに表示する」)
-    trackHeaderPanel.folderExtrasEnabled   = [this] { return appPrefs.showFolderPanRev; };
-    trackHeaderPanel.onAddFolderTrack      = [this] { addFolderTrack(); };
-    // 右クリック「フォルダへ移動 / フォルダから出す」(Undo 対応・複数選択はまとめて移動)
-    trackHeaderPanel.onTracksMoveToFolder  = [this](const std::vector<int>& trackIdxs, int folderIdx)
+    // 追加・削除・並べ替え。並べ替えはトラック欄が済ませているので、Undo に積むだけ
+    panel.onAddTrackWithMode        = [this](bool stereo, bool atBottom) { addAudioTrack(stereo, atBottom); };
+    panel.onAddMidiTrack            = [this] { addMidiTrack(); };
+    panel.onAddClickTrack           = [this] { addClickTrack(); };
+    panel.onAddFolderTrack          = [this] { addFolderTrack(); };
+    panel.onAddAppTrack             = [this] { addAppCaptureTrack(); };
+    panel.onTracksDeleteRequest     = [this](const std::vector<int>& tracks) { deleteTracks(tracks); };
+    panel.onTrackDuplicateRequest   = [this](int track, bool withTakes)      { duplicateTrack(track, withTakes); };
+    panel.onTracksMoveToFolder      = [this](const std::vector<int>& tracks, int folder) { moveTracksToFolder(tracks, folder); };
+    panel.onTracksReordered         = [this](auto before, auto after, auto moved)
+        { pushTrackReorderUndo(std::move(before), std::move(after), std::move(moved)); };
+    panel.onTracksReorderedToFolder = [this](auto before, auto after, auto moved, auto parentsBefore, Track* newParent)
+        { pushTrackFolderDropUndo(std::move(before), std::move(after), std::move(moved), parentsBefore, newParent); };
+
+    // メニューや表示の出し分け (環境設定)
+    panel.folderTracksEnabled = [this] { return appPrefs.enableFolderTracks; };
+    panel.folderExtrasEnabled = [this] { return appPrefs.showFolderPanRev; };
+    panel.appTracksEnabled    = [this]
+        { return AppAudioCapture::releaseUnlocked && AppAudioCapture::isSupported() && appPrefs.enableAppCaptureTracks; };
+
+    // 選択と編集。主選択の番号だけを控える (ここで setSelectedTrack() を呼ぶと、Cmd / Shift で広げた選択が 1 本に戻る)
+    panel.onTrackSelected     = [this](int track) { selectedTrackIndex = track; };
+    panel.onTrackEditUndoable = [this](Track* t, std::function<void()> change) { applyTrackEditUndoable(t, std::move(change)); };
+    panel.onTrackSoloBatch    = [this](int clicked, bool on) { applyToggleToSelectedTracks(clicked, on, /*solo=*/true); };
+    panel.onTrackMuteBatch    = [this](int clicked, bool on) { applyToggleToSelectedTracks(clicked, on, /*solo=*/false); };
+    panel.onTrackChanged      = [this] { trackSettingsChanged(); };
+
+    // テイクの ↑ ボタン
+    panel.onCanPromoteLane     = [this](int track, int lane) { return timelineView.canPromoteTakeLane(track, lane); };
+    panel.onLanePromoteRequest = [this](int track, int lane)
     {
-        moveTracksToFolder(trackIdxs, folderIdx);
+        if (! timelineView.promoteTakeLane(track, lane)) return;
+        trackHeaderPanel.refresh();
+        audioEngine.preparePlayback(trackManager);
+        markProjectDirty();
     };
-    trackHeaderPanel.onAddClickTrack       = [this] { addClickTrack(); };
-    trackHeaderPanel.onTrackSelected = [this](int idx)
-    {
-        // 主選択 index のみ更新する (インポート先トラック等で使う)。
-        // 複数選択のハイライトは selectTrackForUI が既に更新しているので、ここで
-        // setSelectedTrack() を呼ぶと Cmd/Shift で広げた選択が単一に潰れてしまう (要注意)。
-        selectedTrackIndex = idx;
-    };
-    trackHeaderPanel.onGetNumInputChannels = [this]() -> int {
-        return audioEngine.getNumInputChannels();
-    };
-    trackHeaderPanel.onGetTrackOutPeakL = [this](int idx) { return audioEngine.getTrackOutputPeakL(idx); };
-    trackHeaderPanel.onGetTrackOutPeakR = [this](int idx) { return audioEngine.getTrackOutputPeakR(idx); };
-    trackHeaderPanel.onGetTrackOutVUL   = [this](int idx) { return audioEngine.getTrackOutputVUL(idx); };
-    trackHeaderPanel.onGetTrackOutVUR   = [this](int idx) { return audioEngine.getTrackOutputVUR(idx); };
-    trackHeaderPanel.onPluginAddRequest       = [this](int track, int slot)     { choosePluginFor(track, slot); };
-    trackHeaderPanel.onPluginEditRequest      = [this](int track, int slot)     { openPluginEditor(track, slot); };
-    trackHeaderPanel.onPluginRemoveRequest    = [this](int track, int slot)     { removePlugin(track, slot); };
-    trackHeaderPanel.onPluginSwapRequest      = [this](int track, int a, int b) { swapPlugins(track, a, b); };
-    trackHeaderPanel.onPluginBypassRequest    = [this](int track, int slot)     { togglePluginBypassUndoable(track, slot); };
-    trackHeaderPanel.onPluginDropAcrossTracks = [this](int fromTrack, int fromSlot, int toTrack, int toSlot, bool copy)
+
+    // 音の機器とメーター
+    panel.onGetNumInputChannels = [this] { return audioEngine.getNumInputChannels(); };
+    panel.onGetTrackOutPeakL    = [this](int track) { return audioEngine.getTrackOutputPeakL(track); };
+    panel.onGetTrackOutPeakR    = [this](int track) { return audioEngine.getTrackOutputPeakR(track); };
+    panel.onGetTrackOutVUL      = [this](int track) { return audioEngine.getTrackOutputVUL(track); };
+    panel.onGetTrackOutVUR      = [this](int track) { return audioEngine.getTrackOutputVUR(track); };
+
+    // INS のプラグイン
+    panel.onPluginAddRequest       = [this](int track, int slot)     { choosePluginFor(track, slot); };
+    panel.onPluginEditRequest      = [this](int track, int slot)     { openPluginEditor(track, slot); };
+    panel.onPluginRemoveRequest    = [this](int track, int slot)     { removePlugin(track, slot); };
+    panel.onPluginSwapRequest      = [this](int track, int a, int b) { swapPlugins(track, a, b); };
+    panel.onPluginBypassRequest    = [this](int track, int slot)     { togglePluginBypassUndoable(track, slot); };
+    panel.onPluginDropAcrossTracks = [this](int fromTrack, int fromSlot, int toTrack, int toSlot, bool copy)
         { handlePluginDropAcrossTracks(fromTrack, fromSlot, toTrack, toSlot, copy); };
-    trackHeaderPanel.onTracksDeleteRequest = [this](const std::vector<int>& indices)
-    {
-        deleteTracks(indices);
-    };
-    trackHeaderPanel.onTrackDuplicateRequest = [this](int trackIdx, bool includeTakeLanes)
-    {
-        duplicateTrack(trackIdx, includeTakeLanes);
-    };
-    // トラック並べ替えの Undo (並べ替え自体は performReorder が実施済み)
-    trackHeaderPanel.onTracksReordered = [this](std::vector<Track*> before, std::vector<Track*> after,
-                                                std::vector<Track*> moved)
-    {
-        pushTrackReorderUndo(std::move(before), std::move(after), std::move(moved));
-    };
-    // D&D でフォルダ所属が変わった並べ替えの Undo (適用自体は performReorder が実施済み)
-    trackHeaderPanel.onTracksReorderedToFolder =
-        [this](std::vector<Track*> before, std::vector<Track*> after, std::vector<Track*> moved,
-               std::vector<std::pair<Track*, Track*>> parentBefore, Track* afterParent)
-    {
-        pushTrackFolderDropUndo(std::move(before), std::move(after), std::move(moved),
-                                std::move(parentBefore), afterParent);
-    };
-    // テイクレーン ↑ ボタン: 範囲選択 or クリップ選択中のテイクを Lane 0 へ採用
-    trackHeaderPanel.onLanePromoteRequest = [this](int trackIdx, int laneIdx)
-    {
-        if (timelineView.promoteTakeLane(trackIdx, laneIdx))
-        {
-            trackHeaderPanel.refresh();
-            audioEngine.preparePlayback(trackManager);  // Shift+↑ と同じ後処理
-            markProjectDirty();
-        }
-    };
-    trackHeaderPanel.onCanPromoteLane = [this](int trackIdx, int laneIdx)
-    {
-        return timelineView.canPromoteTakeLane(trackIdx, laneIdx);
-    };
-    // トラックのプロパティ編集 (名前/色/シンセ設定) を Undo 対応で適用
-    trackHeaderPanel.onTrackEditUndoable = [this](Track* t, std::function<void()> m)
-    {
-        applyTrackEditUndoable(t, std::move(m));
-    };
+}
 
-    // Shift+Option+クリックで S / M を選択中トラックへ一括適用 (1 Undo にまとめる)。
-    // クリックされたトラック自身も含め、選択集合の全トラックを同じ値 (value) にそろえる。
-    trackHeaderPanel.onTrackSoloBatch = [this](int clickedIdx, bool value)
-    { applyToggleToSelectedTracks(clickedIdx, value, /*solo=*/true); };
-    trackHeaderPanel.onTrackMuteBatch = [this](int clickedIdx, bool value)
-    { applyToggleToSelectedTracks(clickedIdx, value, /*solo=*/false); };
-
-    trackHeaderPanel.onTrackChanged = [this]
-    {
-        // プラグインの遅延復元中 (chainRestoreQuiet > 0) は dirty 化しない。復元の
-        // insertPluginAt がチップ再構築 (callAsync) 経由でここへ届くため、素通しにすると
-        // 開いた直後のプロジェクトが「未保存の変更あり」になってしまう
-        if (chainRestoreQuiet == 0)
-            markProjectDirty();
-        // Input monitoring / Rec arm / モニターリバーブ量をエンジンへ反映
-        // (Rev スライダー変更も onChanged 経由でここを通るのでモニターリバーブが即追従する)
-        syncInputMonitorStateToEngine();
-
-        // テイクレーンのソロ切替・トラックの並べ替えは再生の準備をやり直す
-        // (変わった時だけ。音量ドラッグ等のたびに作り直すと毎回つなぎ処理が走る)
-        if (playLanesChanged())
-            audioEngine.invalidatePlayback();
-
-        // INS スロット表示の切替に追従してレイアウトを更新
-        resized();
-
-        // Click track の Vol/Pan/Mute/Sound/Accent をメトロノームへ同期 (無ければ停止)
-        syncClickTrackToEngine();
-
-        trackHeaderPanel.resized();
-        timelineView.refresh();
-        timelineView.repaint();
-    };
+// トラックの音量・パン・ミュート・I / R・INS などが変わった後
+void MainComponent::trackSettingsChanged()
+{
+    // 曲を開いた後のプラグインの読み込みも、枠の作り直しを通ってここへ届く。未保存の変更には数えない
+    if (chainRestoreQuiet == 0) markProjectDirty();
+    syncInputMonitorStateToEngine();
+    if (playLanesChanged()) audioEngine.invalidatePlayback();   // 変わった時だけ (音量のドラッグのたびに作り直さない)
+    syncClickTrackToEngine();
+    resized();                      // INS を出すとトラック欄の幅が変わる
+    trackHeaderPanel.resized();
+    timelineView.refresh();
 }
 
 // 波形・MIDI を並べる欄
 void MainComponent::connectTimeline()
 {
-    // 縦スクロール同期
-    timelineView.onVerticalScroll = [this](int y)
-    {
-        trackHeaderPanel.setScrollY(y);
-    };
+    auto& view = timelineView;
+    view.onVerticalScroll = [this](int y)      { trackHeaderPanel.setScrollY(y); };
+    view.onSeek           = [this](double sec) { seekTo(sec); };
 
-    // ルーラークリック → プレイヘッドシーク (seekTo が遡及キャプチャの取り直しも行う)
-    timelineView.onSeek = [this](double seconds)
-    {
-        seekTo(seconds);
-    };
-
-    // Undo/Redo
-    // スナップショット系 Action は getSizeInUnits を override せず既定 10 を返すため、
-    // 既定上限 (30000 ユニット ≒ 3000 トランザクション) では延命所有が溜まりやすい。
-    // 初心者向け DAW には 200 トランザクションで十分なので明示的に上限を絞る。
-    undoManager.setMaxNumberOfStoredUnits (30000, 200);
-    timelineView.setUndoManager(&undoManager);
-    timelineView.setEditChangeCallback([this]
+    // 編集と Undo。Undo は 200 回まで (多くすると、消したトラックや波形をその分だけ持ち続ける)
+    undoManager.setMaxNumberOfStoredUnits(30000, 200);
+    view.setUndoManager(&undoManager);
+    view.setEditChangeCallback([this]
     {
         markProjectDirty();
-        trackHeaderPanel.refresh();
-        timelineView.refresh();  // 内部で repaint() するため二重 repaint は不要
-        // MIDI クリップ移動/リサイズで小節表示がずれないよう、開いている
-        // ピアノロールも再描画する (小節番号は clip.getStartPosition() を毎回読む)。
-        for (auto* w : pianoRollWindows)
-            if (w && w->getEditor()) w->getEditor()->repaint();
-        // 編集で AudioClip/Track が破棄/再生成されうるため、再生中は即 rebuild、
-        // 停止中は次の play() で rebuild するよう dirty を立てる (音切れ防止)。
+        refreshViews();
+        forEachPianoRoll([](PianoRollEditor& editor, MidiClip&) { editor.repaint(); });   // クリップが動くと小節番号が変わる
         audioEngine.invalidatePlayback();
     });
-    // 破棄系 Undo Action が取り除いた AudioClip を遅延破棄へ渡す (UAF防止 + 再生中でも他トラックを
-    // 止めない)。即破棄せず、参照中スナップショットが回収される時に解放させる。
-    timelineView.setEditBeforeChangeCallback([this](std::vector<std::unique_ptr<AudioClip>>&& clips)
-    {
-        audioEngine.deferClipDestruction(std::move(clips));
-    });
+    // 編集で外した波形クリップは、再生が使い終わってから消す
+    view.setEditBeforeChangeCallback([this](std::vector<std::unique_ptr<AudioClip>>&& clips)
+        { audioEngine.deferClipDestruction(std::move(clips)); });
+    view.onMoveClipToNewTrack    = [this](const ClipState& clip, bool stereo, Lane* from, AudioClip* moved)
+        { moveClipToNewTrack(clip, stereo, from, moved); };
+    view.onApplyDetectedBpm      = [this](double newBpm) { setSongBpm(newBpm); };
+    view.onWaveformRefreshNeeded = [this] { scheduleWaveformRefresh(); };
+    view.getAudioFolder          = [this] { return getProjectAudioFolder(); };
 
-    // ドラッグ&ドロップ: 複数ファイルも 1 つの「インポート中…」ウィンドウでまとめて変換 → 配置する。
-    timelineView.onImportAudioFiles = [this](const juce::Array<juce::File>& srcs,
-                                             double dropTime, int targetTrackIdx) {
-        importAudioFilesAtDrop(srcs, dropTime, targetTrackIdx);
-    };
-    timelineView.onMidiClipDoubleClicked = [this](MidiClip* mc, Track* t)
-    {
-        openPianoRollFor(mc, t);
-    };
+    // ファイルを落とした時
+    view.onImportAudioFiles = [this](const juce::Array<juce::File>& files, double sec, int track) { importAudioFilesAtDrop(files, sec, track); };
+    view.onImportMidi       = [this](const juce::File& file, double sec) { importMidiFromFile(file, sec); };
 
-    // MIDI クリップ破棄前 (分割等) に、そのクリップを参照しているピアノロールを閉じる
-    timelineView.onMidiClipWillBeRemoved = [this](MidiClip* clip) { closePianoRollFor(clip); };
-    timelineView.onMidiClipContentChanged = [this](MidiClip* clip) { reloadPianoRollFor(clip); };
-    timelineView.getAudioFolder = [this] { return getProjectAudioFolder(); };
-    timelineView.onWaveformRefreshNeeded = [this]
-    {
-        scheduleWaveformRefresh();
-    };
-    // クリップを全トラックより下の空き領域へドロップ → 新規トラックを作って移す
-    timelineView.onMoveClipToNewTrack = [this](const ClipState& p, bool stereo,
-                                               Lane* srcLane, AudioClip* srcClip)
-    {
-        moveClipToNewTrack(p, stereo, srcLane, srcClip);
-    };
+    // MIDI クリップとピアノロール
+    view.onMidiClipDoubleClicked  = [this](MidiClip* clip, Track* t) { openPianoRollFor(clip, t); };
+    view.onMidiClipWillBeRemoved  = [this](MidiClip* clip) { closePianoRollFor(clip); };
+    view.onMidiClipContentChanged = [this](MidiClip* clip) { reloadPianoRollFor(clip); };
 
-    timelineView.onImportMidi = [this](const juce::File& src, double dropTime)
+    // 選択。範囲選択は、ルーラーの範囲 (ループ) とは別のもの
+    view.onSetSelectionRange = [this](double s, double e) { timelineView.setSelectionRange(s, e, e > s + 0.001); };
+    view.onSelectionChanged  = [this]
     {
-        importMidiFromFile(src, dropTime);
-    };
-
-    timelineView.onApplyDetectedBpm = [this](double newBpm) { setSongBpm(newBpm); };
-
-    timelineView.onSetSelectionRange = [this](double s, double e)
-    {
-        // クリップ上半分のドラッグで範囲選択。ルーラー範囲 / ループ再生とは独立
-        // (選択範囲はループ再生やプロジェクト保存に影響しない = それぞれ別々に機能)。
-        timelineView.setSelectionRange(s, e, e > s + 0.001);
-    };
-
-    // 選択 (クリップ / 範囲) が変わったらヘッダの ↑ (採用) ボタンの活性表示を更新
-    timelineView.onSelectionChanged = [this]
-    {
-        // クリップ / 範囲を選択したら、そのトラックをヘッダ側でも選択状態にする。
-        // (選択が空の時は触らない = 空きクリックで手動のトラック選択を消さない)
-        auto tracks = timelineView.getInvolvedTrackIndices();
-        if (!tracks.empty())
+        // 選んだクリップや範囲のトラックを、トラック欄でも選ぶ (何も選んでいない時は、トラックの選択を変えない)
+        if (const auto tracks = timelineView.getInvolvedTrackIndices(); ! tracks.empty())
         {
             trackHeaderPanel.setSelectedTracks(tracks);
-            selectedTrackIndex = tracks.front();   // 主選択 index (インポート先等)
+            selectedTrackIndex = tracks.front();
         }
-        trackHeaderPanel.repaintHeaders();
+        trackHeaderPanel.repaintHeaders();   // テイクの ↑ ボタンの明るさが変わる
     };
 }
 
 // 右のマスター欄
 void MainComponent::connectMasterPanel()
 {
-    // Master fader
-    masterPanel.onMasterGainChanged = [this](double gain)
+    auto& panel = masterPanel;
+    panel.setPluginChain(&audioEngine.getMasterChain());
+    panel.onResetPeakHold     = [this] { audioEngine.resetPeakHold(); };
+    panel.onMasterGainChanged = [this](double gain)
     {
-        audioEngine.setMasterGain((float)gain);
+        audioEngine.setMasterGain((float) gain);
         const float db = juce::jlimit(-60.0f, 6.0f, juce::Decibels::gainToDecibels((float) gain, -60.0f));
-        if (std::abs(db - appSettings.masterGainDb) < 0.001f) return;
-        appSettings.masterGainDb = db;   // プロジェクトに保存する
-        markProjectDirty();
+        if (std::abs(db - appSettings.masterGainDb) >= 0.001f) changeSetting(&AppSettings::masterGainDb, db);
     };
-
-    // マスターチェーンを MasterPanel に渡す
-    masterPanel.onResetPeakHold = [this] { audioEngine.resetPeakHold(); };
-    masterPanel.setPluginChain(&audioEngine.getMasterChain());
-    masterPanel.onPluginAddRequest    = [this](int slot)     { choosePluginFor(-1, slot); };
-    masterPanel.onPluginEditRequest   = [this](int slot)     { openPluginEditor(-1, slot); };
-    masterPanel.onPluginRemoveRequest = [this](int slot)     { removePlugin(-1, slot); };
-    masterPanel.onPluginSwapRequest   = [this](int a, int b) { swapPlugins(-1, a, b); };
-    masterPanel.onPluginBypassRequest = [this](int slot)     { togglePluginBypassUndoable(-1, slot); };
-    masterPanel.onPluginDropFromOtherTrack = [this](int fromTrack, int fromSlot, int toSlot, bool copy)
+    panel.onPluginAddRequest         = [this](int slot)     { choosePluginFor(-1, slot); };
+    panel.onPluginEditRequest        = [this](int slot)     { openPluginEditor(-1, slot); };
+    panel.onPluginRemoveRequest      = [this](int slot)     { removePlugin(-1, slot); };
+    panel.onPluginSwapRequest        = [this](int a, int b) { swapPlugins(-1, a, b); };
+    panel.onPluginBypassRequest      = [this](int slot)     { togglePluginBypassUndoable(-1, slot); };
+    panel.onPluginDropFromOtherTrack = [this](int fromTrack, int fromSlot, int toSlot, bool copy)
         { handlePluginDropAcrossTracks(fromTrack, fromSlot, -1, toSlot, copy); };
 
-    // マスター INS スロット表示設定の永続化
+    panel.onInsertSlotsVisibilityChanged = [this](bool on) { changeSetting(&AppSettings::masterInsertSlotsVisible, on); };
+    panel.onCollapseToggled = [this](bool on)
+    {
+        changeSetting(&AppSettings::masterPanelCollapsed, on);
+        resized();   // マスター欄の幅が変わる
+    };
+    showMasterSettings();
+}
+
+// 曲の設定のうち、マスター欄とメーターの表示に関わるもの
+void MainComponent::showMasterSettings()
+{
     masterPanel.setInsertSlotsVisible(appSettings.masterInsertSlotsVisible);
-    masterPanel.onInsertSlotsVisibilityChanged = [this](bool v)
-    {
-        if (appSettings.masterInsertSlotsVisible != v) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.masterInsertSlotsVisible = v;
-    };
-
-    // マスターパネルの折りたたみ
-    // ※ コールバックを先に張ってから setCollapsed を呼ぶ。
-    //    こうしないと、初回の false→true 遷移で MainComponent::resized() が
-    //    呼ばれず、パネル幅が 155 のまま collapsed 描画になる。
-    masterPanel.onCollapseToggled = [this](bool v)
-    {
-        if (appSettings.masterPanelCollapsed != v) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.masterPanelCollapsed = v;
-        resized();
-    };
     masterPanel.setCollapsed(appSettings.masterPanelCollapsed);
-
-    // VU メータ基準レベル
     masterPanel.setVuReferenceLevel(appSettings.vuReferenceLevel);
     trackHeaderPanel.setVuReferenceLevel(appSettings.vuReferenceLevel);
-    // ラウドネス自動調整ターゲット
     trackHeaderPanel.setLoudnessTargetLufs(appSettings.loudnessTargetLufs);
 }
 
 // ルーラー (小節・時刻・マーカー・テンポ・拍子・ループ範囲)
 void MainComponent::connectRuler()
 {
-    // マーカー / ループ範囲のルーラー右クリックメニュー
     auto& ruler = timelineView.getRuler();
-    // 時刻行 / 小節行の表示状態を AppSettings から復元 + 変更を保存
+    showRulerRows();
+    ruler.onTimeRowVisibilityChanged = [this](bool on) { changeSetting(&AppSettings::rulerTimeRowVisible, on); showRulerRows(); };
+    ruler.onBarsRowVisibilityChanged = [this](bool on) { changeSetting(&AppSettings::rulerBarsRowVisible, on); showRulerRows(); };
+
+    // マーカー
+    ruler.onAddMarker = [this](double t)
+    {
+        timelineView.commitMarkerNameEdit();   // 入力中の名前を先に確定する (追加の Undo に混ぜない)
+        const auto before = captureMusicState();
+        timelineView.addMarkerAtTime(t);       // 続けて名前の入力欄が開く (名前は別の Undo)
+        pushMusicUndo(before);
+    };
+    ruler.onEditMarkerName     = [this](int index) { timelineView.beginMarkerNameEdit(index); };
+    ruler.onClearMarkers       = [this] { editMusic([](MusicState& music) { music.markers.clear(); }); };
+    ruler.onToggleMarkerColors = [this](bool on)
+    {
+        changeSetting(&AppSettings::useMarkerColors, on);
+        timelineView.setAppSettings(appSettings);
+    };
+
+    // ルーラー上でのドラッグや削除。動かしている間は一覧だけが届き、終わった時に Undo へ積む
+    ruler.onMusicEditCommitted  = [this](const auto& before, const auto& after) { pushMusicUndoFromLists(before, after); };
+    ruler.onBpmChangesUpdated   = [this](const std::vector<BpmChange>& list)
+    {
+        appSettings.bpmChanges = list;
+        std::sort(appSettings.bpmChanges.begin(), appSettings.bpmChanges.end(), [](auto& a, auto& b) { return a.timeSec < b.timeSec; });
+        shareSettings();
+    };
+    ruler.onMeterChangesUpdated = [this](const std::vector<MeterChange>& list)
+    {
+        appSettings.meterChanges = list;
+        std::sort(appSettings.meterChanges.begin(), appSettings.meterChanges.end(), [](auto& a, auto& b) { return a.barIndex < b.barIndex; });
+        shareSettings();
+    };
+    ruler.onEditBpm        = [this](double sec) { showTempoDialog(sec); };
+    ruler.onEditMeter      = [this](int bar)    { showMeterDialog(bar); };
+    ruler.isTempoLocked    = [this] { return isRecording; };
+    ruler.onSnapTime       = [this](double t) { return timelineView.snapTimePublic(t); };
+    ruler.onSnapTimeForBpm = [this](double t, const std::vector<BpmChange>& changes) { return timelineView.snapTimeWithTempoMap(t, changes); };
+
+    // ループ範囲 (LOOP のオン / オフは変えない)
+    ruler.onSetLoopRange = [this](double s, double e) { setLoop(s, e, loopActive); };
+    ruler.onClearLoop    = [this] { setLoop(0.0, 0.0, false); };
+}
+
+void MainComponent::showRulerRows()
+{
+    auto& ruler = timelineView.getRuler();
     ruler.setTimeRowVisible(appSettings.rulerTimeRowVisible);
     ruler.setBarsRowVisible(appSettings.rulerBarsRowVisible);
     trackHeaderPanel.setRulerHeight(ruler.getDesiredHeight());
-    ruler.onTimeRowVisibilityChanged = [this](bool v)
-    {
-        if (appSettings.rulerTimeRowVisible != v) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.rulerTimeRowVisible = v;
-        timelineView.resized();
-        timelineView.repaint();
-        trackHeaderPanel.setRulerHeight(timelineView.getRuler().getDesiredHeight());
-    };
-    ruler.onBarsRowVisibilityChanged = [this](bool v)
-    {
-        if (appSettings.rulerBarsRowVisible != v) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.rulerBarsRowVisible = v;
-        timelineView.resized();
-        timelineView.repaint();
-        trackHeaderPanel.setRulerHeight(timelineView.getRuler().getDesiredHeight());
-    };
-    // ルーラー内編集 (マーカー/テンポ/拍子の削除・ドラッグ・色変更・名前変更) の Undo 記録
-    ruler.onMusicEditCommitted = [this](const TimelineRuler::EditLists& before,
-                                        const TimelineRuler::EditLists& after)
-    {
-        pushMusicUndoFromLists(before, after);
-    };
-    ruler.onAddMarker = [this](double t)
-    {
-        timelineView.commitMarkerNameEdit();   // 入力中の名前を先に確定 (追加の Undo に混ぜない)
-        auto before = captureMusicState();
-        timelineView.addMarkerAtTime(t);   // マーカー追加 (同期) + 名前編集開始
-        pushMusicUndo(before);             // 追加を Undo 登録 (名前は finishMarkerNameEdit で別途)
-    };
-    ruler.onEditMarkerName = [this](int idx)
-    {
-        timelineView.beginMarkerNameEdit(idx);
-    };
-    ruler.onSnapTime = [this](double t) { return timelineView.snapTimePublic(t); };
-    ruler.onToggleMarkerColors = [this](bool v)
-    {
-        if (appSettings.useMarkerColors != v) markProjectDirty();   // プロジェクトに保存する設定
-        appSettings.useMarkerColors = v;
-        timelineView.setAppSettings(appSettings);
-    };
-    // 録音中のルーラー範囲 (ロケーター) 変更は禁止: エンジンのループラップは範囲の
-    // atomic を毎ブロック見るが、ループ録音のテイクスライスは録音開始時のスナップショット
-    // を使うため、途中で範囲が変わると全テイクが累積的にずれる。通常録音中にラップ範囲を
-    // 作る/動かすのも尺計算 (停止位置 − 開始位置) を壊すので、停止まで一律に無視する
-    ruler.onSetLoopRange = [this](double s, double e)
-    {
-        // ルーラー範囲のドラッグでは範囲だけを更新（ループ再生は LOOP ボタンで切替）。
-        // 選択範囲とは独立 (ルーラー帯のみ更新)。
-        if (isRecording) return;
-        loopStartSecs = s;
-        loopEndSecs   = e;
-        timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-        applyLoopRange();
-    };
+    timelineView.resized();
+    timelineView.repaint();
+}
 
-    ruler.onClearLoop = [this]
-    {
-        if (isRecording) return;   // 録音中のループ範囲変更は禁止 (ロケーター操作と同じ凍結ルール)
-        loopActive = false;
-        loopStartSecs = 0.0;
-        loopEndSecs   = 0.0;
-        timelineView.setRulerRange(0.0, 0.0, false);
-        applyLoopRange();
-        toolbar.setLoopActive(false);   // LOOP ボタンが点いたまま残らないように
-    };
-    ruler.onClearMarkers = [this] { editMusic([](MusicState& music) { music.markers.clear(); }); };
-
-    ruler.onSnapTimeForBpm = [this](double t, const std::vector<BpmChange>& changes)
-    { return timelineView.snapTimeWithTempoMap(t, changes); };
-    ruler.isTempoLocked = [this] { return isRecording; };
-
-    ruler.onBpmChangesUpdated = [this](const std::vector<BpmChange>& list) {
-        appSettings.bpmChanges = list;
-        std::sort(appSettings.bpmChanges.begin(), appSettings.bpmChanges.end(),
-                  [](const BpmChange& a, const BpmChange& b) { return a.timeSec < b.timeSec; });
-        timelineView.setAppSettings(appSettings);
-        audioEngine.setAppSettings(appSettings);
-    };
-    ruler.onMeterChangesUpdated = [this](const std::vector<MeterChange>& list) {
-        appSettings.meterChanges = list;
-        std::sort(appSettings.meterChanges.begin(), appSettings.meterChanges.end(),
-                  [](const MeterChange& a, const MeterChange& b) { return a.barIndex < b.barIndex; });
-        timelineView.setAppSettings(appSettings);
-        audioEngine.setAppSettings(appSettings);
-    };
-
-    ruler.onEditBpm   = [this](double clickedTime) { showTempoDialog(clickedTime); };
-    ruler.onEditMeter = [this](int clickedBar)     { showMeterDialog(clickedBar); };
+// 曲の設定を、タイムラインと再生へ渡す
+void MainComponent::shareSettings()
+{
+    timelineView.setAppSettings(appSettings);
+    audioEngine.setAppSettings(appSettings);
 }
 
 // ARA (Melodyne 等)
 void MainComponent::connectAra()
 {
-    // ── ARA ──
     timelineView.getAraPluginChoices = [this]
     {
-        std::vector<std::pair<juce::String, juce::String>> out;
-        for (auto& c : araHost.getAraPlugins())
-            out.emplace_back(c.pluginId, c.name);
-        return out;
+        std::vector<std::pair<juce::String, juce::String>> plugins;
+        for (auto& p : araHost.getAraPlugins()) plugins.emplace_back(p.pluginId, p.name);
+        return plugins;
     };
     timelineView.onOpenAraEditor = [this](Track* t, AudioClip* clip) { openAraEditor(t, clip); };
     timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
-    timelineView.renderAraClip = [this](Track* t, AudioClip* clip, juce::String& err) -> juce::File
+    timelineView.renderAraClip      = [this](Track* t, AudioClip* clip, juce::String& error) -> juce::File
     {
         syncAraNow();
         const auto out = getProjectAudioFolder().getNonexistentChildFile(
             clip->getFile().getFileNameWithoutExtension() + "_ara", ".wav", false);
         juce::MouseCursor::showWaitCursor();
-        const bool ok = araHost.renderClipToFile(t, clip, out, audioEngine.getSampleRate(),
-                                                 audioEngine.getBufferSize(), err);
+        const bool ok = araHost.renderClipToFile(t, clip, out, audioEngine.getSampleRate(), audioEngine.getBufferSize(), error);
         juce::MouseCursor::hideWaitCursor();
         return ok ? out : juce::File();
     };
-    // Melodyne 等からの再生操作の依頼 (小節バーのクリック = 位置移動 / 再生 / 停止 / ループ)。
-    // 録音中は seekTo / ループ変更と同じくトランスポートを凍結する
-    {
-        // プラグインの画面をユーザーが操作している (編集画面が前面) ときだけ受け付ける。
-        // Melodyne は読み込み時に自分の初期状態 (位置 0 / ループ無し) を送ってくるため、
-        // そのまま受けると開いたプロジェクトの再生位置とループ範囲が消える
-        AraHost::TransportRequests r;
-        r.seek = [this](double t) { if (isPluginEditorWindowActive()) seekTo(t); };
-        r.play = [this] { if (isPluginEditorWindowActive() && ! isPlaying && ! isRecording) togglePlay(); };
-        r.stop = [this] { if (isPluginEditorWindowActive() && isPlaying && ! isRecording) togglePlay(); };
-        r.setLoopRange = [this](double st, double en)
-        {
-            if (! isPluginEditorWindowActive() || isRecording || en <= st) return;
-            loopStartSecs = st;
-            loopEndSecs   = en;
-            timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-            applyLoopRange();
-        };
-        r.enableLoop = [this](bool on)
-        {
-            if (! isPluginEditorWindowActive() || isRecording) return;
-            loopActive = on && (loopEndSecs > loopStartSecs + 0.001);
-            timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-            applyLoopRange();
-            toolbar.setLoopActive(loopActive);
-        };
-        araHost.setTransportRequests(std::move(r));
-    }
+
+    // プラグインの画面からの再生の操作 (小節バーのクリックなど)。その画面が前にある時だけ受け付ける:
+    // Melodyne は読み込み時に自分の初期状態 (位置 0 / ループ無し) を送ってくるため、そのまま受けると、
+    // 開いた曲の再生位置とループ範囲が消える。録音中は、再生位置やループを変えない
+    const auto allowed = [this] { return isPluginEditorWindowActive() && ! isRecording; };
+    AraHost::TransportRequests requests;
+    requests.seek         = [this, allowed](double t) { if (allowed()) seekTo(t); };
+    requests.play         = [this, allowed] { if (allowed() && ! isPlaying) togglePlay(); };
+    requests.stop         = [this, allowed] { if (allowed() && isPlaying) togglePlay(); };
+    requests.setLoopRange = [this, allowed](double s, double e) { if (allowed() && e > s) setLoop(s, e, loopActive); };
+    requests.enableLoop   = [this, allowed](bool on) { if (allowed()) setLooping(on); };
+    araHost.setTransportRequests(std::move(requests));
+
     araHost.onInstanceWillBeDestroyed = [this](juce::AudioPluginInstance* p) { closePluginEditorFor(p); };
     araHost.onEdited = [this] { markProjectDirty(); };   // 自動保存と閉じる確認の対象にする
-    araHost.onError = [](const juce::String& msg)
-    {
-        Notice::warn("ARA", msg);
-    };
+    araHost.onError  = [](const juce::String& text) { Notice::warn("ARA", text); };
 }
 
 // 音の機器・配信ミラー・MIDI キーボードを開き、アプリ設定を反映する
@@ -698,113 +509,40 @@ void MainComponent::startTimers()
 // ARA 対応プラグインの読み直し (1 回だけ)
 void MainComponent::scheduleAraRecheck()
 {
-    // 以前のバージョンでスキャン済みの VST3 は ARA 対応の印が付いていないので、起動して
-    // 少し後に裏で 1 回だけ読み直す (「全て再スキャン」をしなくても ARA メニューに出るように)。
-    // 途中で止まった (終了 / プラグインの管理でスキャン開始) 場合は次回の起動でやり直す
-    if (AraHost::isCompiledIn() && ! appPrefs.araRecheckDone)
+    // 以前のバージョンで見つけた VST3 には ARA 対応の印が付いていないので、起動して少し後に
+    // 裏で 1 回だけ読み直す (「全て再スキャン」をしなくても ARA のメニューに出るように)。
+    // 途中で止まった時 (終了 / プラグインの検索を始めた) は、次に起動した時にやり直す
+    if (! AraHost::isCompiledIn() || appPrefs.araRecheckDone) return;
+    const auto known = pluginManager.getKnownPluginList().getTypes();
+    if (std::none_of(known.begin(), known.end(), [](auto& d) { return d.pluginFormatName == "VST3"; }))
     {
-        bool anyVst3 = false;
-        for (const auto& d : pluginManager.getKnownPluginList().getTypes())
-            if (d.pluginFormatName == "VST3") { anyVst3 = true; break; }
-        if (! anyVst3)
-        {
-            appPrefs.araRecheckDone = true;   // 一覧が空 = これからのスキャンで正しく判定される
-            appPrefs.save();
-        }
-        else
-        {
-            callLater(5000, [safe = juce::Component::SafePointer<MainComponent>(this)]
-            {
-                if (safe == nullptr || safe->pluginManager.isScanning()) return;
-                safe->pluginManager.startAraRecheck([safe](int found, bool completed)
-                {
-                    if (safe == nullptr) return;
-                    if (completed)
-                    {
-                        safe->appPrefs.araRecheckDone = true;
-                        safe->appPrefs.save();
-                    }
-                    if (found > 0)
-                        safe->statusBar.setMessage(tr(u8"ARA 対応プラグインが見つかりました: ")
-                                                   + juce::String(found), 6000);
-                });
-            });
-        }
+        finishAraRecheck();   // まだ何も見つけていない。これからの検索で正しく印が付く
+        return;
     }
+    callLater(5000, [safe = juce::Component::SafePointer<MainComponent>(this)]
+    {
+        if (safe == nullptr || safe->pluginManager.isScanning()) return;
+        safe->pluginManager.startAraRecheck([safe](int found, bool completed)
+        {
+            if (safe == nullptr) return;
+            if (completed) safe->finishAraRecheck();
+            if (found > 0) safe->statusBar.setMessage(tr(u8"ARA 対応プラグインが見つかりました: ") + juce::String(found), 6000);
+        });
+    });
+}
+
+void MainComponent::finishAraRecheck()
+{
+    appPrefs.araRecheckDone = true;
+    appPrefs.save();
 }
 
 // キー操作とメニューの受付
 void MainComponent::installKeyHandling()
 {
-    // ApplicationCommandManager にトランスポートコマンドを登録し、
-    // MainComponent およびプラグインエディタ越しでも効くキー入力受付を仕込む
     commandManager.registerAllCommandsForTarget(this);
     addKeyListener(commandManager.getKeyMappings());
-
-    // プラグインのネイティブ Cocoa UI 越しでも Space 等が効くよう、
-    // NSEvent ローカルモニターを設置（macOS のみ実体動作）
-    // キー処理は後で (非同期に) 実行するので、その時点でこの画面が残っているか確かめる
-    // (プロジェクトを閉じた直後のキーが、破棄済みの画面を触らないように)。
-    // 初期化キャプチャの this は MSVC が外側ラムダと解釈するため、別名で渡す
-    globalKeyMonitor = std::make_unique<GlobalKeyMonitor>(
-        [this, self = this](int unicode, int mods) -> bool
-        {
-            // 書き出し中は transport を叩かない (書き出しスレッドと同一チェーンの並行処理 =
-            // 書き出し破損の防止)。イベントは消費せずモーダルの進捗ウィンドウへ流す
-            if (isModalTaskBusy()) return false;
-            // テキスト入力中は GlobalKeyMonitor 側で既に除外されている
-            // 録音中にドラッグしながら停止すると、録音の上書き (トリム) で掴んだクリップが消えうる
-            if (isRecording && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
-                && (unicode == ' ' || ((unicode == 's' || unicode == 'S') && mods == 0)))
-                return true;
-            switch (unicode)
-            {
-                case ' ':           // Space
-                    juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->togglePlay(); });
-                    return true;
-                case 's': case 'S':
-                    if (mods == 0) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->stopTransport(); }); return true; }
-                    // プラグインの編集画面 (Melodyne 等) が前面のときの Cmd+S / Cmd+Shift+S は
-                    // プラグインのネイティブ画面に吸われて保存されないため、ここで受け取る
-                    // (メイン画面は keyPressed が処理するので触らない)
-                    if ((mods == juce::ModifierKeys::commandModifier
-                         || mods == (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier))
-                        && isPluginEditorWindowActive())
-                    {
-                        const bool saveAs = (mods & juce::ModifierKeys::shiftModifier) != 0;
-                        // ラムダの初期化キャプチャ内の this は MSVC が外側ラムダを指すと解釈するため、先に作る
-                        juce::Component::SafePointer<MainComponent> sp(this);
-                        juce::MessageManager::callAsync([sp, saveAs]
-                        {
-                            if (sp == nullptr || sp->isModalTaskBusy()) return;
-                            if (saveAs) sp->saveProjectAs();
-                            else        sp->saveProject();
-                        });
-                        return true;
-                    }
-                    return false;
-                case 'r': case 'R':
-                    // プラグインの画面では効かせない (プリセット名などの文字入力欄で R を打つと録音が
-                    // 始まってしまうため・ユーザー決定 2026-12)。ダイアログ表示中も録音は始めない
-                    // (キーはそのまま画面側へ渡す)
-                    if (isPluginEditorWindowActive()
-                        || juce::Component::getNumCurrentlyModalComponents() > 0)
-                        return false;
-                    // ドラッグ中の録音停止はクリップの上書き (トリム) でドラッグ中のクリップを消しうる
-                    if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return mods == 0;
-                    if (mods == 0) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->toggleRecord(); }); return true; }
-                    return false;
-                case 'q': case 'Q':
-                    // リテイクは録音中のみ (録音中でなければキーを消費しない)。ダイアログ表示中は効かせない
-                    if (juce::Component::getNumCurrentlyModalComponents() > 0) return false;
-                    if (mods == 0 && isRecording && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
-                    if (mods == 0 && isRecording)
-                    { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<MainComponent>(self)] { if (sp != nullptr) sp->retakeRecording(); }); return true; }
-                    return false;
-                default:
-                    return false;
-            }
-        });
+    globalKeyMonitor = std::make_unique<GlobalKeyMonitor>([this](int key, int mods) { return handleGlobalKey(key, mods); });
 }
 
 // メニューバー

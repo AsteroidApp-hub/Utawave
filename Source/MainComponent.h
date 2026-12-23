@@ -255,11 +255,17 @@ private:
     void connectTimeline();
     void connectMasterPanel();
     void connectRuler();
+    void showRulerRows();
+    void showMasterSettings();
+    void trackSettingsChanged();
+    void shareSettings();
     void connectAra();
     void startAudioAndMidi();
     void startTimers();
     void scheduleAraRecheck();
+    void finishAraRecheck();
     void installKeyHandling();
+    bool handleGlobalKey(int unicode, int mods);
     void installMenuBar();
 
     // テンポまわりの小さな設定画面 (MainComponent_TempoDialogs.cpp)
@@ -534,6 +540,13 @@ private:
     // アプリ全体設定 (プロジェクト非依存)。MIDI 書き出しメニューの表示可否などを保持
     AppPreferences appPrefs { AppPreferences::load() };
     juce::UndoManager undoManager;
+    // 曲に保存する設定を変える (変わった時だけ、未保存の変更ありにする)
+    template <typename T> void changeSetting(T AppSettings::* setting, T value)
+    {
+        if (appSettings.*setting == value) return;
+        appSettings.*setting = value;
+        markProjectDirty();
+    }
     bool projectDirty { false };   // 未保存変更があるかどうか
     // 書き出し (ExportTask::runThread のモーダル) 実行中フラグ。モーダル中もメッセージループは
     // 回るため、GlobalKeyMonitor (NSEvent ローカルモニタ) の Space/R や macOS メインメニューの
@@ -545,16 +558,8 @@ private:
     double loopStartSecs { 0.0 };
     double loopEndSecs   { 0.0 };
     bool   loopActive    { false };
-    // 最後にエンジンへ渡したループ (ルーラー範囲) 。保存される設定なので、変わった時だけ未保存にする
-    double loopRefStart { 0.0 }, loopRefEnd { 0.0 };
-    bool   loopRefActive { false };
-    void   applyLoopRange()
-    {
-        audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
-        if (loopStartSecs != loopRefStart || loopEndSecs != loopRefEnd || loopActive != loopRefActive)
-            markProjectDirty();
-        loopRefStart = loopStartSecs; loopRefEnd = loopEndSecs; loopRefActive = loopActive;
-    }
+    void   setLoop(double start, double end, bool active);
+    void   setLooping(bool on);
     int    lastLoopWrapCount { 0 };
 
     // アイドル時にメーター計算をスキップするためのカウンタ (猶予 tick を数える)

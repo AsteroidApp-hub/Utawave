@@ -317,7 +317,6 @@ void MainComponent::showLoadedProject(const std::vector<Marker>& markers, double
     audioEngine.setMetronomeBpm(bpm);
     audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
     audioEngine.setLoopRange(loopStartSecs, loopEndSecs, loopActive);
-    loopRefStart = loopStartSecs; loopRefEnd = loopEndSecs; loopRefActive = loopActive;
     audioEngine.setAppSettings(appSettings);
     audioEngine.setMasterGain(juce::Decibels::decibelsToGain(appSettings.masterGainDb, -100.0f));
 
@@ -329,28 +328,21 @@ void MainComponent::showLoadedProject(const std::vector<Marker>& markers, double
     syncSnapLabelToSettings();
 
     // タイムライン
-    auto& ruler = timelineView.getRuler();
     timelineView.setBpm(bpm);
     timelineView.setMarkers(markers);
     timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
     timelineView.setAppSettings(appSettings);
     timelineView.setHorizontalZoom(pixelsPerBeat);
-    ruler.setTimeRowVisible(appSettings.rulerTimeRowVisible);
-    ruler.setBarsRowVisible(appSettings.rulerBarsRowVisible);
+    showRulerRows();
     showPlayhead(playPosition);
 
     // トラック欄。refresh() では作り直されないことがある: 読み込み中にトラックを足すたびに作られるが、
     // MIDI などの種類はその後に決まるので、最後のトラックだけ音声トラックの見た目のまま残る
-    trackHeaderPanel.setVuReferenceLevel(appSettings.vuReferenceLevel);
-    trackHeaderPanel.setLoudnessTargetLufs(appSettings.loudnessTargetLufs);
-    trackHeaderPanel.setRulerHeight(ruler.getDesiredHeight());
     trackHeaderPanel.forceRebuild();
 
     // マスター
-    masterPanel.setInsertSlotsVisible(appSettings.masterInsertSlotsVisible);
-    masterPanel.setCollapsed(appSettings.masterPanelCollapsed);
+    showMasterSettings();
     masterPanel.setGainDb(appSettings.masterGainDb);
-    masterPanel.setVuReferenceLevel(appSettings.vuReferenceLevel);
 
     // 開いている歌詞パッドの中身も替える (前の曲の歌詞のままだと、そこで入力した時に新しい曲の歌詞を上書きする)
     if (lyricsWindow)
@@ -361,7 +353,6 @@ void MainComponent::showLoadedProject(const std::vector<Marker>& markers, double
     timelineView.refresh();
     audioEngine.preparePlayback(trackManager);
     syncClickTrackToEngine();   // CLICK トラックが無ければメトロノームは止まる
-    timelineView.resized();
     resized();                  // トラック欄とマスターの幅は、INS の表示で変わる
 }
 

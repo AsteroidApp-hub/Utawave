@@ -12,6 +12,7 @@
 namespace peek
 {
     FLOW_EXPOSE(shortcutsWindow,    std::unique_ptr<juce::DialogWindow> MainComponent::*)
+    FLOW_EXPOSE(handleGlobalKey,    bool (MainComponent::*)(int, int))
     FLOW_EXPOSE(fileChooser,        std::unique_ptr<juce::FileChooser> MainComponent::*)
     FLOW_EXPOSE(selectedTrackIndex, int MainComponent::*)
     FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(const std::vector<int>&, int))
@@ -215,6 +216,25 @@ private:
         press('r', 0, 'r'); expect(! a.recording());
         expectEquals(clipCount(track(Child), 0), 1, "one take");
         near(mainClip(track(Child)) != nullptr ? mainClip(track(Child))->getStartPosition() : -1.0, 2.0, "recorded from where R was pressed", 1.0e-4);
+
+        beginTest("keys taken before the window gets them (Mac): the same results, a moment later");
+        const auto global = [&](int key, int mods = 0) { return (a.mc.*access(peek::handleGlobalKeyTag{}))(key, mods); };
+        a.pressStop(); settle(); a.seek(1.0);
+        expect(global(' ')); expect(! a.playing(), "not at once"); expect(waitFor([&] { return a.playing(); }));
+        expect(global('S')); expect(waitFor([&] { return ! a.playing(); }));
+        expect(! global('q') && ! global('s', kCmd) && ! global('r', kShift) && ! global('x'), "left to the window");
+        expect(global('r')); expect(waitFor([&] { return a.recording(); })); a.waitForPosition(1.3);
+        expect(global('q')); settle(); expect(waitFor([&] { return a.recording(); })); a.waitForPosition(1.3);
+        expect(global(' ')); expect(waitFor([&] { return ! a.recording() && ! a.playing(); }));
+
+        beginTest("the loop range stays as it was while recording");
+        a.timeline().setSelectionRange(0.5, 1.0, true);
+        a.seek(4.0);
+        press('r', 0, 'r'); expect(a.recording()); a.waitForPosition(4.2);
+        press('p', 0, 'p'); press('l', 0, 'l');
+        near(FLOW_GET(a.mc, loopStartSecs), 1.5, "loop start"); near(FLOW_GET(a.mc, loopEndSecs), 3.5, "loop end");
+        expect(! FLOW_GET(a.mc, loopActive));
+        press('r', 0, 'r'); expect(! a.recording());
     }
 
     void testNavigation()

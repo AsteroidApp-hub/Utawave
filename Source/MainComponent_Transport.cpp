@@ -223,3 +223,25 @@ void MainComponent::updatePlayheadScrub(double timestampSec)
     scrubDir         = dir;
     lastScrubWallSec = timestampSec;
 }
+
+// ── ループ (ルーラーの範囲) ─────────────────────────────────────────
+
+// 録音中は変えない: 録音の長さ (止めた位置 − 始めた位置) と、ループ録音をテイクに分ける計算は、
+// 録音を始めた時の範囲のまま再生が進むことを前提にしている
+void MainComponent::setLoop(double start, double end, bool active)
+{
+    if (! isRecording)
+    {
+        const bool changed = start != loopStartSecs || end != loopEndSecs || active != loopActive;
+        loopStartSecs = start; loopEndSecs = end; loopActive = active;
+        timelineView.setRulerRange(start, end, active);
+        audioEngine.setLoopRange(start, end, active);
+        if (changed) markProjectDirty();
+    }
+    toolbar.setLoopActive(loopActive);   // LOOP ボタンは押した時に自分で切り替わるので、変えなかった時は戻す
+}
+
+void MainComponent::setLooping(bool on)
+{
+    setLoop(loopStartSecs, loopEndSecs, on && loopEndSecs > loopStartSecs + 0.001);
+}

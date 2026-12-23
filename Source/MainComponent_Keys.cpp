@@ -48,6 +48,44 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
         || keyTakes(k) || keySelectedTrack(k) || keyMovePlayhead(k) || keyGridAndView(k);
 }
 
+// 画面に届く前に受け取るキー (GlobalKeyMonitor・Mac だけ)。プラグインの画面が前にあっても効かせるため。
+// true = ここで使った (画面には渡さない)。文字の入力中は届かない
+bool MainComponent::handleGlobalKey(int unicode, int mods)
+{
+    if (isModalTaskBusy()) return false;   // 書き出し中など。進み具合の窓へ渡す
+    const int  key      = (unicode >= 'A' && unicode <= 'Z') ? unicode + ('a' - 'A') : unicode;
+    const bool plain    = mods == 0;
+    const bool dragging = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
+    const bool inPlugin = isPluginEditorWindowActive();
+    const bool inDialog = juce::Component::getNumCurrentlyModalComponents() > 0;
+
+    // 後で行う。その時にこの画面が残っているか確かめる (曲を閉じた直後のキー)
+    const auto later = [this](std::function<void(MainComponent&)> action)
+    {
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), action = std::move(action)]
+            { if (safe != nullptr) action(*safe); });
+        return true;
+    };
+    // ドラッグ中に録音を止めると、録音の上書きで掴んでいるクリップが消えることがある
+    const bool holdRecording = isRecording && dragging;
+
+    if (key == ' ')          return holdRecording || later([](auto& m) { m.togglePlay(); });
+    if (key == 's' && plain) return holdRecording || later([](auto& m) { m.stopTransport(); });
+    // Cmd+S / Cmd+Shift+S は、普段は keyPressed が受け取る。プラグインの画面では届かないので、ここで受け取る
+    if (key == 's' && inPlugin)
+    {
+        constexpr int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
+        if (mods == cmd)           return later([](auto& m) { if (! m.isModalTaskBusy()) m.saveProject(); });
+        if (mods == (cmd | shift)) return later([](auto& m) { if (! m.isModalTaskBusy()) m.saveProjectAs(); });
+    }
+    // プラグインの画面では効かせない (名前などの入力欄で R を打つと録音が始まるため・ユーザー決定 2026-12)
+    if (key == 'r' && plain && ! inPlugin && ! inDialog)
+        return dragging || later([](auto& m) { m.toggleRecord(); });
+    if (key == 'q' && plain && ! inDialog && isRecording)
+        return dragging || later([](auto& m) { m.retakeRecording(); });
+    return false;
+}
+
 // Cmd+Z / Cmd+Shift+Z = 元に戻す / やり直し、Cmd+Y = やり直し (Windows 標準・Mac でも受理)
 bool MainComponent::keyUndoRedo(const PressedKey& k, bool dragging)
 {
@@ -134,22 +172,15 @@ bool MainComponent::keyRangeAndLoop(const PressedKey& k)
     // P = 範囲選択 / 選択クリップ(波形)の範囲を「ルーラー範囲(ループ)」に設定
     if (k.plain() && k.is('p'))
     {
-        // 録音中のルーラー範囲変更は禁止 (ロケーター操作 / LOOP トグルと同じ凍結ルール)
-        if (isRecording) return true;
         double s = 0.0, e = 0.0;
         if (timelineView.getRangeForRulerFromSelection(s, e) && e > s)
-        {
-            loopStartSecs = s;
-            loopEndSecs   = e;
-            timelineView.setRulerRange(loopStartSecs, loopEndSecs, loopActive);
-            applyLoopRange();
-        }
+            setLoop(s, e, loopActive);
         return true;
     }
     // L = ループ再生 ON/OFF をトグル (LOOP ボタンと同じ動作)
     if (k.is('l') && ! k.press.getModifiers().isAnyModifierKeyDown())
     {
-        if (toolbar.onLoopToggle) toolbar.onLoopToggle(!loopActive);
+        setLooping(! loopActive);
         return true;
     }
     return false;
