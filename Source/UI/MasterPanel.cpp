@@ -592,7 +592,7 @@ void MasterPanel::mouseDown(const juce::MouseEvent& e)
                         auto* self = safe.getComponent();
                         if (self == nullptr || self->pluginChain == nullptr) return;
                         if (result == 1 && self->onPluginAddRequest) self->onPluginAddRequest(slotIdx);
-                        if (result == 2) self->pluginChain->removeMissingPlugin(slotIdx);
+                        if (result == 2 && self->onPluginRemoveRequest) self->onPluginRemoveRequest(slotIdx);
                     });
                 return;
             }

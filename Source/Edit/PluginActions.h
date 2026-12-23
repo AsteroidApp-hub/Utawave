@@ -50,6 +50,8 @@ private:
             if (willRemove) willRemove(cur);
             displaced = c->extractPlugin(slotIdx);
         }
+        // 読み込めなかったプラグインの設定も、置き換えで捨てずに一緒に往復させる
+        auto displacedMissing = c->takeMissingPlugin(slotIdx);
         // 置くべきインスタンスを挿入し、保存しておいたバイパス状態を復元
         auto& toPlace      = toAfter ? afterInstance : beforeInstance;
         const bool placeBy = toAfter ? afterBypass   : beforeBypass;
@@ -61,7 +63,13 @@ private:
             // (insertPluginAt の onChainChanged は setBypassed の前に発火するため再度必要)
             if (placeBy && c->onChainChanged) c->onChainChanged();
         }
+        if (auto& missing = toAfter ? afterMissing : beforeMissing)
+        {
+            c->setMissingPlugin(slotIdx, *missing);
+            missing = nullptr;
+        }
         // 退避した現在のインスタンス + バイパスを反対側へ保存
+        (toAfter ? beforeMissing : afterMissing) = std::move(displacedMissing);
         (toAfter ? beforeInstance : afterInstance) = std::move(displaced);
         (toAfter ? beforeBypass   : afterBypass)   = displacedBypass;
 
@@ -73,6 +81,7 @@ private:
     int slotIdx;
     std::unique_ptr<juce::AudioPluginInstance> beforeInstance;  // perform 前にスロットにあったもの
     std::unique_ptr<juce::AudioPluginInstance> afterInstance;   // perform 後にスロットへ置くもの
+    std::unique_ptr<juce::XmlElement> beforeMissing, afterMissing;   // 読み込めなかったプラグインの保存データ
     bool beforeBypass { false };   // beforeInstance のバイパス状態
     bool afterBypass  { false };   // afterInstance のバイパス状態 (新規追加は既定 false)
     std::function<void()> onChanged;
@@ -158,6 +167,7 @@ public:
             if (willRemove) willRemove(existing);
             dstDisplaced = d->extractPlugin(dstIdx);
         }
+        dstMissing = d->takeMissingPlugin(dstIdx);   // 読み込めなかったプラグインの設定も undo で戻す
         d->insertPluginAt(dstIdx, std::move(moved));
         d->setBypassed(dstIdx, movedBypass);   // 移動先でバイパス状態を維持
         if (movedBypass && d->onChainChanged) d->onChainChanged();  // チップ表示を同期
@@ -178,6 +188,11 @@ public:
             d->setBypassed(dstIdx, dstBypass);   // 退避していた移動先プラグインのバイパスを復元
             if (dstBypass && d->onChainChanged) d->onChainChanged();
         }
+        if (dstMissing)
+        {
+            d->setMissingPlugin(dstIdx, *dstMissing);
+            dstMissing = nullptr;
+        }
         if (moved)
         {
             s->insertPluginAt(srcIdx, std::move(moved));
@@ -192,6 +207,7 @@ private:
     ChainResolver srcResolve, dstResolve;
     int srcIdx, dstIdx;
     std::unique_ptr<juce::AudioPluginInstance> dstDisplaced;
+    std::unique_ptr<juce::XmlElement> dstMissing;
     bool movedBypass { false };   // 移動するプラグインのバイパス状態
     bool dstBypass   { false };   // 移動先に元々あったプラグインのバイパス状態
     std::function<void()> onChanged;

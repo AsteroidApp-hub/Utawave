@@ -348,6 +348,17 @@ private:
             expectEquals(dst.firstFreeSlotFrom(3), 4, "skips the loaded slot");
         }
 
+        beginTest("removeAll empties the chain even with free slots in between");
+        {
+            PluginChain c;
+            c.insertPluginAt(1, std::make_unique<ChainFakePluginBase>());
+            c.insertPluginAt(4, std::make_unique<ChainFakePluginBase>());
+            c.setMissingPlugin(2, juce::XmlElement("Plugin"));
+            c.removeAll();
+            expectEquals(c.getNumPlugins(), 0);
+            expect(c.getMissingPluginSlots().empty());
+        }
+
         beginTest("setLatencySamples reaches onLatencyChanged on the message thread");
         PluginChain chain;
         auto plugin = std::make_unique<ChainFakePluginBase>();

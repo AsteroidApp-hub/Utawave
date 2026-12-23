@@ -642,6 +642,7 @@ std::function<PluginChain*()> MainComponent::makeChainResolver(Track* track)
 
 void MainComponent::swapTrackPluginsUndoable(int trackIdx, int a, int b)
 {
+    flushPendingPluginRestores();   // 復元待ちのスロットを空きと見なさない
     auto* t = trackManager.getTrack(trackIdx);
     if (!t) return;
     undoManager.beginNewTransaction();
@@ -651,6 +652,7 @@ void MainComponent::swapTrackPluginsUndoable(int trackIdx, int a, int b)
 
 void MainComponent::swapMasterPluginsUndoable(int a, int b)
 {
+    flushPendingPluginRestores();
     undoManager.beginNewTransaction();
     undoManager.perform(new PluginSwapAction(
         makeChainResolver(nullptr), a, b, [this] { markProjectDirty(); }));
@@ -676,7 +678,7 @@ void MainComponent::removePluginFromTrack(int trackIdx, int slotIdx)
 {
     auto* t = trackManager.getTrack(trackIdx);
     if (!t) return;
-    if (!t->getPluginChain().getPlugin(slotIdx)) return;
+    if (!t->getPluginChain().getPlugin(slotIdx) && !t->getPluginChain().getMissingPlugin(slotIdx)) return;
 
     // 削除を Undo 対応で実行 (インスタンスはアクションが延命・破棄せず保持)。
     // willRemove でエディタを閉じる。インスタンスは破棄しないので callAsync は不要。
@@ -690,6 +692,7 @@ void MainComponent::removePluginFromTrack(int trackIdx, int slotIdx)
 void MainComponent::handlePluginDropAcrossTracks(int srcTrack, int srcSlot,
                                                  int dstTrack, int dstSlot, bool copy)
 {
+    flushPendingPluginRestores();   // 復元待ちのスロットを空きと見なさない
     // trackIdx == -1 はマスターチェーン。Track* で解決 (resolver は apply 時に生存確認)。
     Track* srcT = (srcTrack < 0) ? nullptr : trackManager.getTrack(srcTrack);
     Track* dstT = (dstTrack < 0) ? nullptr : trackManager.getTrack(dstTrack);
@@ -837,7 +840,8 @@ void MainComponent::openMasterPluginEditor(int slotIdx)
 
 void MainComponent::removeMasterPlugin(int slotIdx)
 {
-    if (!audioEngine.getMasterChain().getPlugin(slotIdx)) return;
+    if (!audioEngine.getMasterChain().getPlugin(slotIdx)
+        && !audioEngine.getMasterChain().getMissingPlugin(slotIdx)) return;
     undoManager.beginNewTransaction();
     undoManager.perform(new PluginSlotAction(
         makeChainResolver(nullptr), slotIdx, /*afterInstance*/ nullptr,

@@ -390,9 +390,7 @@ bool MainComponent::loadProjectFrom(const juce::File& f, bool isRecovery)
     pluginEditorWindows.clear();   // 既存プラグインエディタを閉じる（古い Plugin が破棄される前に）
     araHost.clear();               // 旧プロジェクトの ARA (編集データ/インスタンス) を破棄
     // 既存マスターチェーンをクリア（新規読み込み前に古いプラグインを破棄）
-    while (audioEngine.getMasterChain().getNumPlugins() > 0)
-        audioEngine.getMasterChain().removePlugin(0);
-    audioEngine.getMasterChain().clearMissingPlugins();   // 前のプロジェクトで読み込めなかったプラグイン
+    audioEngine.getMasterChain().removeAll();
 
     ProjectManager::State s;
     s.trackManager   = &trackManager;
@@ -971,9 +969,7 @@ bool MainComponent::createNewProject(const juce::File& projectFile,
     while (trackManager.getTrackCount() > 0)
         trackManager.removeTrack(0);
     // マスターチェーンもクリア
-    while (audioEngine.getMasterChain().getNumPlugins() > 0)
-        audioEngine.getMasterChain().removePlugin(0);
-    audioEngine.getMasterChain().clearMissingPlugins();   // 前のプロジェクトで読み込めなかったプラグイン
+    audioEngine.getMasterChain().removeAll();
     // 全トラックを破棄したので、旧クリップを指す Undo 履歴も破棄する (ダングリング防止)
     undoManager.clearUndoHistory();
 

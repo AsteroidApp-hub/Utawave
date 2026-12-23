@@ -81,6 +81,7 @@ public:
         testAddWithBypass();
         testReplacePreservesBypass();
         testMovePreservesBypass();
+        testMissingPluginSettingsComeBack();
     }
 
     static EditActions::ChainResolver resolverFor(PluginChain& c)
@@ -332,6 +333,56 @@ public:
 
         act.perform();   // redo
         expect(idAt(dst, 0) == 5 && dst.isBypassed(0), "redo -> id5 to dst bypassed again");
+    }
+
+    // ── 読み込めなかったプラグインの位置へ挿す / 移す / 取り除く → 元に戻すと、預かっていた設定も戻る ──
+    void testMissingPluginSettingsComeBack()
+    {
+        beginTest("replacing, moving onto or removing a plugin that could not be loaded: undo brings its settings back");
+        juce::XmlElement saved("Plugin");
+        saved.setAttribute("name", "Gone");
+        saved.setAttribute("state", "SETTINGS");
+        auto kept = [] (PluginChain& c, int slot)
+        {
+            auto* x = c.getMissingPlugin(slot);
+            return x != nullptr && x->getStringAttribute("state") == "SETTINGS";
+        };
+        {
+            PluginChain c;
+            c.setMissingPlugin(2, saved);
+            EditActions::PluginSlotAction act(resolverFor(c), 2, makeFake(4), {}, {});
+            for (int i = 0; i < 2; ++i)
+            {
+                act.perform();
+                expect(idAt(c, 2) == 4 && c.getMissingPlugin(2) == nullptr, "perform -> replaced");
+                act.undo();
+                expect(c.getPlugin(2) == nullptr && kept(c, 2), "undo -> settings are back");
+            }
+        }
+        {
+            PluginChain c;
+            c.setMissingPlugin(1, saved);
+            EditActions::PluginSlotAction act(resolverFor(c), 1, nullptr, {}, {});
+            act.perform();
+            expect(c.getMissingPluginSlots().empty(), "perform -> taken away");
+            act.undo();
+            expect(kept(c, 1), "undo -> settings are back");
+            act.perform();
+            expect(c.getMissingPluginSlots().empty(), "redo -> taken away again");
+        }
+        {
+            PluginChain src, dst;
+            makeFakeInto(src, 5);
+            dst.setMissingPlugin(0, saved);
+            EditActions::PluginMoveAction act(resolverFor(src), 0, resolverFor(dst), 0, {}, {});
+            for (int i = 0; i < 2; ++i)
+            {
+                act.perform();
+                expect(idAt(dst, 0) == 5 && dst.getMissingPlugin(0) == nullptr, "perform -> moved onto it");
+                act.undo();
+                expect(idAt(src, 0) == 5 && dst.getPlugin(0) == nullptr && kept(dst, 0), "undo -> settings are back");
+            }
+        }
     }
 
 private:

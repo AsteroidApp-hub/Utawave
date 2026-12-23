@@ -2820,6 +2820,8 @@ void MainComponent::deleteTracks(std::vector<int> indices)
     for (int idx : indices)
         if (auto* t = trackManager.getTrack(idx)) tracks.push_back(t);
     if (tracks.empty()) return;
+    // 読み込み途中のプラグインも入れてから消す (消したトラックには入らないので、元に戻した時に抜けてしまう)
+    flushPendingPluginRestores();
 
     // フォルダトラックを消す場合、配下の子 (同時削除されないもの) はフォルダから出してから
     // 削除する (親参照を残さない)。同一トランザクションに積むので Cmd+Z 1 回で所属ごと戻る。

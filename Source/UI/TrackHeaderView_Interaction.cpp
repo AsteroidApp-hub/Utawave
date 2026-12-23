@@ -66,7 +66,7 @@ void TrackHeaderView::mouseDown(const juce::MouseEvent& e)
                         auto* self = safe.getComponent();
                         if (self == nullptr) return;
                         if (result == 1 && self->onPluginAddRequest) self->onPluginAddRequest(slotIdx);
-                        if (result == 2) self->track.getPluginChain().removeMissingPlugin(slotIdx);
+                        if (result == 2 && self->onPluginRemoveRequest) self->onPluginRemoveRequest(slotIdx);
                     });
                 return;
             }

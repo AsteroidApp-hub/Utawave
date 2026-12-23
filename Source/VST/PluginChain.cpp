@@ -149,6 +149,13 @@ void PluginChain::removePlugin(int index)
     if (onChainChanged) onChainChanged();
 }
 
+void PluginChain::removeAll()
+{
+    // removePlugin は詰めずにその枠を空けるだけなので、「先頭を消す」の繰り返しでは終わらない
+    for (int i = getNumPlugins(); --i >= 0;) removePlugin(i);
+    clearMissingPlugins();
+}
+
 std::unique_ptr<juce::AudioPluginInstance> PluginChain::extractPlugin(int index)
 {
     const LatencyWatch latencyWatch(*this);
@@ -244,6 +251,16 @@ std::vector<int> PluginChain::getMissingPluginSlots() const
 void PluginChain::removeMissingPlugin(int slotIdx)
 {
     if (missingPlugins.erase(slotIdx) > 0 && onChainChanged) onChainChanged();
+}
+
+std::unique_ptr<juce::XmlElement> PluginChain::takeMissingPlugin(int slotIdx)
+{
+    auto it = missingPlugins.find(slotIdx);
+    if (it == missingPlugins.end()) return nullptr;
+    auto xml = std::move(it->second);
+    missingPlugins.erase(it);
+    if (onChainChanged) onChainChanged();
+    return xml;
 }
 
 void PluginChain::clearMissingPlugins()

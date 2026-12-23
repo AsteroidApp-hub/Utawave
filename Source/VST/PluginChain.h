@@ -35,6 +35,8 @@ public:
     // slotIdx までの隙間は空スロットで埋まる（空スロットは音声処理ではスキップされる）
     void   insertPluginAt(int slotIdx, std::unique_ptr<juce::AudioPluginInstance> plugin);
     void   removePlugin(int index);
+    // 全部取り除く (読み込めなかったプラグインの預かり物も)。途中に空きスロットがあってもよい
+    void   removeAll();
     // プラグインインスタンスを破棄せず取り出す（D&D 移動など、別チェーンに移すために使う）。
     // スロットは空になり末尾の空スロットは掃除される。返り値が空（nullptr）の場合は何もしない。
     std::unique_ptr<juce::AudioPluginInstance> extractPlugin(int index);
@@ -57,6 +59,8 @@ public:
     const juce::XmlElement* getMissingPlugin(int slotIdx) const;
     std::vector<int> getMissingPluginSlots() const;
     void removeMissingPlugin(int slotIdx);
+    // 預かり物を取り出す (Undo で戻せるように呼び出し側が持っておく)。無ければ nullptr
+    std::unique_ptr<juce::XmlElement> takeMissingPlugin(int slotIdx);
     void clearMissingPlugins();
     // other が預かっている分を写す (トラック複製用。使用中のスロットには置かない)
     void copyMissingPluginsFrom(const PluginChain& other);
