@@ -100,7 +100,7 @@ void TimelineView::mouseDown(const juce::MouseEvent& e)
     if (e.mods.isRightButtonDown() && openAudioClipMenu(e)) return;
 
     if (isShowing() || isOnDesktop()) grabKeyboardFocus();   // 画面に載せないテストでは呼ばない
-    selectedCrossfade.clear();
+    selection.crossfade = {};
 
     auto ref = getClipAt(e.x, e.y);
     const double bps = bpm / 60.0;
@@ -168,7 +168,7 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
     if (dragMode == DragMode::None) return;
     // Selection ドラッグはクリップ未選択でも空エリアから行えるよう除外
     if (dragMode != DragMode::Selection
-        && !selectedClip.valid() && !selectedCrossfade.valid() && !crossfadeNeighbor)
+        && !selection.primary.valid() && !selection.crossfade.valid() && !crossfadeNeighbor)
         return;
 
     DragStep step;
@@ -182,8 +182,8 @@ void TimelineView::mouseDrag(const juce::MouseEvent& e)
     switch (dragMode)
     {
         case DragMode::Move:            dragMove(e, step);         break;
-        case DragMode::FadeIn:          selectedClip.clip->setFadeInSecs (juce::jmax(0.0, origFadeIn  + (step.jitter ? 0.0 : step.delta))); break;
-        case DragMode::FadeOut:         selectedClip.clip->setFadeOutSecs(juce::jmax(0.0, origFadeOut - (step.jitter ? 0.0 : step.delta))); break;
+        case DragMode::FadeIn:          selection.primary.clip->setFadeInSecs (juce::jmax(0.0, origFadeIn  + (step.jitter ? 0.0 : step.delta))); break;
+        case DragMode::FadeOut:         selection.primary.clip->setFadeOutSecs(juce::jmax(0.0, origFadeOut - (step.jitter ? 0.0 : step.delta))); break;
         case DragMode::ResizeLeft:      dragResizeLeft(step);      break;
         case DragMode::ResizeRight:     dragResizeRight(step);     break;
         case DragMode::CrossfadeLeft:   dragCrossfadeLeft(step);   break;
@@ -219,7 +219,7 @@ void TimelineView::mouseUp(const juce::MouseEvent& e)
     if (finishMidiDrag()) return;
     if (rubberBandActive) { rubberBandActive = false; repaint(); return; }
 
-    if (dragMode == DragMode::Move && selectedClip.valid() && dropOnOtherRow(e.y)) return;
+    if (dragMode == DragMode::Move && selection.primary.valid() && dropOnOtherRow(e.y)) return;
     finishClipDrag();
 
     dragMode          = DragMode::None;
@@ -252,8 +252,8 @@ bool TimelineView::beginSwipeComp(const juce::MouseEvent& e, const ClipRef& ref)
             return false;
     }
 
-    clearAllSelections();
-    if (loopEndTV > loopStartTV + 0.001 && onSetSelectionRange)
+    selection.clear();
+    if (range.exists() && onSetSelectionRange)
         onSetSelectionRange(0.0, 0.0);
 
     swipeActive     = true;
@@ -286,8 +286,8 @@ void TimelineView::finishSwipeComp()
     {
         if (swipeClickRef.valid() && clipStillExists(swipeClickRef.clip))
         {
-            selectedClip = swipeClickRef;
-            notifySelectionChanged();
+            selection.primary = swipeClickRef;
+            selection.notify();
         }
         repaint();
         return;
@@ -296,6 +296,6 @@ void TimelineView::finishSwipeComp()
     double t1 = 0.0, t2 = 0.0;
     swipeRange(t1, t2);
     if (auto* lane = track->getLane(swipeLaneIdx); lane != nullptr && t2 > t1 + 0.01)
-        promoteRangeToLane0(track, lane, t1, t2);
+        afterTake(TakeCommands::promote(session, track, lane, t1, t2));
     repaint();
 }

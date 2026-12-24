@@ -11,6 +11,7 @@
 
 #include <JuceHeader.h>
 #include "../Source/UI/TimelineView.h"
+#include "../Source/UI/ClipAudioTools.h"
 #include "../Source/Tracks/TrackManager.h"
 #include "../Source/Tracks/MidiClip.h"
 #include "../Source/Audio/AudioEngine.h"
@@ -355,7 +356,7 @@ public:
                                                      juce::Decibels::decibelsToGain(thresholdDb), minSilence, s.fmt);
         const auto keep = SilenceDetector::regionsToKeep(silence, c->getDuration(), pad, pad);
         if (silence.empty() || keep.empty()) return 0;
-        s.tv.stripSilence(refTo(s, c), thresholdDb, minSilence, pad, pad, fade);
+        ClipAudioTools::stripSilence(s.tv.getSession(), refTo(s, c), { thresholdDb, minSilence, pad, pad, fade });
         return (int) keep.size();
     }
     void testStripSilence()

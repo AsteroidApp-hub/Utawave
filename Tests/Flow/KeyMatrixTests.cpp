@@ -139,7 +139,7 @@ private:
             arm << (int) t->isRecArmed() << (int) t->isInputMonitor() << " "; height << t->getTotalHeight() << " ";
         }
         for (int i : a.headers().getSelectedTrackIndices()) tracks << i << " ";
-        for (auto& r : tv.getSelectionLaneRows()) rows << r.first << "/" << r.second << " ";
+        for (auto& r : tv.getSession().range.rows()) rows << r.track << "/" << r.lane << " ";
         v.add("arm: " + arm); v.add("height: " + height);
         v.add("track: " + tracks + "(" + juce::String(FLOW_GET(a.mc, selectedTrackIndex)) + ")");
         v.add("selection: " + juce::String((int) tv.hasSelectedClip()) + (tv.hasSelectedMidiClip() ? "m" : "") + (tv.hasSelectedCrossfade() ? "x" : ""));

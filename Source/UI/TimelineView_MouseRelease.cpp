@@ -35,18 +35,18 @@ bool TimelineView::dropOnOtherRow(int mouseY)
 // トラック生成 + Undo 配線は MainComponent が担う (onMoveClipToNewTrack)
 bool TimelineView::dropBelowAllTracks(int mouseY)
 {
-    if (! extraSelections.empty() || ! onMoveClipToNewTrack) return false;
+    if (! selection.others.empty() || ! onMoveClipToNewTrack) return false;
     if (mouseY < getContentArea().getY() + trackManager.getTotalHeight() - scrollY) return false;
 
     // 新トラックへはドロップ位置に置き、元クリップはドラッグ前の位置へ巻き戻してから渡す。これで
     //  (1) 端のフェードを既定へ戻すかを、通りすがりの重なりでなく元の隣接関係で決められる
     //  (2) undo が元クリップを元の位置へ正しく戻す (ドラッグ後の位置に戻して既存波形へ重ねない)
-    auto* clip = selectedClip.clip;
+    auto* clip = selection.primary.clip;
     const double droppedStart = clip->getStartPosition();
     for (auto& s : preDragStates) s.restore();
-    auto p = withoutCrossfades(*clip, *selectedClip.lane);
+    auto p = ClipEditor::withoutCrossfades(*clip, *selection.primary.lane);
     p.startPos = droppedStart;
-    onMoveClipToNewTrack(p, selectedClip.track->isStereo(), selectedClip.lane, clip);
+    onMoveClipToNewTrack(p, selection.primary.track->isStereo(), selection.primary.lane, clip);
     dragMode = DragMode::None;
     preDragStates.clear();
     return true;
@@ -60,16 +60,16 @@ std::vector<TimelineView::GroupMove> TimelineView::planMoveToRow(int destTrackId
     auto* destTrack = trackManager.getTrack(destTrackIdx);
     auto* destLane  = destTrack->getLane(destLaneIdx);
     std::vector<GroupMove> moves;
-    if (destLane == nullptr || destLane == selectedClip.lane) return moves;
+    if (destLane == nullptr || destLane == selection.primary.lane) return moves;
 
-    const int srcTrackIdx = trackManager.indexOf(selectedClip.track);
+    const int srcTrackIdx = trackManager.indexOf(selection.primary.track);
     auto resolve = [&](const ClipRef& r) -> GroupMove
     {
         GroupMove g; g.from = r;
-        if (r.lane == selectedClip.lane) { g.track = destTrack; g.lane = destLane; return g; }
+        if (r.lane == selection.primary.lane) { g.track = destTrack; g.lane = destLane; return g; }
         const int from = trackManager.indexOf(r.track);
         const int ti   = from + (destTrackIdx - srcTrackIdx);
-        const int li   = destTrackIdx == srcTrackIdx ? r.laneIdx + (destLaneIdx - selectedClip.laneIdx)
+        const int li   = destTrackIdx == srcTrackIdx ? r.laneIdx + (destLaneIdx - selection.primary.laneIdx)
                                                      : r.laneIdx;
         if (from < 0 || ti < 0 || ti >= trackManager.getTrackCount()) return g;
         auto* t = trackManager.getTrack(ti);
@@ -77,9 +77,9 @@ std::vector<TimelineView::GroupMove> TimelineView::planMoveToRow(int destTrackId
         g.track = t; g.lane = t->getLane(li);
         return g;
     };
-    moves.push_back(resolve(selectedClip));
-    for (auto& r : extraSelections)
-        if (r.valid() && r.clip != selectedClip.clip) moves.push_back(resolve(r));
+    moves.push_back(resolve(selection.primary));
+    for (auto& r : selection.others)
+        if (r.valid() && r.clip != selection.primary.clip) moves.push_back(resolve(r));
     for (auto& g : moves)
         if (g.lane == nullptr) { moves.clear(); break; }
     return moves;
@@ -102,11 +102,11 @@ void TimelineView::moveClipsToRows(std::vector<GroupMove>& moves)
     for (auto& g : moves) dropped.push_back(g.from.clip->getStartPosition());
     for (auto& s : preDragStates) s.restore();
 
-    std::vector<Placement> list;
+    std::vector<ClipEditor::Placement> list;
     for (size_t n = 0; n < moves.size(); ++n)
     {
         auto& from = moves[n].from;
-        auto clip = withoutCrossfades(*from.clip, *from.lane);
+        auto clip = ClipEditor::withoutCrossfades(*from.clip, *from.lane);
         // 重なっている相手も一緒に動くなら、クロスフェードはそのまま持っていく
         for (auto& o : moves)
         {
@@ -119,14 +119,14 @@ void TimelineView::moveClipsToRows(std::vector<GroupMove>& moves)
         list.push_back({ moves[n].track, moves[n].lane, clip });
     }
 
-    undoManager->beginNewTransaction("Move to Track");
-    for (auto& g : moves) deleteClip(*g.from.lane, g.from.clip);
-    placeClips(list);
+    edit.begin("Move to Track");
+    for (auto& g : moves) edit.remove(*g.from.lane, g.from.clip);
+    edit.place(list);
 
     preDragStates.clear();
     extraOrigStarts.clear();
-    selectedClip.clear();
-    extraSelections.clear();
+    selection.primary = {};
+    selection.others.clear();
     dragMode = DragMode::None;
     repaint();
 }
@@ -151,7 +151,7 @@ void TimelineView::finishClipDrag()
     std::vector<ClipRef> dragged;
     std::vector<Lane*>   lanes;
     for (auto* c : before.dragged)
-        if (const auto ref = locate(c); ref.valid())
+        if (const auto ref = ClipLookup::locate(trackManager, c); ref.valid())
         {
             dragged.push_back(ref);
             if (std::find(lanes.begin(), lanes.end(), ref.lane) == lanes.end()) lanes.push_back(ref.lane);
@@ -168,25 +168,24 @@ void TimelineView::finishClipDrag()
     const bool resized = dragMode == DragMode::ResizeLeft || dragMode == DragMode::ResizeRight;
     if (resized) for (auto& ref : dragged) releaseResizedCrossfade(ref);
 
-    undoManager->beginNewTransaction();
-    recordClipEdits(touched, {}, UndoStep::Same);
+    edit.begin();
+    edit.record(touched, {}, ClipEditor::Step::Same);
     if (dragMode == DragMode::Move || resized)
     {
         for (auto& ref : dragged) cutClipsUnder(ref, before);
-        for (size_t n = 0; n < lanes.size(); ++n) keepCrossfades(*lanes[n], crossfades[n], before.dragged);
+        for (size_t n = 0; n < lanes.size(); ++n) edit.keepCrossfades(*lanes[n], crossfades[n], before.dragged);
         for (auto* lane : lanes)
         {
             const auto order = EditActions::LaneOrderAction::orderOf(*lane);
             for (auto& ref : dragged) if (ref.lane == lane) bringToFront(lane, ref.clip);
-            if (const auto now = EditActions::LaneOrderAction::orderOf(*lane); now != order)
-                undoManager->perform(new EditActions::LaneOrderAction(lane, order, now, editChangeCb));
+            edit.recordOrder(*lane, order);
         }
     }
 
     // 下になって消えたクリップを選んでいたら外す
-    const auto selected = selectedClips().size();
-    pruneStaleClipSelections();
-    if (selectedClips().size() != selected) notifySelectionChanged();
+    const auto selected = selection.clips().size();
+    selection.refresh();
+    if (selection.clips().size() != selected) selection.notify();
 }
 
 // クロスフェードを、動かした後の重なりに合わせる。動かしたクリップが関わる重なりだけを見る。
@@ -215,7 +214,7 @@ void TimelineView::syncMovedCrossfades(Lane& lane, const BeforeDrag& before)
 
             const bool existed = juce::jmin(oldLeft.end(), oldRight.end()) - juce::jmax(oldLeft.startPos, oldRight.startPos) > 0.001;
             // 両方に同じ長さを入れる (別々に抑えられると左右の長さが違い、つなぎ目で音量が下がる)
-            const double fade = juce::jmin(existed ? overlap : juce::jmin(overlap, kMinCrossfadeSecs),
+            const double fade = juce::jmin(existed ? overlap : juce::jmin(overlap, ClipEditor::kMinCrossfadeSecs),
                                            left->getDuration() * 0.5, right->getDuration() * 0.5);
             left ->setFadeOutSecs(fade);
             right->setFadeInSecs(fade);
@@ -242,5 +241,5 @@ void TimelineView::cutClipsUnder(const ClipRef& ref, const BeforeDrag& before)
     std::vector<AudioClip*> keep = before.dragged;
     for (auto& c : ref.lane->clips)
         if (juce::jmin(old.end(), c->getEndPosition()) - juce::jmax(old.startPos, c->getStartPosition()) > 0.001) keep.push_back(c.get());
-    clearSpace(*ref.track, *ref.lane, ref.clip->getStartPosition(), ref.clip->getEndPosition(), 0.0, keep);
+    edit.clearSpace(*ref.track, *ref.lane, ref.clip->getStartPosition(), ref.clip->getEndPosition(), 0.0, keep);
 }

@@ -105,7 +105,7 @@ bool TimelineView::openAudioClipMenu(const juce::MouseEvent& e)
             [safe = juce::Component::SafePointer<TimelineView>(this), rcRef]
             {
                 if (safe != nullptr)
-                    if (const auto now = safe->locate(rcRef.clip); now.valid()) safe->showAudioClipContextMenu(now);
+                    if (const auto now = ClipLookup::locate(safe->trackManager, rcRef.clip); now.valid()) safe->showAudioClipContextMenu(now);
             });
         return true;
     }
@@ -121,17 +121,14 @@ void TimelineView::pressOnEmptyArea(const juce::MouseEvent& e)
         || appSettings.toolMode == ToolMode::Both)
     {
         // クリップ未選択でも DragMode::Selection を発動
-        clearAllSelections();
+        selection.clear();
         dragMode = DragMode::Selection;
         // 空エリアの場合はフォーカスレーンを y 位置から推定
         int trackIdx = -1, laneIdx = 0;
         rowUnder(e.y, trackIdx, laneIdx);
-        selectionFocusTrackIdx    = trackIdx;
-        selectionFocusLaneIdx     = laneIdx;
-        selectionFocusTrackEndIdx = -1;   // 新しいドラッグはスパンを畳んで開始
-        selectionFocusLaneEndIdx  = -1;
+        range.setRow({ trackIdx, laneIdx });
         // 既存範囲はクリア（mouseDrag で新規設定される）
-        if (loopEndTV > loopStartTV + 0.001 && onSetSelectionRange)
+        if (range.exists() && onSetSelectionRange)
             onSetSelectionRange(0.0, 0.0);
         // 再生バー追従 (Cmd 押下中はスナップを一時解除)
         if (appSettings.playheadFollowsSelection && onSeek)
@@ -141,7 +138,7 @@ void TimelineView::pressOnEmptyArea(const juce::MouseEvent& e)
     }
 
     // それ以外 → ラバーバンド（クリップ複数選択）
-    clearAllSelections();
+    selection.clear();
     rubberBandActive = true;
     rubberBandStart = { e.x, e.y };
     rubberBandEnd   = { e.x, e.y };
@@ -151,24 +148,9 @@ void TimelineView::pressOnEmptyArea(const juce::MouseEvent& e)
 // Shift+Click → 追加選択（プライマリ単一選択を維持しつつ、複数選択に追加）
 void TimelineView::toggleClipSelection(const ClipRef& ref)
 {
-    if (!selectedClip.valid())
-    {
-        selectedClip = ref;
-    }
-    else if (selectedClip.clip == ref.clip)
-    {
-        // 既に primary → 何もしない
-    }
-    else
-    {
-        // 既に extra にあるなら除去（トグル）、なければ追加
-        bool found = false;
-        for (auto it = extraSelections.begin(); it != extraSelections.end(); ++it)
-            if (it->clip == ref.clip) { extraSelections.erase(it); found = true; break; }
-        if (!found) extraSelections.push_back(ref);
-    }
+    selection.toggle(ref);
     dragMode = DragMode::None;
-    notifySelectionChanged();  // Shift+クリックで primary が変わる場合があるため
+    selection.notify();  // Shift+クリックで primary が変わる場合があるため
     repaint();
 }
 
@@ -184,7 +166,7 @@ TimelineView::CrossfadeHit TimelineView::crossfadeAt(const ClipRef& ref, int x) 
         CrossfadeHit hit { ref.clip, other.get() };
         if (hit.right->getStartPosition() < hit.left->getStartPosition()) std::swap(hit.left, hit.right);
         const double from = hit.right->getStartPosition(), to = hit.left->getEndPosition();
-        if (juce::jmin(to, hit.right->getEndPosition()) - from <= kOverlapEpsilonSecs
+        if (juce::jmin(to, hit.right->getEndPosition()) - from <= ClipEditor::kOverlapEpsilonSecs
             || ! isCrossfadeInteractive(hit.left, hit.right)) continue;
 
         if      (std::abs(x - toX(to))   <= kXfadeHandleHitPx) hit.mode = DragMode::CrossfadeRight;
@@ -201,9 +183,9 @@ bool TimelineView::grabCrossfade(const juce::MouseEvent& e, const ClipRef& ref)
     const auto hit = crossfadeAt(ref, e.x);
     if (hit.mode == DragMode::None) return false;
 
-    selectedClip.clear();
-    selectedCrossfade.clipA = hit.left;
-    selectedCrossfade.clipB = hit.right;
+    selection.primary = {};
+    selection.crossfade.clipA = hit.left;
+    selection.crossfade.clipB = hit.right;
     crossfadeNeighbor = hit.left;
     clipOrigStart     = hit.right->getStartPosition();
     clipOrigEnd       = hit.left->getEndPosition();
@@ -221,34 +203,31 @@ void TimelineView::selectPressedClip(const ClipRef& ref)
 {
     // ── Phase 2: 通常のクリップ選択 ──
     // 既に複数選択中のクリップをドラッグした場合は selection を維持
-    bool clickedClipInSelection = ref.valid() && isClipInSelection(ref.clip);
+    bool clickedClipInSelection = ref.valid() && selection.contains(ref.clip);
     if (!clickedClipInSelection)
     {
         // 別のクリップ（または空白）をクリック → selection をリセット
-        extraSelections.clear();
-        selectedClip = ref;
+        selection.others.clear();
+        selection.primary = ref;
     }
-    else if (selectedClip.clip != ref.clip)
+    else if (selection.primary.clip != ref.clip)
     {
         // つかんだクリップを主選択にする (ドラッグは主選択を基準に動かすので、入れ替えないと
         // つかんでいないクリップが、つかんだクリップの位置へ飛んでしまう)
-        for (auto& r : extraSelections)
-            if (r.clip == ref.clip) { std::swap(r, selectedClip); break; }
+        for (auto& r : selection.others)
+            if (r.clip == ref.clip) { std::swap(r, selection.primary); break; }
     }
 
     // クリップのクリックで選択範囲（loop range）もクリア。
     // clickedClipInSelection (= 範囲が乗っている選択中クリップの別位置を再クリック) の場合も
     // 解除する。これをしないと「同じ波形の他の場所をクリックしても範囲が消えない」不具合になる。
     // 上半分の Selection ドラッグなら直後の mouseDrag で新しい範囲が即座に再設定される。
-    if (ref.valid() && (loopEndTV > loopStartTV + 0.001))
+    if (ref.valid() && (range.exists()))
     {
         if (onSetSelectionRange) onSetSelectionRange(0.0, 0.0);
-        selectionFocusTrackIdx    = -1;
-        selectionFocusLaneIdx     = -1;
-        selectionFocusTrackEndIdx = -1;
-        selectionFocusLaneEndIdx  = -1;
+        range.setRow({});
     }
-    notifySelectionChanged();  // 選択クリップ確定 → ヘッダの採用ボタン活性を更新
+    selection.notify();  // 選択クリップ確定 → ヘッダの採用ボタン活性を更新
 }
 
 // 範囲選択の始まりの行を決め、設定が ON なら再生バーを動かす
@@ -257,10 +236,7 @@ void TimelineView::seekOnPress(const juce::MouseEvent& e, const ClipRef& ref)
     // 範囲選択ドラッグはクリックしたクリップの (track, lane) をフォーカス対象に
     if (dragMode == DragMode::Selection)
     {
-        selectionFocusTrackIdx    = ref.trackIdx;
-        selectionFocusLaneIdx     = ref.laneIdx;
-        selectionFocusTrackEndIdx = -1;   // 新しいドラッグはスパンを畳んで開始
-        selectionFocusLaneEndIdx  = -1;
+        range.setRow({ ref.trackIdx, ref.laneIdx });
         // 再生バー追従: ドラッグ開始位置にシーク (Cmd 押下中はスナップを一時解除)
         if (appSettings.playheadFollowsSelection && onSeek)
             onSeek(e.mods.isCommandDown() ? dragStartSecs : snapTime(dragStartSecs));
@@ -306,9 +282,9 @@ void TimelineView::raisePressedClips(const ClipRef& ref)
         preDragOrder.push_back({ lane, std::move(order) });
     };
     rememberOrder(ref.lane);
-    for (auto& r : extraSelections) rememberOrder(r.lane);
+    for (auto& r : selection.others) rememberOrder(r.lane);
     bringToFront(ref.lane, ref.clip);
-    for (auto& r : extraSelections) bringToFront(r.lane, r.clip);
+    for (auto& r : selection.others) bringToFront(r.lane, r.clip);
 }
 
 // GainPoint モード: 既存ポイントクリック or ライン上の新規追加。
@@ -339,7 +315,7 @@ bool TimelineView::pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref
     // Option+クリック = 削除
     if (hitIndex >= 0 && e.mods.isAltDown())
     {
-        editClips({ ref.clip }, [&](AudioClip&) { pts.erase(pts.begin() + hitIndex); });
+        edit.change({ ref.clip }, [&](AudioClip&) { pts.erase(pts.begin() + hitIndex); });
         dragMode = DragMode::None;
         return true;
     }
@@ -359,7 +335,7 @@ bool TimelineView::pressOnGainLine(const juce::MouseEvent& e, const ClipRef& ref
         const float dB = ref.clip->getEnvelopeDBAt(timeInClip);
         size_t insertAt = 0;
         while (insertAt < pts.size() && pts[insertAt].time < timeInClip) ++insertAt;
-        editClips({ ref.clip }, [&](AudioClip&) { pts.insert(pts.begin() + (std::ptrdiff_t) insertAt, GainPoint { timeInClip, dB }); });
+        edit.change({ ref.clip }, [&](AudioClip&) { pts.insert(pts.begin() + (std::ptrdiff_t) insertAt, GainPoint { timeInClip, dB }); });
         // ドラッグせず、追加だけ。再クリックで掴んで調整する流れ
         draggedGainPointIdx = -1;
         dragMode            = DragMode::None;
@@ -378,7 +354,7 @@ void TimelineView::rememberBeforeDrag(const ClipRef& ref)
     if (dragMode == DragMode::None || dragMode == DragMode::CrossfadeRight || dragMode == DragMode::Selection) return;
     preDragStates.push_back(ClipState::of(ref.clip));
     if (dragMode != DragMode::Move) return;
-    for (auto& r : extraSelections)   // 選んでいる他のクリップも一緒に動く
+    for (auto& r : selection.others)   // 選んでいる他のクリップも一緒に動く
     {
         preDragStates.push_back(ClipState::of(r.clip));
         extraOrigStarts.push_back(r.clip->getStartPosition());
@@ -395,12 +371,9 @@ void TimelineView::splitPressedClip(const ClipRef& ref)
     restorePreDragOrder();   // 掴むために手前へ出した分を戻してから切る
     if (splitSecs > cs + 0.01 && splitSecs < ce - 0.01)
     {
-        const auto beforeCut = CrossfadeKeeper::find(*ref.lane);
-        undoManager->beginNewTransaction();
-        undoManager->perform(new EditActions::ClipSplitAction(ref.lane, ref.clip, splitSecs, ref.track->getFormatManager(),
-                                                              ref.track->getThumbnailCache(), editChangeCb, editBeforeChangeCb));
-        keepCrossfades(*ref.lane, beforeCut);
-        selectedClip.clear();
+        edit.begin();
+        edit.split(ref, splitSecs);
+        selection.primary = {};
     }
     // Alt はカット専用モード。分割できない位置 (クリップ端付近など) でも、getDragMode が
     // 返した Resize/Move が dragMode に残っていると後続の mouseDrag が誤ってリサイズ/移動して

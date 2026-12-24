@@ -1731,17 +1731,17 @@ static int runTests()
 
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure(false);
-    // UTAWAVE_TEST_FILTER=名前の一部 で、そのテストだけを走らせる (開発中の確認用。CI は全部走らせる)
+    // 開発中の確認用 (CI は全部を 1 回で走らせる)
+    //   UTAWAVE_TEST_FILTER=名前の一部 … そのテストだけ
+    //   UTAWAVE_TEST_PART=1/4        … 4 組に分けたうちの 1 組目 (同時に動かして早く終わらせる)
     const auto filter = juce::SystemStats::getEnvironmentVariable("UTAWAVE_TEST_FILTER", {});
-    if (filter.isEmpty())
-        runner.runAllTests();
-    else
-    {
-        juce::Array<juce::UnitTest*> picked;
-        for (auto* t : juce::UnitTest::getAllTests())
-            if (t->getName().containsIgnoreCase(filter)) picked.add(t);
-        runner.runTests(picked);
-    }
+    const auto part   = juce::SystemStats::getEnvironmentVariable("UTAWAVE_TEST_PART", "1/1");
+    const int  parts  = juce::jmax(1, part.fromFirstOccurrenceOf("/", false, false).getIntValue());
+    juce::Array<juce::UnitTest*> picked;
+    int index = 0;
+    for (auto* t : juce::UnitTest::getAllTests())
+        if (index++ % parts == part.getIntValue() - 1 && t->getName().containsIgnoreCase(filter)) picked.add(t);
+    runner.runTests(picked);
 
     int passes = 0, failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)

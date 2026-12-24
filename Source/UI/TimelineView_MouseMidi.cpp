@@ -6,7 +6,6 @@
 
 #include "TimelineView.h"
 #include "ActionMenu.h"
-#include "../MIDI/MidiClipCarve.h"
 #include "../Localisation.h"
 #include "../Tracks/MidiClip.h"
 
@@ -27,7 +26,7 @@ bool TimelineView::pressOnMidi(const juce::MouseEvent& e)
     {
         if (isShowing() || isOnDesktop()) grabKeyboardFocus();   // 画面に載せないテストでは呼ばない
         // 複数選んだうちの 1 つなら選択を保ち (まとめて削除などができる)、そうでなければそれだけを選ぶ
-        if (! isMidiClipSelected(hit.clip)) selectOnlyMidiClip(hit.clip, hit.track);
+        if (! selection.contains(hit.clip)) selectOnlyMidiClip(hit.clip, hit.track);
         showMidiClipContextMenu(hit.clip, hit.track);
         return true;
     }
@@ -36,30 +35,17 @@ bool TimelineView::pressOnMidi(const juce::MouseEvent& e)
 
 void TimelineView::selectOnlyMidiClip(MidiClip* clip, Track* track)
 {
-    clearAllSelections();
-    selectedMidiClip  = clip;
-    selectedMidiTrack = track;
+    selection.clear();
+    selection.setMidi({ { clip, track } });
     repaint();
 }
 
 // Shift / Cmd + クリック: 選択に足す / 外す (トラックをまたいでもよい)
 void TimelineView::toggleMidiSelection(MidiClip* clip, Track* track)
 {
-    auto& extra = extraMidiSelections;
-    const auto found = std::find_if(extra.begin(), extra.end(), [&](const auto& p) { return p.first == clip; });
-
-    if (selectedMidiClip == nullptr)
-        selectOnlyMidiClip(clip, track);   // 波形の選択とは混ぜない
-    else if (clip == selectedMidiClip)
-    {
-        // 主に選んでいるものを外す。ほかにもあれば、その 1 つ目が代わりになる
-        selectedMidiClip  = extra.empty() ? nullptr : extra.front().first;
-        selectedMidiTrack = extra.empty() ? nullptr : extra.front().second;
-        if (! extra.empty()) extra.erase(extra.begin());
-    }
-    else if (found != extra.end()) extra.erase(found);
-    else                           extra.emplace_back(clip, track);
-    notifySelectionChanged();
+    if (! selection.hasMidi()) selectOnlyMidiClip(clip, track);   // 波形の選択とは混ぜない
+    else                       selection.toggleMidi({ clip, track });
+    selection.notify();
     repaint();
 }
 
@@ -161,39 +147,31 @@ void TimelineView::commitMidiDrag(const MidiDrag& d)
     const auto differs = [](double a, double b) { return std::abs(a - b) > ClipState::kRounding; };   // 計算の端数だけなら変わっていない
     if (! differs(start, d.origStart) && ! differs(duration, d.origDuration))
     {
-        if (editChangeCb) editChangeCb();
+        edit.edited();
         return;
     }
-    const auto changed = [this] { if (editChangeCb) editChangeCb(); repaint(); };
-    undoManager->beginNewTransaction();
-    undoManager->perform(new EditActions::MidiClipPropertyAction(d.clip, d.origStart, d.origDuration, start, duration, changed));
+    edit.begin();
+    edit.recordMidiBounds(*d.clip, d.origStart, d.origDuration);
     if (d.kind == MidiDrag::Kind::resizeLeft)
-        undoManager->perform(new EditActions::MidiSequenceAction(d.clip, d.origNotes, d.clip->getSequence(),
-            [this, changed](MidiClip* c)
-            {
-                if (onMidiClipContentChanged) onMidiClipContentChanged(c);
-                changed();
-            }));
-    replaceMidiUnderClip(d.clip);
+        edit.recordMidiNotes(*d.clip, d.origNotes, d.clip->getSequence());
+    edit.clearMidiUnder(*d.clip);
 }
 
 // 描き終えたクリップを、Undo できる形で作り直す
 void TimelineView::finishMidiPencil(const MidiDrag& d)
 {
-    EditActions::MidiClipReplaceAction::NewMidiClip made;
+    ClipEditor::NewMidiClip made;
     made.startPos = d.clip->getStartPosition();
     made.duration = d.clip->getDuration();
     made.name     = d.clip->getName();
     made.colour   = d.clip->getColour();
     made.channel  = d.clip->getChannel();
-    selectedMidiClip = nullptr;   // 消すクリップを指したままにしない
+    selection.setMidi({});   // 消すクリップを指したままにしない
     d.track->extractMidiClip(d.clip);
 
-    std::vector<MidiClip*> removes;
-    std::vector<EditActions::MidiClipReplaceAction::NewMidiClip> adds;
-    MidiClipCarve::carveRange(*d.track, made.startPos, made.startPos + made.duration, removes, adds);
-    adds.push_back(std::move(made));
-    pushMidiReplaceAction(d.track, std::move(removes), std::move(adds));
+    std::vector<ClipEditor::NewMidiClip> list;
+    list.push_back(std::move(made));
+    edit.placeMidi(*d.track, std::move(list), ClipEditor::Step::New);
 }
 
 //==============================================================================
@@ -214,9 +192,9 @@ void TimelineView::openMidiClipMenu(MidiClip* clip, Track* track)
     {
         return [this, clip, track, action] { if (midiClipStillExists(clip, track)) action(); };
     };
-    const auto selection = liveMidiSelection();
+    const auto chosen  = selection.midi();
     const auto counted   = [](const juce::String& text, int n) { return n >= 2 ? text + " (" + juce::String(n) + ")" : text; };
-    const int  here = (int) std::count_if(selection.begin(), selection.end(), [&](const auto& s) { return s.second == track; });
+    const int  here = (int) std::count_if(chosen.begin(), chosen.end(), [&](const auto& s) { return s.track == track; });
 
     ActionMenu m;
     m.add(tr(u8"ピアノロールを開く"), whileAlive([this, clip, track] { if (onMidiClipDoubleClicked) onMidiClipDoubleClicked(clip, track); }));
@@ -225,6 +203,6 @@ void TimelineView::openMidiClipMenu(MidiClip* clip, Track* track)
     if (here >= 2)
         m.add(counted(tr(u8"選択したMIDIクリップを結合"), here), whileAlive([this, track] { mergeSelectedMidiClips(track); }));
     m.separator();
-    m.add(counted(tr(u8"削除"), (int) selection.size()), whileAlive([this] { deleteSelectedMidiClip(); }));
+    m.add(counted(tr(u8"削除"), (int) chosen.size()), whileAlive([this] { deleteSelectedMidiClip(); }));
     m.show(*this, juce::PopupMenu::Options());
 }

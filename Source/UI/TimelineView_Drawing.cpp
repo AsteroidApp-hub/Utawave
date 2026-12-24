@@ -222,7 +222,7 @@ void TimelineView::drawLaneClips(juce::Graphics& g, Track& track, int laneIdx, j
             g.setColour(AppColours::trackBg);
             g.fillRect(clipLeftX(*clip), bounds.getY(), clipWidthPx(*clip), bounds.getHeight());
         }
-        drawClip(g, *clip, bounds, track.getColour(), isClipInSelection(clip.get()), lane);
+        drawClip(g, *clip, bounds, track.getColour(), selection.contains(clip.get()), lane);
     }
     if (laneIdx > 0 && highlightUsedTakes)
         drawUsedTakeRanges(g, *lane, *track.getLane(0), bounds);
@@ -296,7 +296,7 @@ void TimelineView::drawCrossfadeOverlay(juce::Graphics& g, Lane* lane,
         // 描かれてしまう。Lane0 オーバーレイ (path #2) と同じく終端を min(aEnd,bEnd) に揃える。
         const double ovEnd   = juce::jmin(aEnd, clipB->getEndPosition());
         const double overlap = ovEnd - bStart;
-        if (overlap < kOverlapEpsilonSecs) continue;
+        if (overlap < ClipEditor::kOverlapEpsilonSecs) continue;
         // 同一連続音声でも、重なり (overlap>1ms) と ≥30ms フェードがあればクロスフェードとして描く。
         // テイクを同位置に差し込んだ際の透過クロスフェード (線形カーブ) もここで X 表示する。
         // Alt+Click 分割は overlap=0 のため直前の overlap<0.001 で既に除外済み。
@@ -333,9 +333,7 @@ void TimelineView::drawCrossfadeOverlay(juce::Graphics& g, Lane* lane,
         g.restoreState();
 
         // ── 両端の細い縦線ハンドル (重なり領域の両端。選択時は強調) ──
-        const bool selected = (selectedCrossfade.valid()
-                               && selectedCrossfade.clipA == clipA
-                               && selectedCrossfade.clipB == clipB);
+        const bool selected = selection.crossfade.is(clipA, clipB);
         juce::Colour handleColour = selected
                                       ? juce::Colour(0xffff8800).withAlpha(0.95f)
                                       : juce::Colours::white.withAlpha(0.22f * ovVis);
@@ -364,7 +362,7 @@ void TimelineView::drawCrossfadeHandles(juce::Graphics& g, const Lane& lane, juc
         auto* a = sorted[i];
         auto* b = sorted[i + 1];
         // 実際に重なっていて、クロスフェードとして掴めるものだけ (カーソル / 掴む判定と同じ条件)
-        if (a->getEndPosition() - b->getStartPosition() < kOverlapEpsilonSecs || ! isCrossfadeInteractive(a, b)) continue;
+        if (a->getEndPosition() - b->getStartPosition() < ClipEditor::kOverlapEpsilonSecs || ! isCrossfadeInteractive(a, b)) continue;
         const int left  = juce::jmax((int) positionToX(a->getStartPosition()), (int) positionToX(b->getStartPosition()));
         const int right = juce::jmin((int) positionToX(a->getEndPosition()),   (int) positionToX(b->getEndPosition()));
         if (right <= left) continue;
@@ -373,7 +371,7 @@ void TimelineView::drawCrossfadeHandles(juce::Graphics& g, const Lane& lane, juc
         g.setColour(juce::Colours::black.withAlpha(0.16f));
         g.fillRect(left, top, right - left, h);
 
-        const bool selected = selectedCrossfade.valid() && selectedCrossfade.clipA == a && selectedCrossfade.clipB == b;
+        const bool selected = selection.crossfade.is(a, b);
         const auto orange   = juce::Colour(0xffff8800);
         if (selected)
         {
@@ -435,7 +433,7 @@ void TimelineView::drawMidiClip(juce::Graphics& g, MidiClip& clip,
     // 背景: トラック色を薄く重ねる
     g.setColour(trackColour.withAlpha(0.25f));
     g.fillRoundedRectangle(r.toFloat(), 2.0f);
-    const bool isSelected = isMidiClipSelected(&clip);
+    const bool isSelected = selection.contains(&clip);
     if (isSelected)
     {
         // 選択中: 明るい縁取り + 内側ハイライト
@@ -517,25 +515,25 @@ void TimelineView::drawMidiClip(juce::Graphics& g, MidiClip& clip,
 // 選択範囲。行 (トラック / テイクレーン) を選んでいればその行だけ、選んでいなければ画面の縦全体
 void TimelineView::drawSelectedRange(juce::Graphics& g, juce::Rectangle<int> area)
 {
-    if (loopEndTV <= loopStartTV + 0.001) return;
-    int x1 = (int) positionToX(loopStartTV);
-    int x2 = (int) positionToX(loopEndTV);
+    if (! range.exists()) return;
+    int x1 = (int) positionToX(range.start);
+    int x2 = (int) positionToX(range.end);
     if (x2 <= area.getX() || x1 >= area.getRight()) return;
     x1 = juce::jmax(x1, area.getX());
     x2 = juce::jmin(x2, area.getRight());
 
     int top = area.getY(), bottom = area.getBottom();
-    float alpha = loopActiveTV ? 0.20f : 0.13f;
-    if (const auto rows = getSelectionLaneRows(); rows.size() > 1)
+    float alpha = range.active ? 0.20f : 0.13f;
+    if (const auto rows = range.rows(); rows.size() > 1)
     {
         // 行は画面上で連続しているので 1 つの四角で塗れる。Lane 0 で止めた選択はテイクレーンを覆わない
-        top    = laneRow(rows.front().first, rows.front().second).top;
-        bottom = laneRow(rows.back().first,  rows.back().second).bottom();
+        top    = laneRow(rows.front().track, rows.front().lane).top;
+        bottom = laneRow(rows.back().track,  rows.back().lane).bottom();
         alpha *= 1.4f;
     }
-    else if (selectionFocusTrackIdx >= 0 && selectionFocusLaneIdx >= 0 && selectionFocusTrackIdx < trackManager.getTrackCount())
+    else if (const auto& only = range.row(); only.track >= 0 && only.lane >= 0 && only.track < trackManager.getTrackCount())
     {
-        const auto row = laneRow(selectionFocusTrackIdx, selectionFocusLaneIdx);
+        const auto row = laneRow(only.track, only.lane);
         top    = row.top;
         bottom = row.bottom();
         alpha *= 1.4f;

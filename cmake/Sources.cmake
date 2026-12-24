@@ -30,6 +30,14 @@ set(UTAWAVE_CORE_SOURCES
     Source/Audio/builtin/BuiltInMaximizer.cpp
     Source/Audio/builtin/BuiltInReverb.cpp
     Source/Audio/pitchcore/PitchShiftEngine.cpp
+    Source/Edit/ClipClipboard.cpp
+    Source/Edit/ClipCommands.cpp
+    Source/Edit/ClipEditor.cpp
+    Source/Edit/ClipSelection.cpp
+    Source/Edit/FadeCommands.cpp
+    Source/Edit/MidiClipCommands.cpp
+    Source/Edit/RangeSelection.cpp
+    Source/Edit/TakeCommands.cpp
     Source/Export/ExportEngine.cpp
     Source/Export/Mp3EncoderWriter.cpp
     Source/MIDI/InternalSynth.cpp
@@ -52,12 +60,12 @@ set(UTAWAVE_CORE_SOURCES
     Source/UI/BuiltInCompressorEditor.cpp
     Source/UI/BuiltInDeEsserEditor.cpp
     Source/UI/BuiltInDelayEditor.cpp
-    Source/UI/EffectEditor.cpp
     Source/UI/BuiltInEQEditor.cpp
     Source/UI/BuiltInGateEditor.cpp
     Source/UI/BuiltInKeroVoiceEditor.cpp
     Source/UI/BuiltInMaximizerEditor.cpp
     Source/UI/BuiltInReverbEditor.cpp
+    Source/UI/EffectEditor.cpp
     Source/UI/EffectGraph.cpp
     Source/UI/PianoRollEditor.cpp
     Source/UI/PianoRollEditor_Draw.cpp
@@ -71,18 +79,15 @@ set(UTAWAVE_CORE_SOURCES
 
 # タイムライン (テストは合成したマウス操作で動かす・計測ツールは描画を測る)
 set(UTAWAVE_TIMELINE_SOURCES
+    Source/UI/ClipAraTools.cpp
+    Source/UI/ClipAudioTools.cpp
+    Source/UI/ClipStretchTools.cpp
     Source/UI/TimelineRuler.cpp
     Source/UI/TimelineRuler_Mouse.cpp
     Source/UI/TimelineView.cpp
-    Source/UI/TimelineView_Ara.cpp
-    Source/UI/TimelineView_Clipboard.cpp
-    Source/UI/TimelineView_ClipEdits.cpp
     Source/UI/TimelineView_ContextMenu.cpp
     Source/UI/TimelineView_DrawClip.cpp
     Source/UI/TimelineView_Drawing.cpp
-    Source/UI/TimelineView_Edit.cpp
-    Source/UI/TimelineView_EditOps.cpp
-    Source/UI/TimelineView_Fades.cpp
     Source/UI/TimelineView_Markers.cpp
     Source/UI/TimelineView_MidiEdit.cpp
     Source/UI/TimelineView_Mouse.cpp
@@ -92,7 +97,6 @@ set(UTAWAVE_TIMELINE_SOURCES
     Source/UI/TimelineView_MouseRelease.cpp
     Source/UI/TimelineView_Selection.cpp
     Source/UI/TimelineView_Stretch.cpp
-    Source/UI/TimelineView_Takes.cpp
     Source/UI/TimelineView_Zoom.cpp
 )
 

@@ -407,15 +407,15 @@ void MainComponent::shareSettings()
 // ARA (Melodyne 等)
 void MainComponent::connectAra()
 {
-    timelineView.getAraPluginChoices = [this]
+    timelineView.ara.plugins = [this]
     {
         std::vector<std::pair<juce::String, juce::String>> plugins;
         for (auto& p : araHost.getAraPlugins()) plugins.emplace_back(p.pluginId, p.name);
         return plugins;
     };
-    timelineView.onOpenAraEditor = [this](Track* t, AudioClip* clip) { openAraEditor(t, clip); };
-    timelineView.isTransportRunning = [this] { return isPlaying || isRecording; };
-    timelineView.renderAraClip      = [this](Track* t, AudioClip* clip, juce::String& error) -> juce::File
+    timelineView.ara.openEditor = [this](Track* t, AudioClip* clip) { openAraEditor(t, clip); };
+    timelineView.ara.isTransportRunning = [this] { return isPlaying || isRecording; };
+    timelineView.ara.render = [this](Track* t, AudioClip* clip, juce::String& error) -> juce::File
     {
         syncAraNow();
         const auto out = getProjectAudioFolder().getNonexistentChildFile(

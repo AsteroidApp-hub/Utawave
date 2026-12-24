@@ -183,7 +183,7 @@ private:
         if (auto* e = editor()) if (auto* w = e->findParentComponentOfClass<juce::DocumentWindow>()) w->closeButtonPressed();
         pump(80);
     }
-    void openEditor(int t, int n) { app->timeline().onOpenAraEditor(track(t), clip(t, n)); pump(250); }
+    void openEditor(int t, int n) { app->timeline().ara.openEditor(track(t), clip(t, n)); pump(250); }
 
     void addPlugin(App& a) { for (auto* d : found) FLOW_GET(a.mc, pluginManager).getKnownPluginListRW().addType(*d); }
     juce::File audio(const juce::String& n) { return file.getParentDirectory().getChildFile("Audio").getChildFile(n); }

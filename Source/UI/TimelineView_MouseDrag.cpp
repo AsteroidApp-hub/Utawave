@@ -24,14 +24,13 @@ void TimelineView::dragRubberBand(const juce::MouseEvent& e)
 {
     rubberBandEnd = { e.x, e.y };
     // 範囲内のクリップを選択
-    clearAllSelections();
-    const double bps_ = bpm / 60.0;
+    selection.clear();
     int x1 = juce::jmin(rubberBandStart.x, rubberBandEnd.x);
     int x2 = juce::jmax(rubberBandStart.x, rubberBandEnd.x);
     int y1 = juce::jmin(rubberBandStart.y, rubberBandEnd.y);
     int y2 = juce::jmax(rubberBandStart.y, rubberBandEnd.y);
 
-    bool primarySet = false;
+    std::vector<ClipRef> inside;
     for (int ti = 0; ti < trackManager.getTrackCount(); ++ti)
     {
         auto* track = trackManager.getTrack(ti);
@@ -39,24 +38,14 @@ void TimelineView::dragRubberBand(const juce::MouseEvent& e)
         {
             const auto row = laneRow(ti, li);
             if (row.bottom() < y1 || row.top > y2) continue;
-            auto* lane = track->getLane(li);
-            if (!lane) continue;
-            for (auto& cPtr : lane->clips)
-            {
-                auto* c = cPtr.get();
-                int cx_ = (int)(c->getStartPosition() * bps_ * pixelsPerBeat - scrollX);
-                int cw_ = juce::jmax(4, (int)(c->getDuration() * bps_ * pixelsPerBeat));
-                if (cx_ + cw_ < x1 || cx_ > x2) continue;
-                ClipRef ref;
-                ref.track = track; ref.lane = lane; ref.clip = c;
-                ref.trackIdx = ti; ref.laneIdx = li;
-                if (!primarySet) { selectedClip = ref; primarySet = true; }
-                else extraSelections.push_back(ref);
-            }
+            for (auto& c : track->getLane(li)->clips)
+                if (const int left = clipLeftX(*c); left + clipWidthPx(*c) >= x1 && left <= x2)
+                    inside.push_back({ track, track->getLane(li), c.get(), ti, li });
         }
     }
+    selection.set(inside);
     repaint();
-    notifySelectionChanged();  // ラバーバンド選択確定 → 採用ボタン活性を更新
+    selection.notify();  // ラバーバンド選択確定 → 採用ボタン活性を更新
 }
 
 // リサイズ端のスナップ: GRID 設定に従う (snapTime は GRID Off なら恒等)。Cmd (Mac)/Ctrl
@@ -92,7 +81,7 @@ void TimelineView::dragMove(const juce::MouseEvent& e, const DragStep& step)
     // (1 つずつ 0 で止めると、主クリップより左のクリップが曲頭で重なって間隔が崩れていた)
     {
         double minOrig = clipOrigStart;
-        for (size_t i = 0; i < extraSelections.size() && i < extraOrigStarts.size(); ++i)
+        for (size_t i = 0; i < selection.others.size() && i < extraOrigStarts.size(); ++i)
             minOrig = juce::jmin(minOrig, extraOrigStarts[i]);
         if (effectiveDelta < -minOrig)
         {
@@ -100,11 +89,11 @@ void TimelineView::dragMove(const juce::MouseEvent& e, const DragStep& step)
             newStart = clipOrigStart + effectiveDelta;
         }
     }
-    selectedClip.clip->setStartPosition(newStart);
-    for (size_t i = 0; i < extraSelections.size() && i < extraOrigStarts.size(); ++i)
+    selection.primary.clip->setStartPosition(newStart);
+    for (size_t i = 0; i < selection.others.size() && i < extraOrigStarts.size(); ++i)
     {
         double newPos = juce::jmax(0.0, extraOrigStarts[i] + effectiveDelta);
-        extraSelections[i].clip->setStartPosition(newPos);
+        selection.others[i].clip->setStartPosition(newPos);
     }
 
     // 縦方向のホバー先トラック/レーンを判定
@@ -124,32 +113,32 @@ void TimelineView::dragResizeLeft(const DragStep& step)
                              : juce::jlimit(minStart, clipOrigEnd - 0.05, snapEdge(step, clipOrigStart + step.delta));
     double newFO    = origFileOffset + (newStart - clipOrigStart);
     double newDur   = clipOrigEnd - newStart;
-    selectedClip.clip->setStartPosition(newStart);
-    selectedClip.clip->setFileOffset(juce::jmax(0.0, newFO));
-    selectedClip.clip->setDuration(newDur);
-    keepEnvelopeInPlace(selectedClip.clip, newStart - clipOrigStart);
+    selection.primary.clip->setStartPosition(newStart);
+    selection.primary.clip->setFileOffset(juce::jmax(0.0, newFO));
+    selection.primary.clip->setDuration(newDur);
+    keepEnvelopeInPlace(selection.primary.clip, newStart - clipOrigStart);
 }
 
 void TimelineView::dragResizeRight(const DragStep& step)
 {
     // 右端ドラッグ：終了位置を GRID にスナップ (Cmd で一時解除)、尺をファイル長で制限。
-    double fileLen = selectedClip.clip->getThumbnail().getTotalLength();
+    double fileLen = selection.primary.clip->getThumbnail().getTotalLength();
     double maxDur  = (fileLen > 0.0)
-                     ? fileLen - selectedClip.clip->getFileOffset()
+                     ? fileLen - selection.primary.clip->getFileOffset()
                      : clipOrigEnd - clipOrigStart;
     maxDur = juce::jmax(0.05, maxDur);  // jlimit の下限 0.05 を下回らないよう保証 (下限>上限の反転防止)
     double newEnd  = snapEdge(step, clipOrigEnd + step.delta);
     double newDur  = step.jitter ? clipOrigEnd - clipOrigStart
                             : juce::jlimit(0.05, maxDur, newEnd - clipOrigStart);
-    selectedClip.clip->setDuration(newDur);
+    selection.primary.clip->setDuration(newDur);
 }
 
 // クロスフェードの右端 (左クリップの終わり) を動かす
 void TimelineView::dragCrossfadeRight(const DragStep& step)
 {
     if (crossfadeNeighbor == nullptr) return;
-    AudioClip* cb = selectedCrossfade.valid() ? selectedCrossfade.clipB
-                    : (selectedClip.valid() ? selectedClip.clip : nullptr);
+    AudioClip* cb = selection.crossfade.valid() ? selection.crossfade.clipB
+                    : (selection.primary.valid() ? selection.primary.clip : nullptr);
     if (!cb) return;
     // 左クリップは音声ファイルの終わりより先へは伸ばさない (右端リサイズと同じ制限。
     // 超えると音の無い区間がフェードアウトの対象になる)
@@ -167,8 +156,8 @@ void TimelineView::dragCrossfadeRight(const DragStep& step)
 // クロスフェードの左端 (右クリップの始まり) を動かす
 void TimelineView::dragCrossfadeLeft(const DragStep& step)
 {
-    auto* clipB = selectedCrossfade.clipB;
-    if (! selectedCrossfade.valid() || crossfadeNeighbor == nullptr) return;
+    auto* clipB = selection.crossfade.clipB;
+    if (! selection.crossfade.valid() || crossfadeNeighbor == nullptr) return;
     const double minNewStart = juce::jmax(0.0, clipOrigStart - origFileOffset);
     const double maxNewStart = clipBOrigEnd - 0.05;
     const double newStart    = juce::jlimit(minNewStart, maxNewStart,
@@ -186,11 +175,11 @@ void TimelineView::dragCrossfadeCentre(const DragStep& step)
 {
     if (!crossfadeNeighbor) return;
 
-    AudioClip* clipB = selectedCrossfade.valid()
-                       ? selectedCrossfade.clipB
-                       : (selectedClip.valid() ? selectedClip.clip : nullptr);
+    AudioClip* clipB = selection.crossfade.valid()
+                       ? selection.crossfade.clipB
+                       : (selection.primary.valid() ? selection.primary.clip : nullptr);
 
-    if (selectedCrossfade.valid() && clipB)
+    if (selection.crossfade.valid() && clipB)
     {
         // ── 選択状態: オーバーラップ幅を保ったまま両クリップを同量シフト ──
         // clip B の右端は固定したまま start と fileOffset と duration を調整
@@ -258,7 +247,7 @@ void TimelineView::dragGain(const juce::MouseEvent& e)
     float  origDB  = juce::Decibels::gainToDecibels(origClipGain, -60.0f);
     float  newDB   = juce::jlimit(-60.0f, 12.0f, origDB - (float)(deltaY * 0.25));
     float  newGain = juce::Decibels::decibelsToGain(newDB, -60.0f);
-    selectedClip.clip->setGain(newGain);
+    selection.primary.clip->setGain(newGain);
 }
 
 void TimelineView::dragSelection(const juce::MouseEvent& e, const DragStep& step)
@@ -279,25 +268,10 @@ void TimelineView::dragSelection(const juce::MouseEvent& e, const DragStep& step
     // (複数トラック / 複数テイクレーンまたぎ選択)。アンカー (フォーカス) は
     // mouseDown の行のまま、もう一端だけを更新する。Lane 0 で止めれば
     // テイクレーンは含まれない。トラック域の外は端の行へクランプ。
-    if (selectionFocusTrackIdx >= 0)
+    if (range.row().track >= 0)
     {
-        auto area = getContentArea();
-        int  relY = e.y - area.getY() + scrollY;
-        int  endT = -1, endL = -1;
-        if (laneRowAtY(relY, endT, endL))
-        {
-            if (endT == selectionFocusTrackIdx
-                && endL == juce::jmax(0, selectionFocusLaneIdx))
-            {
-                selectionFocusTrackEndIdx = -1;   // アンカー行に戻った = 単一行
-                selectionFocusLaneEndIdx  = -1;
-            }
-            else
-            {
-                selectionFocusTrackEndIdx = endT;
-                selectionFocusLaneEndIdx  = endL;
-            }
-        }
+        RangeSelection::Row end;
+        if (laneRowAtY(e.y - getContentArea().getY() + scrollY, end.track, end.lane)) range.extendTo(end);
     }
 
     if (onSetSelectionRange) onSetSelectionRange(t1, t2);
@@ -306,15 +280,15 @@ void TimelineView::dragSelection(const juce::MouseEvent& e, const DragStep& step
 // 音量の線の点を動かす
 void TimelineView::dragGainPoint(const juce::MouseEvent& e, const DragStep& step)
 {
-    if (!selectedClip.valid() || draggedGainPointIdx < 0) return;
-    auto& pts = selectedClip.clip->getGainPointsRW();
+    if (!selection.primary.valid() || draggedGainPointIdx < 0) return;
+    auto& pts = selection.primary.clip->getGainPointsRW();
     if (draggedGainPointIdx >= (int)pts.size()) return;
 
     // 現在マウス位置 → クリップ内時刻 / dB
-    double timeInClip = juce::jlimit(0.0, selectedClip.clip->getDuration(),
-                                      step.curSec - selectedClip.clip->getStartPosition());
+    double timeInClip = juce::jlimit(0.0, selection.primary.clip->getDuration(),
+                                      step.curSec - selection.primary.clip->getStartPosition());
     // Y → dB
-    const auto row2 = laneRow(selectedClip.trackIdx, selectedClip.laneIdx);
+    const auto row2 = laneRow(selection.primary.trackIdx, selection.primary.laneIdx);
     int clipMidY2   = row2.top + row2.height / 2;
     int halfH2      = (row2.height - 4) / 2;
     // 縦マッピング: 上=norm+1(+12dB)、中央=0(0dB)、下=norm-1(-60dB)
@@ -325,7 +299,7 @@ void TimelineView::dragGainPoint(const juce::MouseEvent& e, const DragStep& step
     pts[draggedGainPointIdx].time = timeInClip;
     // 線は「クリップゲイン + ポイント」の高さで描いているので、ポイントにはその差を入れる
     pts[draggedGainPointIdx].dB   = juce::jlimit(-60.0f, 60.0f,
-        dB - juce::Decibels::gainToDecibels(selectedClip.clip->getGain(), -60.0f));
+        dB - juce::Decibels::gainToDecibels(selection.primary.clip->getGain(), -60.0f));
 
     // 時間順を維持: 隣接ポイントとの順序が崩れたら入れ替え
     while (draggedGainPointIdx > 0

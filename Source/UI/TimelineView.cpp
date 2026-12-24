@@ -11,6 +11,19 @@
 
 TimelineView::TimelineView(TrackManager& tm) : trackManager(tm)
 {
+    selection.onChanged = [this] { if (onSelectionChanged) onSelectionChanged(); };
+    selection.onCleared = [this]   // 消えたクリップを指したままにしない。マウスの載っているものは、次に動いた時に決め直す
+    {
+        crossfadeNeighbor = nullptr;
+        hoveredClip       = nullptr;
+        hoveredHandle     = DragMode::None;
+    };
+    edit.onRedraw            = [this] { repaint(); };
+    edit.onFilesChanged      = [this] { if (onWaveformRefreshNeeded) onWaveformRefreshNeeded(); };
+    edit.onMidiWillBeRemoved = [this](MidiClip* c) { if (onMidiClipWillBeRemoved) onMidiClipWillBeRemoved(c); };
+    edit.onMidiNotesChanged  = [this](MidiClip* c) { if (onMidiClipContentChanged) onMidiClipContentChanged(c); };
+    edit.onMidiReplaced      = [this] { selection.refreshMidi(); };
+
     // paint() が fillAll で全面を塗るため不透明 (GPU コンポジットのブレンドを省く)。
     setOpaque(true);
 
@@ -308,8 +321,8 @@ void TimelineView::setPlayheadPosition(double seconds)
 
 void TimelineView::refresh()
 {
-    pruneStaleClipSelections();
-    clearMidiSelectionIfStale();
+    selection.refresh();
+    selection.refreshMidi();
     vScrollBar.setRangeLimits(0.0, (double) scrollableHeight());
     vScrollBar.setCurrentRange(scrollY, getHeight() - rulerHeight() - scrollLaneSize);
     repaint();
@@ -383,35 +396,35 @@ void TimelineView::paint(juce::Graphics& g)
     }
 
     // Move ドラッグ中、別トラックの上にいたらゴースト表示
-    if (dragMode == DragMode::Move && selectedClip.valid()
+    if (dragMode == DragMode::Move && selection.primary.valid()
         && dragHoverTrackIdx >= 0
-        && (dragHoverTrackIdx != selectedClip.trackIdx
-            || dragHoverLaneIdx != selectedClip.laneIdx))
+        && (dragHoverTrackIdx != selection.primary.trackIdx
+            || dragHoverLaneIdx != selection.primary.laneIdx))
     {
         if (trackManager.getTrack(dragHoverTrackIdx) != nullptr)
         {
             const auto row = laneRow(dragHoverTrackIdx, dragHoverLaneIdx);
             const double bps = bpm / 60.0;
-            int cx = clipLeftX(*selectedClip.clip);
-            int cw = clipWidthPx(*selectedClip.clip);
+            int cx = clipLeftX(*selection.primary.clip);
+            int cw = clipWidthPx(*selection.primary.clip);
             juce::Rectangle<int> ghostRect { cx, row.top + 1, cw, row.height - 2 };
 
             g.saveState();
             g.reduceClipRegion(content);
 
             // 背景
-            g.setColour(selectedClip.track->getColour().withAlpha(0.4f));
+            g.setColour(selection.primary.track->getColour().withAlpha(0.4f));
             g.fillRoundedRectangle(ghostRect.toFloat(), 2.0f);
 
             // 波形
-            if (selectedClip.clip->getThumbnail().getTotalLength() > 0.0)
+            if (selection.primary.clip->getThumbnail().getTotalLength() > 0.0)
             {
-                double fo = selectedClip.clip->getFileOffset();
+                double fo = selection.primary.clip->getFileOffset();
                 float vz = juce::jlimit(0.05f, 4.0f,
-                    1.0f * selectedClip.clip->getGain() * (float)waveformZoom);
-                drawClipWaveform(g, *selectedClip.clip, ghostRect.reduced(0, 4),
-                    fo, selectedClip.clip->getDuration(), vz,
-                    selectedClip.track->getColour().brighter(0.9f).withAlpha(0.5f));
+                    1.0f * selection.primary.clip->getGain() * (float)waveformZoom);
+                drawClipWaveform(g, *selection.primary.clip, ghostRect.reduced(0, 4),
+                    fo, selection.primary.clip->getDuration(), vz,
+                    selection.primary.track->getColour().brighter(0.9f).withAlpha(0.5f));
             }
 
             // オレンジの枠線
