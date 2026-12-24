@@ -131,6 +131,7 @@ countries: us gb
 "ステレオトラックを追加" = "Add Stereo Track"
 "MIDI トラックを追加" = "Add MIDI Track"
 "クリックトラックを追加" = "Add Click Track"
+"トラックを追加して始めましょう" = "Add a track to get started."
 "フォルダトラックを追加" = "Add Folder Track"
 "フォルダへ移動" = "Move to Folder"
 "フォルダから出す" = "Remove from Folder"

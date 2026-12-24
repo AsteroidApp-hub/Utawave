@@ -3,6 +3,7 @@
 
 #include "TimelinePainter.h"
 #include "../AppColours.h"
+#include "../Localisation.h"
 #include "../Tracks/MidiClip.h"
 #include "LanePainter.h"
 
@@ -17,7 +18,7 @@ void TimelinePainter::paint(juce::Graphics& g, juce::Rectangle<int> screen, cons
         {
             g.setColour(AppColours::textDim);
             g.setFont(juce::FontOptions(13.0f));
-            g.drawText("Add a track to get started.", area, juce::Justification::centred);
+            g.drawText(tr(u8"トラックを追加して始めましょう"), area, juce::Justification::centred);
             return;
         }
 
