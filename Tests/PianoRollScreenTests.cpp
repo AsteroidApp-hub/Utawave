@@ -7,7 +7,7 @@
 // 試聴の音の鳴らし始めと止め忘れ、下のレーンの操作、カーソルと数値の表示を確かめる。expect は ASCII。
 
 #include <JuceHeader.h>
-#include "PianoRollScene.h"
+#include "PianoRollTestScene.h"
 
 namespace
 {
@@ -58,9 +58,9 @@ private:
             for (auto& n : notes()) if (n.pitch == pitch && nth-- == 0) return n;
             return { -1, 0, 0, 0 };
         }
-        int  selectedCount() const { return ed->getSelectedCountForTests(); }
-        int  laneTop() const    { return ed->getHeight() - ROLL_GET(*ed, velocityH); }
-        int  laneMiddle() const { return laneTop() + ROLL_GET(*ed, velocityH) / 2; }
+        int  selectedCount() const { return ::selectedCount(*ed); }
+        int  laneTop() const    { return ed->getHeight() - ed->getScene().layout.laneHeight(); }
+        int  laneMiddle() const { return laneTop() + ed->getScene().layout.laneHeight() / 2; }
         juce::Point<int> bar(int pitch) const { return { x(note(pitch).on) + 2, laneMiddle() }; }
         juce::Component& c() { return *ed; }
         void twice(juce::Point<int> p, int mods = 0) { click(p, mods); click(p, mods); c().mouseDoubleClick(ev(p, mods)); settle(); }
@@ -70,7 +70,7 @@ private:
             c().mouseWheelMove(ev(p, mods), w);
         }
         juce::MouseCursor hover(juce::Point<int> p, int mods = 0) { c().mouseMove(ev(p, mods)); return ed->getMouseCursor(); }
-        juce::String readout() const { return ROLL_GET(*ed, ctrlReadout); }
+        juce::String readout() const { return ed->getScene().readout; }
         juce::Image picture() { juce::Image im(juce::Image::RGB, ed->getWidth(), ed->getHeight(), true); juce::Graphics g(im); ed->paintEntireComponent(g, true); return im; }
         int stillSounding() const
         {
@@ -145,7 +145,7 @@ private:
         expect(s.notes() == before, "keyboard, tool bar, ruler, border, lane and past the end add nothing");
         expect(! s.um.canUndo());
         // 横にスクロールして鍵盤の裏に音が隠れている時
-        ROLL_GET(*s.ed, scrollX) = 150;
+        s.ed->getScene().layout.scrollX = 150;
         s.twice({ 20, s.y(60) });
         expect(s.notes() == before, "a note hidden behind the keyboard stays");
     }
@@ -158,7 +158,7 @@ private:
             Song s; s.ed->setSnapMode(SnapMode::Eighth);
             const auto before = s.notes();
             const int mods = cmd ? kCmd : 0;
-            if (! cmd) { s.key('D'); expect(s.ed->getPenModeForTests(), "D turns the pen on"); }
+            if (! cmd) { s.key('D'); expect(s.ed->getToolbar().pen.getToggleState(), "D turns the pen on"); }
             s.click({ s.x(4.02), s.y(70) }, mods);
             expect(s.note(70) == RollNote { 70, 4.0, 4.25, 102 }, "one step");
             undoable(s, before, "click");
@@ -178,7 +178,7 @@ private:
         Song s; s.key('D');
         s.drag({ s.x(0.3), s.y(69) }, { s.x(1.2), s.y(58) }, kShift);
         expectEquals(s.selectedCount(), 3, "Shift still draws a frame with the pen");
-        s.key('D'); expect(! s.ed->getPenModeForTests(), "D again turns it off");
+        s.key('D'); expect(! s.ed->getToolbar().pen.getToggleState(), "D again turns it off");
     }
 
     void testEdges()
@@ -313,7 +313,7 @@ private:
         for (int lane = 1; lane <= 5; ++lane)
         {
             const juce::String name = "lane " + juce::String(lane) + ": ";
-            Song s; s.ed->setSnapMode(SnapMode::Quarter); s.ed->setCtrlLaneForTests(lane);
+            Song s; s.ed->setSnapMode(SnapMode::Quarter); s.ed->showLane((ControlKind) lane);
             const auto before = s.notes();
             const int top = s.laneTop() + 6, bottom = s.ed->getHeight() - 12 - 6, full = lane == 1 ? 16383 : 127;
             s.drag({ s.x(1.02), top }, { s.x(3.02), top }, kCmd); s.settle();
@@ -340,16 +340,16 @@ private:
             s.drag(p, { s.x(1.23), bottom }, 0); s.settle(); s.key('Z', kCmd);
 
             // 範囲を選んで Delete / Option で消す
-            s.drag({ s.x(2.8), bottom - 10 }, { s.x(3.3), bottom - 10 }); expect(s.ed->hasCtrlSelectionForTests());
+            s.drag({ s.x(2.8), bottom - 10 }, { s.x(3.3), bottom - 10 }); expect(s.ed->getScene().laneRange.active);
             s.key(juce::KeyPress::deleteKey); s.settle();
             expect(points(s, lane).size() == v.size() - 1 && points(s, lane).back().first < 2.8, name + "delete the range");
-            expect(s.notes() == before && ! s.ed->hasCtrlSelectionForTests(), name + "the notes stay");
+            expect(s.notes() == before && ! s.ed->getScene().laneRange.active, name + "the notes stay");
             s.key('Z', kCmd); expect(points(s, lane) == v, name + "undo the delete");
             s.drag({ s.x(0.9), bottom - 10 }, { s.x(1.3), bottom - 10 }, kAlt); s.settle();
             expect(points(s, lane).front().first > 1.3, name + "Option erases");
             s.key('Z', kCmd); expect(points(s, lane) == v, name + "undo the erase");
             s.drag({ s.x(2.8), bottom - 10 }, { s.x(3.3), bottom - 10 }); s.click({ s.x(4.0), bottom - 10 });
-            expect(! s.ed->hasCtrlSelectionForTests(), name + "a click clears the range");
+            expect(! s.ed->getScene().laneRange.active, name + "a click clears the range");
         }
     }
 
@@ -361,10 +361,10 @@ private:
                          { 3, "127", "300", 127 }, { 4, "64", "-5", 0 }, { 5, "0", "127", 127 } })
         {
             const juce::String name = "lane " + juce::String(k.lane) + " " + k.typed + ": ";
-            Song s; s.ed->setSnapMode(SnapMode::Quarter); s.ed->setCtrlLaneForTests(k.lane);
+            Song s; s.ed->setSnapMode(SnapMode::Quarter); s.ed->showLane((ControlKind) k.lane);
             const auto before = s.notes();
             const juce::Point<int> p { s.x(2.04), s.laneMiddle() };
-            const auto box = [&] { return ROLL_GET(*s.ed, ctrlValueEditor).get(); };
+            const auto box = [&] { return valueBox(*s.ed); };
             const auto press = [&](int key) { box()->keyPressed(juce::KeyPress(key)); s.settle(); s.settle(); };
             s.twice(p); expect(box() != nullptr, name + "the box opens"); if (box() == nullptr) continue;
             expectEquals(box()->getText(), juce::String(k.start), name + "with the value there now");
@@ -382,13 +382,13 @@ private:
             expect(points(s, k.lane)[0].second == k.value, name + "nor does an empty box");
             s.twice(p); box()->setText("9"); press(juce::KeyPress::returnKey);
             expectEquals((int) points(s, k.lane).size(), 1, name + "typed again: replaced, not doubled");
-            s.twice(p); s.ed->setCtrlLaneForTests(0);   // 開いたまま別のレーンへ
+            s.twice(p); s.ed->showLane((ControlKind) 0);   // 開いたまま別のレーンへ
             s.picture();
         }
-        Song s; s.ed->setCtrlLaneForTests(1);
-        for (int mods : { kCmd, kAlt }) { s.twice({ s.x(2.0), s.laneMiddle() }, mods); expect(ROLL_GET(*s.ed, ctrlValueEditor) == nullptr, "not while drawing or erasing"); }
-        s.key('D'); s.twice({ s.x(2.0), s.laneMiddle() }); expect(ROLL_GET(*s.ed, ctrlValueEditor) == nullptr, "nor with the pen");
-        s.key('D'); s.ed->setCtrlLaneForTests(0); s.twice({ s.x(2.2), s.laneMiddle() }); expect(ROLL_GET(*s.ed, ctrlValueEditor) == nullptr, "nor for the strength");
+        Song s; s.ed->showLane((ControlKind) 1);
+        for (int mods : { kCmd, kAlt }) { s.twice({ s.x(2.0), s.laneMiddle() }, mods); expect(valueBox(*s.ed) == nullptr, "not while drawing or erasing"); }
+        s.key('D'); s.twice({ s.x(2.0), s.laneMiddle() }); expect(valueBox(*s.ed) == nullptr, "nor with the pen");
+        s.key('D'); s.ed->showLane((ControlKind) 0); s.twice({ s.x(2.2), s.laneMiddle() }); expect(valueBox(*s.ed) == nullptr, "nor for the strength");
     }
 
     void testAudition()
@@ -435,18 +435,18 @@ private:
         std::vector<double> asked; s.ed->onSeek = [&](double t) { asked.push_back(t); };
         const juce::Point<int> p { s.x(2.0), 36 };
         s.click(p);
-        expect(asked.size() == 1 && std::abs(asked[0] - 2.0) < 0.006 && ROLL_GET(*s.ed, playheadSec) == asked[0]);
-        const double pps = ROLL_GET(*s.ed, pixelsPerSec);
-        ROLL_GET(*s.ed, scrollX) = 100;
-        const auto at = [&](juce::Point<int> q) { return (q.x - 48 + ROLL_GET(*s.ed, scrollX)) / ROLL_GET(*s.ed, pixelsPerSec); };
+        expect(asked.size() == 1 && std::abs(asked[0] - 2.0) < 0.006 && s.ed->getScene().playhead == asked[0]);
+        const double pps = s.ed->getScene().layout.pixelsPerSec;
+        s.ed->getScene().layout.scrollX = 100;
+        const auto at = [&](juce::Point<int> q) { return (q.x - 48 + s.ed->getScene().layout.scrollX) / s.ed->getScene().layout.pixelsPerSec; };
         const double under = at(p);
         s.drag(p, plus(p, 0, 60));
-        expect(ROLL_GET(*s.ed, pixelsPerSec) > pps * 1.8, "down = larger");
+        expect(s.ed->getScene().layout.pixelsPerSec > pps * 1.8, "down = larger");
         expectWithinAbsoluteError(at(p), under, 0.006, "the time under the pointer stays");
         s.drag(p, plus(p, 0, -60));
-        expectWithinAbsoluteError(ROLL_GET(*s.ed, pixelsPerSec), pps, 0.01, "and back");
-        s.drag(p, plus(p, 0, 5000));  expectEquals(ROLL_GET(*s.ed, pixelsPerSec), 4000.0);
-        s.drag(p, plus(p, 0, -5000)); expectEquals(ROLL_GET(*s.ed, pixelsPerSec), 20.0);
+        expectWithinAbsoluteError(s.ed->getScene().layout.pixelsPerSec, pps, 0.01, "and back");
+        s.drag(p, plus(p, 0, 5000));  expectEquals(s.ed->getScene().layout.pixelsPerSec, 4000.0);
+        s.drag(p, plus(p, 0, -5000)); expectEquals(s.ed->getScene().layout.pixelsPerSec, 20.0);
         expectEquals((int) asked.size(), 1, "zooming does not move the playhead");
         s.click({ s.ed->getWidth() / 2, 5 }); s.click({ 20, 36 });
         expectEquals((int) asked.size(), 1, "nor does the tool bar or the corner");
@@ -459,27 +459,27 @@ private:
         std::vector<int> saved; s.ed->onVelocityAreaResized = [&](int h) { saved.push_back(h); };
         const auto border = [&] { return juce::Point<int> { 600, s.laneTop() }; };
         s.drag(border(), plus(border(), 0, -100));
-        expect(ROLL_GET(*s.ed, velocityH) == 180 && saved == std::vector<int> { 180 });
+        expect(s.ed->getScene().layout.laneHeight() == 180 && saved == std::vector<int> { 180 });
         s.ed->setSize(1400, 300);
-        expectEquals(ROLL_GET(*s.ed, velocityH), 300 - 48 - 100, "a low window keeps some grid");
+        expectEquals(s.ed->getScene().layout.laneHeight(), 300 - 48 - 100, "a low window keeps some grid");
         s.ed->setSize(1400, 120);
-        expectEquals(ROLL_GET(*s.ed, velocityH), 40);
+        expectEquals(s.ed->getScene().layout.laneHeight(), 40);
         s.ed->setSize(1400, 560);
-        expectEquals(ROLL_GET(*s.ed, velocityH), 180, "and the chosen height comes back");
+        expectEquals(s.ed->getScene().layout.laneHeight(), 180, "and the chosen height comes back");
         expectEquals((int) saved.size(), 1, "a small window is not saved as the choice");
-        s.drag(border(), plus(border(), 0, -900)); expectEquals(ROLL_GET(*s.ed, velocityH), 400);
-        s.drag(border(), plus(border(), 0,  900)); expectEquals(ROLL_GET(*s.ed, velocityH), 40);
+        s.drag(border(), plus(border(), 0, -900)); expectEquals(s.ed->getScene().layout.laneHeight(), 400);
+        s.drag(border(), plus(border(), 0,  900)); expectEquals(s.ed->getScene().layout.laneHeight(), 40);
         expect(saved == std::vector<int> { 180, 400, 40 });
         PianoRollEditor fresh(s.clip, 120.0);
         fresh.setVelocityAreaHeight(200); fresh.setSize(900, 600);
-        expectEquals(ROLL_GET(fresh, velocityH), 200, "a saved height set before the window opens");
+        expectEquals(fresh.getScene().layout.laneHeight(), 200, "a saved height set before the window opens");
     }
 
     void testWheel()
     {
         beginTest("wheel: scroll, zoom and stop at the ends");
         Song s;
-        auto& x = ROLL_GET(*s.ed, scrollX); auto& y = ROLL_GET(*s.ed, scrollY); auto& pps = ROLL_GET(*s.ed, pixelsPerSec); auto& rows = ROLL_GET(*s.ed, pitchHeight);
+        auto& x = s.ed->getScene().layout.scrollX; auto& y = s.ed->getScene().layout.scrollY; auto& pps = s.ed->getScene().layout.pixelsPerSec; auto& rows = s.ed->getScene().layout.pitchHeight;
         const juce::Point<int> p { 700, 300 };
         const int y0 = y;
         s.wheel(p, 0, -1.0f); expectEquals(y, y0 + 60);
@@ -491,11 +491,11 @@ private:
         for (int i = 0; i < 100; ++i) s.wheel(p, 0, 5.0f);
         expectEquals(y, 0);
         for (int i = 0; i < 200; ++i) s.wheel(p, -5.0f, 0);
-        expect(x > 0 && x == (s.ed.get()->*access(pianoRollPeek::maxScrollXTag {}))(), "stops at the right end");
-        auto& bar = ROLL_GET(*s.ed, hScrollBar);
+        expect(x > 0 && x == furthestScroll(*s.ed), "stops at the right end");
+        auto& bar = *childOf<juce::ScrollBar>(*s.ed);
         expectWithinAbsoluteError(bar.getCurrentRangeStart(), (double) x, 1.0, "the bar shows the same place");
         expectWithinAbsoluteError(bar.getCurrentRange().getEnd(), bar.getMaximumRangeLimit(), 1.5);
-        s.wheel(p, 0, 1.0f, kShift); expectEquals(x, (s.ed.get()->*access(pianoRollPeek::maxScrollXTag {}))() - 400, "Shift: sideways");
+        s.wheel(p, 0, 1.0f, kShift); expectEquals(x, furthestScroll(*s.ed) - 400, "Shift: sideways");
         for (int i = 0; i < 200; ++i) s.wheel(p, 5.0f, 0);
         expectEquals(x, 0);
         x = 400; y = 700;
@@ -511,13 +511,13 @@ private:
         expect(rows == 40 && pps == 4000.0);
         for (int i = 0; i < 80; ++i) s.wheel(p, 0, -1.0f, kAlt);
         expect(rows == 6 && pps == 20.0);
-        expect(x <= (s.ed.get()->*access(pianoRollPeek::maxScrollXTag {}))() && y >= 0);
+        expect(x <= furthestScroll(*s.ed) && y >= 0);
         bar.setCurrentRangeStart(30.0, juce::sendNotificationSync); 
         expect(x == (int) bar.getCurrentRangeStart(), "dragging the bar");
 
         Scene longClip(120.0);   // 音がまだ無い 2 分のクリップ
-        ROLL_GET(*longClip.ed, scrollX) = 0;
-        const int most = (longClip.ed.get()->*access(pianoRollPeek::maxScrollXTag {}))();
+        longClip.ed->getScene().layout.scrollX = 0;
+        const int most = furthestScroll(*longClip.ed);
         expect(most >= (int) (120.0 * 200.0) - 1352, "the end of a long empty clip can be reached");
     }
 
@@ -525,20 +525,20 @@ private:
     {
         beginTest("following the playhead");
         Song s;
-        auto& x = ROLL_GET(*s.ed, scrollX); auto& off = ROLL_GET(*s.ed, followSuspended);
+        auto& x = s.ed->getScene().layout.scrollX; const auto follows = [&] { return s.ed->isFollowingPlayhead(); };
         std::vector<bool> told; s.ed->onFollowToggled = [&](bool on) { told.push_back(on); };
         s.ed->setPlayheadPosition(1.0); s.ed->setPlayheadPosition(50.0); expectEquals(x, 0, "off: the view stays");
-        s.key('F'); expect(told == std::vector<bool> { true } && ROLL_GET(*s.ed, followBtn).getToggleState());
+        s.key('F'); expect(told == std::vector<bool> { true } && s.ed->getToolbar().follow.getToggleState());
         s.ed->setPlayheadPosition(51.0); expectEquals(x, 51 * 200 - 24, "on: the next page");
         s.ed->setPlayheadPosition(1.0);  expectEquals(x, 200 - 24, "back at the start");
         s.ed->setPlayheadPosition(0.0);  expectEquals(x, 0);
-        s.wheel({ 700, 300 }, -5.0f, 0); expect(off && x == 1000, "scrolled away by hand: wait");
+        s.wheel({ 700, 300 }, -5.0f, 0); expect(! follows() && x == 1000, "scrolled away by hand: wait");
         s.ed->setPlayheadPosition(0.1); expectEquals(x, 1000, "not pulled back");
-        s.ed->setPlayheadPosition(5.5); expect(! off, "the playhead is in view again: follow");
+        s.ed->setPlayheadPosition(5.5); expect(follows(), "the playhead is in view again: follow");
         s.ed->setPlayheadPosition(40.0); expectEquals(x, 40 * 200 - 24);
-        s.wheel({ 700, 300 }, 5.0f, 0); s.wheel({ 700, 300 }, 5.0f, 0); expect(off);
-        s.key('F'); s.key('F'); expect(! off && told.size() == 3, "turning it off and on follows at once");
-        s.ed->setPagingEnabled(false); expect(! ROLL_GET(*s.ed, followBtn).getToggleState() && told.size() == 3, "set from the preferences: not told again");
+        s.wheel({ 700, 300 }, 5.0f, 0); s.wheel({ 700, 300 }, 5.0f, 0); expect(! follows());
+        s.key('F'); s.key('F'); expect(follows() && told.size() == 3, "turning it off and on follows at once");
+        s.ed->setPagingEnabled(false); expect(! s.ed->getToolbar().follow.getToggleState() && told.size() == 3, "set from the preferences: not told again");
         s.ed->setPlayheadPosition(-3.0); s.ed->setPlayheadPosition(-1.0e9); s.picture();
     }
 
@@ -546,19 +546,19 @@ private:
     {
         beginTest("keys and the boxes at the top");
         Song s;
-        auto& grid = ROLL_GET(*s.ed, snapBox); auto& step = ROLL_GET(*s.ed, stepLenBox);
+        auto& grid = s.ed->getToolbar().grid; auto& step = s.ed->getToolbar().stepLength;
         for (int d = 0; d <= 9; ++d)
         {
             s.key('0' + d, kShift);
-            expect((int) s.ed->getSnapMode() == d && grid.getSelectedId() == d + 1, "Shift+" + juce::String(d));
+            expect((int) s.ed->getNotes().grid.mode == d && grid.getSelectedId() == d + 1, "Shift+" + juce::String(d));
         }
         struct Sign { char c; int d; };
         for (auto& k : { Sign { '!', 1 }, { '"', 2 }, { '@', 2 }, { '#', 3 }, { '$', 4 }, { '%', 5 }, { '&', 6 }, { '^', 6 }, { '\'', 7 }, { '(', 8 }, { '*', 8 }, { ')', 9 } })
         {
-            s.key(k.c, kShift); expectEquals((int) s.ed->getSnapMode(), k.d, "keyboards that send the sign");
+            s.key(k.c, kShift); expectEquals((int) s.ed->getNotes().grid.mode, k.d, "keyboards that send the sign");
         }
         grid.setSelectedId((int) SnapMode::Half + 1, juce::sendNotificationSync);
-        expect(s.ed->getSnapMode() == SnapMode::Half, "choosing in the box");
+        expect(s.ed->getNotes().grid.mode == SnapMode::Half, "choosing in the box");
         int played = 0; s.ed->onTogglePlay = [&] { ++played; };
         s.key(juce::KeyPress::spaceKey); expectEquals(played, 1);
         s.c().mouseDown(s.ev(s.middle(s.note(60)), 0)); s.key(juce::KeyPress::spaceKey); expectEquals(played, 2, "also while dragging");
@@ -569,18 +569,18 @@ private:
         s.ed->setMidiInputAvailable(true); s.key('I');
         expect(s.ed->isStepInputActive() && step.isVisible() && step.getSelectedId() == (int) SnapMode::Half + 1, "the length starts from the grid");
         step.setSelectedId((int) SnapMode::Sixteenth + 1, juce::sendNotificationSync);
-        const double from = s.ed->getStepPosForTests();
-        s.key(juce::KeyPress::rightKey); expectWithinAbsoluteError(s.ed->getStepPosForTests(), from + 0.125, 1.0e-9);
+        const double from = s.ed->getScene().step.position();
+        s.key(juce::KeyPress::rightKey); expectWithinAbsoluteError(s.ed->getScene().step.position(), from + 0.125, 1.0e-9);
         s.key('I'); s.key('0' + 3, kShift); s.key('I');
         expectEquals(step.getSelectedId(), (int) SnapMode::Sixteenth + 1, "a chosen length is kept");
-        s.ed->setMidiInputAvailable(false); expect(! s.ed->isStepInputActive() && ! step.isVisible() && ! ROLL_GET(*s.ed, stepBtn).isVisible(), "unplugged");
+        s.ed->setMidiInputAvailable(false); expect(! s.ed->isStepInputActive() && ! step.isVisible() && ! s.ed->getToolbar().step.isVisible(), "unplugged");
         s.ed->setTooltipsEnabled(true); s.ed->setTooltipsEnabled(true); s.ed->setTooltipsEnabled(false);
 
         // 録音中などは、共有の「元に戻す」を受け付けない
         Song u; const auto before = u.notes();
         int told = 0; bool allowed = false;
-        u.ed->externalUndoAllowed = [&] { return allowed; };
-        u.ed->setExternalUndoRedoCallback([&] { ++told; });
+        u.ed->undoAllowed = [&] { return allowed; };
+        u.ed->onUndoRedo = [&] { ++told; };
         u.click(u.middle(u.note(62))); u.key(juce::KeyPress::upKey); u.settle();
         const auto after = u.notes(); expect(! (after == before));
         u.key('Z', kCmd); expect(u.notes() == after && told == 0, "not now");
@@ -604,9 +604,9 @@ private:
         expect(s.hover(empty) == C::NormalCursor && s.hover(empty, kCmd) == C::CrosshairCursor);
         expect(s.hover({ 600, s.laneTop() }) == C::UpDownResizeCursor);
         s.key('D'); expect(s.hover(empty) == C::CrosshairCursor); s.key('D');
-        ROLL_GET(*s.ed, scrollX) = 320;   // 62 が鍵盤の裏へ
+        s.ed->getScene().layout.scrollX = 320;   // 62 が鍵盤の裏へ
         expect(s.hover({ 30, s.y(62) }) == C::NormalCursor, "a note behind the keyboard is not shown as grabbable");
-        ROLL_GET(*s.ed, scrollX) = 0;
+        s.ed->getScene().layout.scrollX = 0;
         s.hover(s.bar(62)); expectEquals(s.readout(), juce::String("70"));
         s.hover(lane);      expect(s.readout().isEmpty(), "no bar here");
         s.hover(s.bar(62)); s.c().mouseExit(s.ev(lane, 0)); expect(s.readout().isEmpty());
@@ -614,7 +614,7 @@ private:
         const char* standard[] { "", "0", "0", "127", "C", "OFF" };
         for (int k = 1; k <= 5; ++k)
         {
-            s.ed->setCtrlLaneForTests(k);
+            s.ed->showLane((ControlKind) k);
             expect(s.hover(lane) == C::NormalCursor); expectEquals(s.readout(), juce::String(standard[k]), "lane " + juce::String(k));
             for (int mods : { kCmd, kAlt }) expect(s.hover(lane, mods) == C::CrosshairCursor);
             s.click({ s.x(3.0), s.laneTop() + 6 }, kCmd);
@@ -649,21 +649,21 @@ private:
         s.c().mouseDown(s.ev({ 20, s.y(66) }, 0)); changes("a pressed key", 100); s.c().mouseUp(s.ev({ 20, s.y(66) }, 0));
         expectEquals(differentPixels(plain, s.picture()), 0, "everything is gone afterwards");
         s.ed->setPlayheadPosition(1.2); changes("the playhead", 200); s.ed->setPlayheadPosition(-1.0e9);
-        s.ed->setStepModeForTests(true); changes("the step position", 200); s.ed->setStepModeForTests(false);
+        setStepInput(*s.ed, true); changes("the step position", 200); setStepInput(*s.ed, false);
         for (int k = 1; k <= 5; ++k)
         {
-            s.ed->setCtrlLaneForTests(k);
+            s.ed->showLane((ControlKind) k);
             const auto empty = s.picture();
             s.drag({ s.x(1.0), s.laneTop() + 8 }, { s.x(3.0), s.ed->getHeight() - 20 }, kCmd);
             const auto drawn = s.picture();
             expect(differentPixels(empty, drawn) > 100, "values of lane " + juce::String(k));
             s.drag({ s.x(1.5), s.laneMiddle() + 20 }, { s.x(2.5), s.laneMiddle() + 20 });
-            if (s.ed->hasCtrlSelectionForTests()) expect(differentPixels(drawn, s.picture()) > 1000, "the chosen range");
+            if (s.ed->getScene().laneRange.active) expect(differentPixels(drawn, s.picture()) > 1000, "the chosen range");
         }
-        s.ed->setCtrlLaneForTests(0);
+        s.ed->showLane((ControlKind) 0);
         for (auto size : { juce::Point<int> { 60, 60 }, { 200, 150 }, { 1, 1 }, { 2600, 1400 } }) { s.ed->setSize(size.x, size.y); if (size.x > 1) s.picture(); }
         s.ed->setSize(1400, 560);
-        for (double z : { 20.0, 4000.0 }) { ROLL_GET(*s.ed, pixelsPerSec) = z; s.picture(); }
+        for (double z : { 20.0, 4000.0 }) { s.ed->getScene().layout.pixelsPerSec = z; s.picture(); }
     }
 
     void testSamePlace()
@@ -695,12 +695,12 @@ private:
         beginTest("the corner above the keyboard does not take hidden notes");
         Song s;
         const auto before = s.notes();
-        ROLL_GET(*s.ed, scrollX) = s.x(s.note(62).on) - 20;                        // 音が鍵盤と小節番号の裏に来るように
-        ROLL_GET(*s.ed, scrollY) += s.y(62) - 36;
+        s.ed->getScene().layout.scrollX = s.x(s.note(62).on) - 20;                        // 音が鍵盤と小節番号の裏に来るように
+        s.ed->getScene().layout.scrollY += s.y(62) - 36;
         const juce::Point<int> corner { s.x(s.note(62).on) + 8, s.y(62) };
         expect(corner.x < 48 && corner.y > 26 && corner.y < 48, "setup");
         s.drag(corner, corner.translated(200, 60)); s.settle();
-        expect(s.notes() == before && ROLL_GET(*s.ed, selected).empty());
+        expect(s.notes() == before && s.ed->getNotes().selected.empty());
     }
 };
 

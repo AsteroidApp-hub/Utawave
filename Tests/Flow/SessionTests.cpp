@@ -315,7 +315,7 @@ struct Session
                     ed = editorIn(*juce::TopLevelWindow::getTopLevelWindow(i));
                 if (ed == nullptr) return {};
                 const int what = r.nextInt(9);
-                ed->setPenModeForTests(what < 4);
+                ed->getToolbar().pen.setToggleState(what < 4, juce::sendNotificationSync);
                 const juce::Point<int> a { 60 + r.nextInt(juce::jmax(1, ed->getWidth() - 80)), 60 + r.nextInt(juce::jmax(1, ed->getHeight() - 160)) };
                 const auto b = a + juce::Point<int>(r.nextInt(161) - 40, r.nextInt(41) - 20);
                 auto key = [&] (int code, int mods = 0, juce::juce_wchar ch = 0) { ed->keyPressed(juce::KeyPress(code, mods, ch)); };
@@ -323,8 +323,8 @@ struct Session
                 if (what < 4 || what == 4) drag(*ed, a, b);
                 else if (what == 5) drag(*ed, a, a, alt);
                 else if (what == 6) { const int k = r.nextInt(4); key(k == 0 ? juce::KeyPress::upKey : k == 1 ? juce::KeyPress::downKey : k == 2 ? juce::KeyPress::leftKey : juce::KeyPress::rightKey, chance(0.3) ? shift : 0); }
-                else if (what == 7) { const int k = r.nextInt(4); if (k == 0) key('d', cmd); else if (k == 1) key('q', 0, 'q'); else if (k == 2) key('l', 0, 'l'); else ed->resolveOverlaps(); }
-                else { const int k = r.nextInt(4); if (k == 0) key(juce::KeyPress::deleteKey); else if (k == 1) { key('c', cmd); key('v', cmd); } else if (k == 2) ed->quantizeNoteEnds(); else ed->equalizeLengths(); }
+                else if (what == 7) { const int k = r.nextInt(4); if (k == 0) key('d', cmd); else if (k == 1) key('q', 0, 'q'); else if (k == 2) key('l', 0, 'l'); else ed->getNotes().resolveOverlaps(); }
+                else { const int k = r.nextInt(4); if (k == 0) key(juce::KeyPress::deleteKey); else if (k == 1) { key('c', cmd); key('v', cmd); } else if (k == 2) ed->getNotes().quantizeEnds(); else ed->getNotes().equalizeLengths(); }
                 pump(5);
                 return "piano roll " + num(what) + " " + a.toString() + " -> " + b.toString();
             }

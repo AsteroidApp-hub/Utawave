@@ -327,7 +327,7 @@ public:
                 PianoRollEditor ed(clip, bpm);
                 ed.setSize(900, 520);
                 ed.setSnapMode(grid);
-                ed.setPenModeForTests(true);
+                ed.getToolbar().pen.setToggleState(true, juce::sendNotificationSync);
                 const double u = snapModeUnitSecs(grid, bpm);
                 const int    n = (int) std::floor(3.9 / u);
                 for (int i = 0; i < n; ++i)

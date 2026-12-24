@@ -38,7 +38,6 @@ namespace peek
     PREF_EXPOSE(TrackHeaderPanel, loudnessTargetLufs, float TrackHeaderPanel::*)
     PREF_EXPOSE(TrackHeaderPanel, headerViews,        std::vector<std::unique_ptr<TrackHeaderView>> TrackHeaderPanel::*)
     PREF_EXPOSE(TrackHeaderView,  panSlider,          juce::Slider TrackHeaderView::*)
-    PREF_EXPOSE(PianoRollEditor,  pagingEnabled,      bool PianoRollEditor::*)
 
     // 自動保存のタイマー (型の名前も非公開なので、juce::Timer として受け取る)
     struct AutoSaveTag { friend juce::Timer* timerOf(AutoSaveTag, MainComponent&); };
@@ -249,7 +248,7 @@ private:
             { u8"停止時に再生開始位置へ戻る", "song.returnToStartOnStop", nullptr, [](App& a, bool on) { return returnsToStart(a) != on; } },
             { u8"Cmd+スクロール拡大の起点", "song.zoomToMousePosition", nullptr, [](App& a, bool on) { return timelineCopy(a).zoomToMousePosition != on; } },
             { u8"クロスフェードをゼロクロス点", "song.zeroCrossingFade", nullptr, [](App& a, bool on) { return timelineCopy(a).zeroCrossingFade == on; } },
-            { u8"MIDI 編集の再生バー", "app.midiPagingEnabled", nullptr, [this](App&, bool on) { return pianoRoll() != nullptr && PREF_GET(*pianoRoll(), PianoRollEditor, pagingEnabled) != on; } },
+            { u8"MIDI 編集の再生バー", "app.midiPagingEnabled", nullptr, [this](App&, bool on) { return pianoRoll() != nullptr && pianoRoll()->getToolbar().follow.getToggleState() != on; } },
             { u8"ボタンの上にマウスを乗せたとき", "app.showTooltips", nullptr, [](App& a, bool on) { return (PREF_GET(a.mc, MainComponent, tooltipWindow) == nullptr) == on; } },
             { u8"波形の下側の角をドラッグ", "app.enableTimeStretch", nullptr, [](App& a, bool on) { return a.timeline().getScene().timeStretch == on; } },
             { u8"フォルダトラックを追加できる", "app.enableFolderTracks", nullptr, [](App& a, bool on) { return a.headers().folderTracksEnabled() == on; } },

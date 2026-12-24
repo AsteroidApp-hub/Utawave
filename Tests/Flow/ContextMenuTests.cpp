@@ -22,8 +22,6 @@ namespace peek
     struct Class##name##Tag { using type = __VA_ARGS__; friend type access(Class##name##Tag); }; \
     template struct Expose<Class##name##Tag, &Class::name>;
     MENU_EXPOSE(InsertRack, fxChips, juce::OwnedArray<juce::TextButton> InsertRack::*)
-    MENU_EXPOSE(PianoRollEditor, timeToX, int (PianoRollEditor::*)(double) const)
-    MENU_EXPOSE(PianoRollEditor, pitchToY, int (PianoRollEditor::*)(int) const)
     MENU_EXPOSE(TransportBar, snapBtn, juce::TextButton TransportBar::*)
     MENU_EXPOSE(TransportBar, countInBtn, juce::TextButton TransportBar::*)
     MENU_EXPOSE(TransportBar, preRollBtn, juce::TextButton TransportBar::*)
@@ -605,7 +603,7 @@ private:
     }
     juce::Point<int> noteAt(PianoRollEditor& roll)   // 最初の音の真ん中
     {
-        return { MENU_GET(roll, PianoRollEditor, timeToX)(noteOnTime(midi(0)) + 0.2), MENU_GET(roll, PianoRollEditor, pitchToY)(60) + 3 };
+        return { roll.getScene().layout.xOf(noteOnTime(midi(0)) + 0.2), roll.getScene().layout.yOf(60) + 3 };
     }
 
     // ── ルーラー ──

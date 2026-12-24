@@ -338,11 +338,11 @@ struct KeyboardFlow : FlowTest
         strike({ 60 }); expectEquals((int) notesOf(*c).size(), 0);
 
         beginTest("step input: each key goes one step further, keys together make a chord");
-        ed->setStepModeForTests(true);
+        ed->getToolbar().step.setToggleState(true, juce::sendNotificationSync);
         waitFor([&] { return FLOW_GET(a.mc, stepInputWanted).load(); });   // 1 秒に 20 回の処理が「渡してよい」に切り替える
         const double step = 0.5;                    // 1/4 音符・120 BPM
         ed->setTiming(a.settings());
-        const double startStep = ed->getStepPosForTests();
+        const double startStep = ed->getScene().step.position();
         strike({ 60 }); strike({ 62, 65, 69 }); strike({ 64 });
         auto n = notesOf(*c);
         std::sort(n.begin(), n.end(), [](auto& x, auto& y) { return x.on != y.on ? x.on < y.on : x.pitch < y.pitch; });
@@ -354,7 +354,7 @@ struct KeyboardFlow : FlowTest
             expect(len > 0.05 && len <= step + 1.0e-6, "one step long: " + juce::String(len, 3));
             expectWithinAbsoluteError(n[1].on - n[0].on, len, 0.001); expectEquals(n[1].on, n[3].on, "the chord starts together");
             expectWithinAbsoluteError(n[4].on - n[1].on, len, 0.001);
-            expectWithinAbsoluteError(ed->getStepPosForTests() - startStep, 3.0 * len, 0.001);
+            expectWithinAbsoluteError(ed->getScene().step.position() - startStep, 3.0 * len, 0.001);
         }
 
         beginTest("step input: the clip grows by whole bars when it is full");

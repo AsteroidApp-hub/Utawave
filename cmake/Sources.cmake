@@ -34,9 +34,13 @@ set(UTAWAVE_CORE_SOURCES
     Source/Edit/ClipCommands.cpp
     Source/Edit/ClipEditor.cpp
     Source/Edit/ClipSelection.cpp
+    Source/Edit/ControlEvents.cpp
     Source/Edit/FadeCommands.cpp
     Source/Edit/MidiClipCommands.cpp
+    Source/Edit/MidiGrid.cpp
+    Source/Edit/NoteEditor.cpp
     Source/Edit/RangeSelection.cpp
+    Source/Edit/StepInput.cpp
     Source/Edit/TakeCommands.cpp
     Source/Export/ExportEngine.cpp
     Source/Export/Mp3EncoderWriter.cpp
@@ -68,10 +72,14 @@ set(UTAWAVE_CORE_SOURCES
     Source/UI/EffectEditor.cpp
     Source/UI/EffectGraph.cpp
     Source/UI/PianoRollEditor.cpp
-    Source/UI/PianoRollEditor_Draw.cpp
-    Source/UI/PianoRollEditor_Edit.cpp
-    Source/UI/PianoRollEditor_Lane.cpp
-    Source/UI/PianoRollEditor_Mouse.cpp
+    Source/UI/PianoRollEditor_Input.cpp
+    Source/UI/PianoRollGestures_Lane.cpp
+    Source/UI/PianoRollGestures_Notes.cpp
+    Source/UI/PianoRollGestures_View.cpp
+    Source/UI/PianoRollLayout.cpp
+    Source/UI/PianoRollPainter.cpp
+    Source/UI/PianoRollScene.cpp
+    Source/UI/PianoRollToolbar.cpp
     Source/VST/PluginChain.cpp
     Source/VST/PluginManager.cpp
     Source/VST/PluginScannerProcess.cpp

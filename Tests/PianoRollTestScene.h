@@ -10,42 +10,6 @@
 #include "../Source/UI/PianoRollEditor.h"
 #include "../Source/Tracks/MidiClip.h"
 
-// 画面上の位置を知るための窓口 (本体側にテスト用の口を足さない)。明示的インスタンス化ではアクセス指定が検査されない
-namespace pianoRollPeek
-{
-    template <typename Tag, typename Tag::type Member>
-    struct Expose { friend typename Tag::type access(Tag) { return Member; } };
-    struct PitchToY { using type = int (PianoRollEditor::*)(int) const;    friend type access(PitchToY); };
-    struct TimeToX  { using type = int (PianoRollEditor::*)(double) const; friend type access(TimeToX); };
-#define PIANO_ROLL_PEEK(name, ...) \
-    struct name##Tag { using type = __VA_ARGS__; friend type access(name##Tag); }; \
-    template struct Expose<name##Tag, &PianoRollEditor::name>;
-    PIANO_ROLL_PEEK(scrollX,         int PianoRollEditor::*)
-    PIANO_ROLL_PEEK(scrollY,         int PianoRollEditor::*)
-    PIANO_ROLL_PEEK(pitchHeight,     int PianoRollEditor::*)
-    PIANO_ROLL_PEEK(velocityH,       int PianoRollEditor::*)
-    PIANO_ROLL_PEEK(pixelsPerSec,    double PianoRollEditor::*)
-    PIANO_ROLL_PEEK(ctrlReadout,     juce::String PianoRollEditor::*)
-    PIANO_ROLL_PEEK(followSuspended, bool PianoRollEditor::*)
-    PIANO_ROLL_PEEK(playheadSec,     double PianoRollEditor::*)
-    PIANO_ROLL_PEEK(selected,        std::set<int> PianoRollEditor::*)
-    PIANO_ROLL_PEEK(rubberBand,      juce::Rectangle<int> PianoRollEditor::*)
-    PIANO_ROLL_PEEK(ctrlValueEditor, std::unique_ptr<juce::TextEditor> PianoRollEditor::*)
-    PIANO_ROLL_PEEK(followBtn,       juce::DrawableButton PianoRollEditor::*)
-    PIANO_ROLL_PEEK(stepBtn,         juce::DrawableButton PianoRollEditor::*)
-    PIANO_ROLL_PEEK(snapBox,         juce::ComboBox PianoRollEditor::*)
-    PIANO_ROLL_PEEK(stepLenBox,      juce::ComboBox PianoRollEditor::*)
-    PIANO_ROLL_PEEK(hScrollBar,      juce::ScrollBar PianoRollEditor::*)
-    PIANO_ROLL_PEEK(maxScrollX,      int (PianoRollEditor::*)() const)
-    struct YToPitch { using type = int (PianoRollEditor::*)(int) const;    friend type access(YToPitch); };
-    template struct Expose<PitchToY, &PianoRollEditor::pitchToY>;
-    template struct Expose<TimeToX,  &PianoRollEditor::timeToX>;
-    template struct Expose<YToPitch, &PianoRollEditor::yToPitch>;
-}
-
-// 非公開のメンバーを読む: ROLL_GET(editor, scrollX)
-#define ROLL_GET(ed, name) ((ed).*access(pianoRollPeek::name##Tag {}))
-
 namespace
 {
 
@@ -62,6 +26,20 @@ using RollNotes = std::vector<RollNote>;
 
 constexpr int kShift = juce::ModifierKeys::shiftModifier, kCmd = juce::ModifierKeys::commandModifier, kAlt = juce::ModifierKeys::altModifier;
 
+inline int  selectedCount(PianoRollEditor& ed)  { return (int) ed.getNotes().selected.size(); }
+inline int  furthestScroll(PianoRollEditor& ed) { return ed.getScene().layout.maxScrollX(ed.getScene().contentSecs()); }
+inline void setStepInput(PianoRollEditor& ed, bool on)
+{
+    ed.setMidiInputAvailable(true);   // ボタンは MIDI キーボードをつないでいる間だけ使える
+    ed.getToolbar().step.setToggleState(on, juce::sendNotificationSync);
+}
+template <typename Kind> Kind* childOf(juce::Component& parent)
+{
+    for (auto* c : parent.getChildren()) if (auto* found = dynamic_cast<Kind*>(c)) return found;
+    return nullptr;
+}
+inline juce::TextEditor* valueBox(PianoRollEditor& ed) { return childOf<juce::TextEditor>(ed); }   // 値を数字で入れる欄
+
 struct Scene
 {
     MidiClip          clip;
@@ -72,9 +50,9 @@ struct Scene
     {
         ed = std::make_unique<PianoRollEditor>(clip, 120.0);
         ed->setSize(1400, 560);
-        ed->setUndoManager(&um);
+        ed->getNotes().setUndoManager(&um);
         juce::Component::SafePointer<PianoRollEditor> safe(ed.get());
-        ed->setExternalReloadCallback([safe] (MidiClip*) { if (auto* p = safe.getComponent()) p->reloadNotesFromClip(); });
+        ed->getNotes().onReload = [safe] (MidiClip*) { if (auto* p = safe.getComponent()) p->reloadNotesFromClip(); };
     }
     void put(int pitch, double on, double off, int vel)
     {
@@ -113,9 +91,9 @@ struct Scene
         juce::MessageManager::callAsync([&done] { done = true; });
         for (int i = 0; i < 200 && ! done; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(1);
     }
-    int   y(int pitch)  const { return (ed.get()->*access(pianoRollPeek::PitchToY{}))(pitch) + 6; }
-    int   x(double sec) const { return (ed.get()->*access(pianoRollPeek::TimeToX{}))(sec); }
-    int   pitchAt(int yy) const { return (ed.get()->*access(pianoRollPeek::YToPitch{}))(yy); }
+    int   y(int pitch)  const { return ed->getScene().layout.yOf(pitch) + 6; }
+    int   x(double sec) const { return ed->getScene().layout.xOf(sec); }
+    int   pitchAt(int yy) const { return ed->getScene().layout.pitchAt(yy); }
     juce::MouseEvent ev(juce::Point<int> p, int mods, int button = juce::ModifierKeys::leftButtonModifier)
     {
         return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(), juce::ModifierKeys(button | mods),

@@ -8,10 +8,10 @@
 //   ・素のドラッグ = 範囲選択 (値は書かない・誤クリック防止)
 //   ・Cmd+ドラッグ = 描画 / ペンツール (D) 中は Cmd 不要で素のドラッグでも描画
 //   ・描いた値は mouseUp で MidiClip のシーケンスへ書き戻される (ピッチベンド等)
-// レーン切替 / ペン切替はテスト用シーム (sendNotificationSync) で本物のコンボ/ボタン経路を通す。
 // expect メッセージは ASCII。
 
 #include <JuceHeader.h>
+#include "PianoRollTestScene.h"
 #include <map>
 #include "../Source/UI/PianoRollEditor.h"
 #include "../Source/Tracks/MidiClip.h"
@@ -87,7 +87,7 @@ public:
         MidiClip clip(0.0, 8.0);
         PianoRollEditor ed(clip, 120.0);
         ed.setSize(900, 520);
-        ed.setCtrlLaneForTests(1);   // ピッチベンド (CtrlLane::PitchBend)
+        ed.showLane((ControlKind) 1);   // ピッチベンド (ControlKind::PitchBend)
 
         // レーン内の点 (velocityH 既定 80 → レーン上端 440。境界 ±4px を避けて中程)
         const juce::Point<float> inLane { 400.0f, 480.0f };
@@ -117,8 +117,8 @@ public:
             clip.getSequence().clear();
             ed.reloadNotesFromClip();
 
-            ed.setPenModeForTests(true);
-            expect(ed.getPenModeForTests(), "pen toggle reaches penMode via button path");
+            ed.getToolbar().pen.setToggleState(true, juce::sendNotificationSync);
+            expect(ed.getToolbar().pen.getToggleState(), "the pen button is on");
 
             auto ev = makeMouse(ed, inLane, plain);
             ed.mouseDown(ev);
@@ -138,7 +138,7 @@ public:
             ed.mouseDrag(drag);
             ed.mouseUp(drag);
             expect(countPitchWheelEvents(clip) == 0, "pen ON + Shift: selects instead of drawing");
-            expect(ed.hasCtrlSelectionForTests(), "pen ON + Shift: range selection active");
+            expect(ed.getScene().laneRange.active, "pen ON + Shift: range selection active");
         }
 
         // (5) 既存イベント点の掴み調整: 素のクリックで点を掴み、ドラッグで値/時刻を動かせる
@@ -146,7 +146,7 @@ public:
             MidiClip clip(0.0, 8.0);
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
-            ed.setCtrlLaneForTests(1);   // ピッチベンド
+            ed.showLane((ControlKind) 1);   // ピッチベンド
             // GRID Off にして描画位置をピクセルどおりにする (Shift+0)
             ed.keyPressed(juce::KeyPress('0',
                 juce::ModifierKeys(juce::ModifierKeys::shiftModifier), 0));
@@ -175,7 +175,7 @@ public:
             {
                 auto down = makeMouse(ed, at, plain);
                 ed.mouseDown(down);
-                expect(!ed.hasCtrlSelectionForTests(),
+                expect(!ed.getScene().laneRange.active,
                        "grabbing a point does not start range selection");
                 auto drag = makeMouse(ed, { 450.0f, 470.0f }, plain);
                 ed.mouseDrag(drag);
@@ -202,14 +202,14 @@ public:
             MidiClip clip(0.0, 8.0);
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
-            ed.setStepModeForTests(true);
+            setStepInput(ed, true);
             expect(ed.isStepInputActive(), "step mode toggles via button path");
-            expect(ed.getStepPosForTests() == 0.0, "cursor starts at clip head");
+            expect(ed.getScene().step.position() == 0.0, "cursor starts at clip head");
             const auto plain = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier);
             auto ev = makeMouse(ed, { 400.0f, 300.0f }, plain);   // 空きグリッド域
             ed.mouseDown(ev);
             ed.mouseUp(ev);
-            const double p = ed.getStepPosForTests();
+            const double p = ed.getScene().step.position();
             expect(p > 0.0, "grid-area click moves the step cursor");
             // 既定 GRID 1/16 @120bpm = 0.125s 倍数へスナップされている
             const double rem = std::abs(p / 0.125 - std::round(p / 0.125));
@@ -222,7 +222,7 @@ public:
             MidiClip clip(0.0, 2.0);              // 1 小節 @120bpm
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
-            ed.setStepModeForTests(true);
+            setStepInput(ed, true);
             const int n = 24;                     // 既定 1/16 = 0.125s → 3.0s ぶん
             for (int i = 0; i < n; ++i)
             {
@@ -260,7 +260,7 @@ public:
             {
                 PianoRollEditor ed(snapClip, 120.0);
                 ed.setSize(900, 520);
-                ed.setCtrlLaneForTests(1);
+                ed.showLane((ControlKind) 1);
                 auto ev = makeMouse(ed, at, cmdOnly);
                 ed.mouseDown(ev);
                 ed.mouseUp(ev);
@@ -272,7 +272,7 @@ public:
             {
                 PianoRollEditor ed(freeClip, 120.0);
                 ed.setSize(900, 520);
-                ed.setCtrlLaneForTests(1);
+                ed.showLane((ControlKind) 1);
                 auto ev = makeMouse(ed, at, cmdAlt);
                 ed.mouseDown(ev);
                 ed.mouseUp(ev);
@@ -294,7 +294,7 @@ public:
             {
                 PianoRollEditor ed(c, 120.0);
                 ed.setSize(900, 520);
-                ed.setCtrlLaneForTests(1);
+                ed.showLane((ControlKind) 1);
                 auto at = [&](int i)
                 {
                     const float f = (float) i / (float) steps;
@@ -395,7 +395,7 @@ public:
             for (int y = 60; y < 420; y += 4)
             {
                 ed.mouseDown(makeMouse(ed, { x, (float) y }, plain));
-                const int n = ed.getSelectedCountForTests();
+                const int n = selectedCount(ed);
                 ed.mouseUp(makeMouse(ed, { x, (float) y }, plain));
                 if (n == 1) return (float) y;
             }
@@ -445,7 +445,7 @@ public:
             ed.mouseDown(makeMouse(ed, { 48.0f + 2.3f * 200.0f, y }, shift));
             ed.mouseDrag(makeMouse(ed, { 48.0f + 2.8f * 200.0f, y + 5.0f }, shift));
             ed.mouseUp(makeMouse(ed, { 48.0f + 2.8f * 200.0f, y + 5.0f }, shift));
-            expectEquals(ed.getSelectedCountForTests(), 2, "Shift-drag keeps the notes already selected");
+            expectEquals(selectedCount(ed), 2, "Shift-drag keeps the notes already selected");
         }
         {
             MidiClip clip(0.0, 8.0);
@@ -480,19 +480,19 @@ public:
             for (int y = 60; y < 400 && ! grabbed; y += 4)
             {
                 ed.mouseDown(makeMouse(ed, { 200.0f, (float) y }, plain));
-                if (ed.getSelectedCountForTests() == 1) grabbed = true;
+                if (selectedCount(ed) == 1) grabbed = true;
                 else ed.mouseUp(makeMouse(ed, { 200.0f, (float) y }, plain));
                 if (grabbed)
                 {
                     ed.keyPressed(cmdA);
-                    expectEquals(ed.getSelectedCountForTests(), 1, "Cmd+A is ignored while dragging");
+                    expectEquals(selectedCount(ed), 1, "Cmd+A is ignored while dragging");
                     ed.mouseDrag(makeMouse(ed, { 260.0f, (float) y }, plain));
                     ed.mouseUp(makeMouse(ed, { 260.0f, (float) y }, plain));
                 }
             }
             expect(grabbed, "a note can be grabbed");
             ed.keyPressed(cmdA);
-            expectEquals(ed.getSelectedCountForTests(), 2, "Cmd+A works again after the drag");
+            expectEquals(selectedCount(ed), 2, "Cmd+A works again after the drag");
             bool otherKept = false;
             for (const auto& n : readNotes(clip))
                 if (n.pitch == 72 && std::abs(n.start - 5.0) < 1e-6) otherKept = true;
@@ -506,13 +506,13 @@ public:
             putNote(clip, 64, 0.5, 1.0);
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
-            ed.setStepModeForTests(true);
+            setStepInput(ed, true);
             bool grabbed = false;
             for (int y = 60; y < 400 && ! grabbed; y += 4)
             {
                 ed.keyPressed(cmdA);
                 ed.mouseDown(makeMouse(ed, { 200.0f, (float) y }, plain));
-                if (ed.getSelectedCountForTests() == 2) grabbed = true;
+                if (selectedCount(ed) == 2) grabbed = true;
                 else { ed.mouseUp(makeMouse(ed, { 200.0f, (float) y }, plain)); continue; }
                 ed.handleStepInputMidi(67, 0.8f, true);   // 選択が新しいノート 1 つに変わる
                 ed.mouseDrag(makeMouse(ed, { 300.0f, (float) y - 40.0f }, plain));
@@ -569,7 +569,7 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             auto ns = readNotes(clip);
             expect((int) ns.size() == 4, "duplicate doubles the note count");
             bool foundShifted = false;
@@ -612,7 +612,7 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             auto ns = readNotes(clip);
             std::sort(ns.begin(), ns.end(),
                       [](const FoundNote& a, const FoundNote& b) { return a.start < b.start; });
@@ -633,7 +633,7 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             auto ns = readNotes(clip);
             std::sort(ns.begin(), ns.end(),
                       [](const FoundNote& a, const FoundNote& b) { return a.start < b.start; });
@@ -654,7 +654,7 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             std::vector<juce::MidiMessage> playable;
             clip.appendPlayableEvents(playable, 0.0);
             int ons = 0, oldOnes = 0;
@@ -674,12 +674,12 @@ public:
             clip.getSequence().addEvent(pb);
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
-            ed.setCtrlLaneForTests(1);
+            ed.showLane((ControlKind) 1);
             const auto left = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier);
             auto a = makeMouse(ed, { 60.0f, 470.0f }, left);
             auto b = makeMouse(ed, { 880.0f, 470.0f }, left);
             ed.mouseDown(a); ed.mouseDrag(b); ed.mouseUp(b);
-            expect(ed.hasCtrlSelectionForTests(), "lane range selected");
+            expect(ed.getScene().laneRange.active, "lane range selected");
             ed.keyPressed(cmdA);
             ed.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
             expectEquals((int) readNotes(clip).size(), 0, "the notes are deleted");
@@ -697,7 +697,7 @@ public:
             ed.setTiming(threeFour);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             expect(std::abs(clip.getDuration() - 3.0) < 1e-9,
                    "clip auto-extends to the timeline's bar boundary (3/4: 1.5 -> 3.0)");
         }
@@ -709,10 +709,10 @@ public:
             putNote(clip, 65, 1.0, 0.75);     // 複製 [1.75, 2.5]
             putNote(clip, 67, 1.6, 0.2);      // 複製 [2.35, 2.55] (span は 1.0..1.8 → GRID 無しで 0.8)
             PianoRollEditor ed(clip, 120.0);
-            ed.nextClipStartAbs = [] { return 2.25; };
+            ed.getNotes().nextClipStart = [] { return 2.25; };
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             expect(std::abs(clip.getDuration() - 2.25) < 1e-9, "extension stops at the next clip's start");
             auto ns = readNotes(clip);
             bool allInside = true;
@@ -728,14 +728,14 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             juce::UndoManager um;
-            ed.setUndoManager(&um);
+            ed.getNotes().setUndoManager(&um);
             juce::Component::SafePointer<PianoRollEditor> safeEd(&ed);
-            ed.setExternalReloadCallback([safeEd](MidiClip*)
+            ed.getNotes().onReload = [safeEd](MidiClip*)
             {
                 if (auto* p = safeEd.getComponent()) p->reloadNotesFromClip();
-            });
+            };
             ed.keyPressed(cmdA);
-            ed.duplicateSelected();
+            ed.getNotes().duplicate();
             // callAsync のコミットを発火させる (実アプリのメッセージループ相当)
             juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
             auto ns = readNotes(clip);
@@ -744,7 +744,7 @@ public:
             expect((int) ns.size() == 2, "async commit keeps both notes");
             if (ns.size() == 2)
                 expect(std::abs(ns[1].dur - 0.75) < 1e-6, "async commit keeps copy duration");
-            expect(ed.getSelectedCountForTests() > 0, "selection survives async commit");
+            expect(selectedCount(ed) > 0, "selection survives async commit");
             // Undo でノートもクリップ延長も元へ戻る
             um.undo();
             expect((int) readNotes(clip).size() == 1, "undo removes the duplicate");
@@ -763,18 +763,18 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             juce::UndoManager um;
-            ed.setUndoManager(&um);
+            ed.getNotes().setUndoManager(&um);
             juce::Component::SafePointer<PianoRollEditor> safeEd(&ed);
-            ed.setExternalReloadCallback([safeEd](MidiClip*)
+            ed.getNotes().onReload = [safeEd](MidiClip*)
             {
                 if (auto* p = safeEd.getComponent()) p->reloadNotesFromClip();
-            });
+            };
             ed.keyPressed(cmdA);
             const auto shiftUp = juce::KeyPress(juce::KeyPress::upKey,
                                                 juce::ModifierKeys(juce::ModifierKeys::shiftModifier), 0);
             ed.keyPressed(shiftUp);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
-            expect(ed.getSelectedCountForTests() > 0, "selection survives commit after nudge");
+            expect(selectedCount(ed) > 0, "selection survives commit after nudge");
             ed.keyPressed(shiftUp);   // 2 オクターブ目 (選択が残っていれば効く)
             juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
             auto ns = readNotes(clip);
@@ -789,7 +789,7 @@ public:
             PianoRollEditor ed(clip, 120.0);   // 既定 GRID 1/16 = 0.125s
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.quantizeNoteEnds();
+            ed.getNotes().quantizeEnds();
             auto ns = readNotes(clip);
             expect((int) ns.size() == 1 && std::abs(ns[0].dur - 0.125) < 1e-6,
                    "note end snapped to grid (0.13 -> 0.125)");
@@ -803,7 +803,7 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             ed.keyPressed(cmdA);
-            ed.equalizeLengths();
+            ed.getNotes().equalizeLengths();
             auto ns = readNotes(clip);
             bool allHalf = !ns.empty();
             for (const auto& n : ns) allHalf = allHalf && std::abs(n.dur - 0.5) < 1e-6;
@@ -821,7 +821,7 @@ public:
             putNote(clip, 60, 0.5, 1.0);   // 元の全域 = [0, 1.5]
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
-            ed.resolveOverlaps();          // 無選択 = 全ノート対象
+            ed.getNotes().resolveOverlaps();          // 無選択 = 全ノート対象
             auto ns = readNotes(clip);
             std::sort(ns.begin(), ns.end(),
                       [](const FoundNote& a, const FoundNote& b) { return a.start < b.start; });

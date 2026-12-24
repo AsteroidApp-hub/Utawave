@@ -8,7 +8,7 @@
 //   ・UTAWAVE_ROLL_TRACE=ファイル で書き出し、作り直しの前後で比べる。種: UTAWAVE_ROLL_SEEDS=開始,個数
 
 #include <JuceHeader.h>
-#include "PianoRollScene.h"
+#include "PianoRollTestScene.h"
 #include "PictureHash.h"
 
 namespace
@@ -121,9 +121,9 @@ private:
             {
                 const int which = r.nextInt(6);
                 what << " tool " << which;
-                if (which == 0)      s.ed->setPenModeForTests(r.nextBool());
-                else if (which == 1) s.ed->setCtrlLaneForTests(r.nextInt(6));
-                else if (which == 2) s.ed->setStepModeForTests(r.nextBool());
+                if (which == 0)      s.ed->getToolbar().pen.setToggleState(r.nextBool(), juce::sendNotificationSync);
+                else if (which == 1) s.ed->showLane((ControlKind) (r.nextInt(6)));
+                else if (which == 2) setStepInput(*s.ed, r.nextBool());
                 else if (which == 3) s.ed->setPlayheadPosition(4.0 + r.nextDouble() * 6.0);
                 else if (which == 4) c.setSize(500 + r.nextInt(900), 300 + r.nextInt(300));
                 else                 { const int note = 50 + r.nextInt(30); s.ed->handleStepInputMidi(note, 0.7f, true); s.ed->handleStepInputMidi(note, 0.0f, false); }
@@ -132,9 +132,9 @@ private:
             {
                 const int which = r.nextInt(4);
                 what << " command " << which;
-                if (which == 0)      s.ed->quantizeNoteEnds();
-                else if (which == 1) s.ed->equalizeLengths();
-                else if (which == 2) s.ed->resolveOverlaps();
+                if (which == 0)      s.ed->getNotes().quantizeEnds();
+                else if (which == 1) s.ed->getNotes().equalizeLengths();
+                else if (which == 2) s.ed->getNotes().resolveOverlaps();
                 else                 { if (s.um.canUndo()) s.um.undo(); }
             }
             else { const int k = codes[r.nextInt((int) std::size(codes))]; what << " key " << k; s.key(k, mod); }

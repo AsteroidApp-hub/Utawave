@@ -58,12 +58,13 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
     auto& editor = *window->getEditor();
 
     // 編集と Undo (メイン画面と同じ履歴に積む)
-    editor.onChanged = [this] { midiNotesEdited(); };
-    editor.setUndoManager(&undoManager);
-    editor.setExternalReloadCallback([this](MidiClip* changed) { reloadPianoRollFor(changed); midiNotesEdited(); });
-    editor.externalUndoAllowed = [this] { return !isRecording && !juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown(); };
-    editor.setExternalUndoRedoCallback([this] { timelineView.clearSelectionsAfterExternalEdit(); });   // 消えたクリップを選んだままにしない
-    editor.nextClipStartAbs = [this, clip] { return nextMidiClipStart(clip); };
+    auto& notes = editor.getNotes();
+    notes.setUndoManager(&undoManager);
+    notes.onStored      = [this] { midiNotesEdited(); };
+    notes.onReload      = [this](MidiClip* changed) { reloadPianoRollFor(changed); midiNotesEdited(); };
+    notes.nextClipStart = [this, clip] { return nextMidiClipStart(clip); };
+    editor.undoAllowed  = [this] { return !isRecording && !juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown(); };
+    editor.onUndoRedo   = [this] { timelineView.clearSelectionsAfterExternalEdit(); };   // 消えたクリップを選んだままにしない
 
     // 再生と位置
     editor.setTiming(appSettings);

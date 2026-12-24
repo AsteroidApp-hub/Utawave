@@ -10,7 +10,7 @@
 // expect は ASCII。
 
 #include <JuceHeader.h>
-#include "PianoRollScene.h"
+#include "PianoRollTestScene.h"
 
 namespace
 {
@@ -76,7 +76,7 @@ public:
             expectEquals((int) n.size(), 6, at + "notes stay");
             for (auto& x : n) expect(offBeat(x.on) < 1.0e-5, at + "quantized to the beat " + describe({ x }));
 
-            s.ed->quantizeNoteEnds();
+            s.ed->getNotes().quantizeEnds();
             s.settle();
             for (auto& x : s.notes()) expect(offBeat(x.off) < 1.0e-5 && x.len() > 0.02, at + "ends on the beat " + describe({ x }));
 
@@ -93,14 +93,14 @@ public:
             // ステップ入力: 1 音ごとに 1 拍進み、戻ると同じ所に戻る
             s.ed->setPlayheadPosition(1.0);
             s.ed->setMidiInputAvailable(true);
-            s.ed->setStepModeForTests(true);
-            const double from = s.ed->getStepPosForTests();
+            setStepInput(*s.ed, true);
+            const double from = s.ed->getScene().step.position();
             for (int i = 0; i < 4; ++i) s.key(juce::KeyPress::rightKey);
-            const double to = s.ed->getStepPosForTests();
+            const double to = s.ed->getScene().step.position();
             const double moved = t.beatsAtTime(clipAt + to) - t.beatsAtTime(clipAt + from);
             expectWithinAbsoluteError(moved, 2.0, 1.0e-5, at + "four eighths are two beats");
             for (int i = 0; i < 4; ++i) s.key(juce::KeyPress::leftKey);
-            expectWithinAbsoluteError(s.ed->getStepPosForTests(), from, 1.0e-6, at + "and back");
+            expectWithinAbsoluteError(s.ed->getScene().step.position(), from, 1.0e-6, at + "and back");
         }
     }
 
@@ -180,7 +180,7 @@ public:
             for (size_t i = 0; i < chosen.size(); ++i) s.click(s.middle(chosen[i]), i > 0 ? kShift : 0);
             s.settle();
             expect(s.notes() == before, what + ": selecting changes nothing");
-            expectEquals(s.ed->getSelectedCountForTests(), (int) chosen.size(), what + ": selected");
+            expectEquals(selectedCount(*s.ed), (int) chosen.size(), what + ": selected");
             std::set<int> touched;
             for (auto& n : chosen) touched.insert(n.pitch);
             const int steps = s.um.getUndoDescriptions().size();
@@ -229,7 +229,7 @@ public:
                         }
                     break;
                 case 5:                                                    // 終わりをグリッドへ
-                    s.ed->quantizeNoteEnds();
+                    s.ed->getNotes().quantizeEnds();
                     if (u > 0.0)
                         for (auto& n : want)
                         {
@@ -280,11 +280,11 @@ public:
                     }
                     break;
                 }
-                case 9: s.ed->equalizeLengths();                           // 長さを揃える (最も早い音の長さに。同時に始まる音はどちらが基準でもよい)
+                case 9: s.ed->getNotes().equalizeLengths();                           // 長さを揃える (最も早い音の長さに。同時に始まる音はどちらが基準でもよい)
                     if (chosen.size() > 1 && std::abs(chosen[0].on - chosen[1].on) < 1.0e-7) exact = false;
                     for (auto& n : want) if (chosen.size() > 1) n.off = n.on + juce::jmax(0.01, juce::jmin(chosen[0].len(), durBefore - n.on));
                     break;
-                case 10: s.ed->resolveOverlaps(); break;                   // 高さが違う音どうしは変わらない
+                case 10: s.ed->getNotes().resolveOverlaps(); break;                   // 高さが違う音どうしは変わらない
                 default:                                                   // カットして貼り付け
                 {
                     const double at = rnd(0.0, 3.0);
