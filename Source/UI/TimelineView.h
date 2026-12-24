@@ -182,7 +182,6 @@ public:
     // トラックヘッダの選択ハイライトを timeline 選択に追従させるのに使う (昇順・重複なし)。
     std::vector<int> getInvolvedTrackIndices() const;
     bool hasSelectedMidiClip()   const { return selectedMidiClip != nullptr; }
-    bool hasClipboardClip()      const { return !clipboard.empty() || !midiClipboard.empty(); }
     // 別プロジェクトへ切り替える時に呼ぶ (旧プロジェクトのトラック/音声/ARA 状態を指すため)
     void clearClipboard() { clipboard.clear(); midiClipboard.clear(); clipboardRangeStart = -1.0; }
     void deleteSelectedClips();
@@ -219,8 +218,6 @@ public:
     // F = fade-in / fade-out のみ、X = crossfade のみ
     enum class FadeOpMode { FadesOnly, CrossfadeOnly };
     void applyCrossfadeToSelection(FadeOpMode mode = FadeOpMode::CrossfadeOnly);
-
-    double getPlayheadSecs() const { return playheadSecs; }
 
     void setMarkers(const std::vector<Marker>& m)
     {
@@ -688,7 +685,6 @@ private:
         return c != nullptr && (c == selectedMidiClip
             || std::any_of(extraMidiSelections.begin(), extraMidiSelections.end(), [c](auto& p) { return p.first == c; }));
     }
-    int selectedMidiClipCount() const { return (selectedMidiClip != nullptr ? 1 : 0) + (int) extraMidiSelections.size(); }
     void setMidiSelection(std::vector<std::pair<MidiClip*, Track*>> clips);   // 先頭が主の選択
     std::vector<std::pair<MidiClip*, Track*>> liveMidiSelection() const;
     std::vector<std::pair<Track*, std::vector<MidiClip*>>> selectedMidiByTrack() const;
@@ -779,7 +775,6 @@ private:
     // copySelectionRangeToRecLane / promoteTakeLane の共通実体。
     // track / srcLane と挿入範囲 [t1, t2] を受け取り Lane 0 へ採用する。
     bool promoteRangeToLane0(Track* track, Lane* srcLane, double t1, double t2);
-    void addToSelection(const ClipRef& ref);
     AudioClip*   crossfadeNeighbor { nullptr };
     CrossfadeRef selectedCrossfade;
     int          draggedGainPointIdx { -1 };  // GainPoint ドラッグ中のインデックス

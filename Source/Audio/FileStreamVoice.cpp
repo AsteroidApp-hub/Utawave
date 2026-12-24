@@ -38,7 +38,6 @@ FileStreamVoice::~FileStreamVoice()
 void FileStreamVoice::read(juce::AudioBuffer<float>& dest, int destOffset, int num, juce::int64 startSample)
 {
     if (num <= 0) return;
-    readCalls.fetch_add(1, std::memory_order_relaxed);
 
     // いま欲しい位置を producer へ通知 (先読みの追従先)。
     wantFrom.store(startSample, std::memory_order_release);

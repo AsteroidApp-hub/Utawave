@@ -131,7 +131,10 @@ public:
         s.tv.refresh();
 
         s.tv.copySelectedClips();
-        expect(! s.tv.hasClipboardClip(), "nothing visible to copy");
+        s.tv.setPlayheadPosition(20.0);
+        s.tv.pasteAtPlayhead();
+        expectEquals((int) (s.clips(0).size() + s.clips(1).size() + s.clips(2).size() + s.clips(3).size()), 2, "nothing visible to copy");
+        expectEquals(s.tm.getTrack(2)->getMidiClipCount(), 1);
         s.tv.deleteSelectionRange();
         expectEquals((int) s.clips(1).size(), 1, "hidden clip stays");
         expectEquals((int) s.clips(3).size(), 1, "clip in another track stays");

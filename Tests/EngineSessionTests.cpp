@@ -83,7 +83,7 @@ struct EngineSessionTests : public juce::UnitTest
         auto randomTrack = [&]() -> Track* { return s.tm->getTrack(r.nextInt(s.tm->getTrackCount())); };
         auto stopRecording = [&]
         {
-            e.setRecordingActive(false); e.clearRecordingTargets();
+            e.setRecordingActive(false); e.setRecordingTargets({});
             for (auto& t : takes) finished.push_back(std::move(t));
             takes.clear();
         };

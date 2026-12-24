@@ -504,7 +504,7 @@ private:
             expect(countIf(cut, gone, [](juce::Colour p) { return p.getBrightness() > 0.5f; }) == 0, "nothing left of the cut part");
             c->setDuration(30.0); s.shot(); c->setFileOffset(2.0); c->setStartPosition(0.2); same("left end cut");
             c->setFileOffset(0.0); c->setStartPosition(0.0); s.shot(); c->setGain(0.3f); same("quieter"); c->setGain(1.0f);
-            s.shot(); c->setColour(juce::Colours::orange); same("another colour"); c->resetColour();
+            s.shot(); c->setColour(juce::Colours::orange); same("another colour"); c->restoreColour(c->getColour(), false);
             s.shot(); s.tv.setBpm(100.0); same("another tempo"); s.tv.setBpm(120.0);
             s.shot(); juce::MouseWheelDetails w {}; w.deltaX = -0.3f; const auto at = s.event({ 500.0f, (float) s.row(0).getCentreY() }, 0);
             s.comp.mouseWheelMove(at, w); s.comp.mouseWheelMove(at, w); look(s, n + "while scrolling");

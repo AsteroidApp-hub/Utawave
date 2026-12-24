@@ -176,7 +176,7 @@ public:
         expect(approxEq(clip.getEnvelopeDBAt(3.0), -6.0, 1e-5), "single point (after) -> its value");
 
         // 2 点 {(0,-12),(2,0)} の中点 t=1 -> -6
-        clip.clearGainPoints();
+        clip.getGainPointsRW().clear();
         clip.getGainPointsRW().push_back({ 0.0, -12.0f });
         clip.getGainPointsRW().push_back({ 2.0,   0.0f });
         expect(approxEq(clip.getEnvelopeDBAt(1.0), -6.0, 1e-4), "2-point interp midpoint -6dB");
@@ -184,7 +184,7 @@ public:
         expect(approxEq(clip.getEnvelopeDBAt(5.0),   0.0, 1e-5), "after last -> last value");
 
         // 3 点 {(0,0),(1,-6),(3,-6)} の区間選択
-        clip.clearGainPoints();
+        clip.getGainPointsRW().clear();
         clip.getGainPointsRW().push_back({ 0.0,  0.0f });
         clip.getGainPointsRW().push_back({ 1.0, -6.0f });
         clip.getGainPointsRW().push_back({ 3.0, -6.0f });
@@ -193,7 +193,7 @@ public:
 
         // 同時刻の重複点でもクラッシュせず有限値を返す。t==front.time の早期 return 経路を通る
         // (内部の jmax(1e-6, b.time-a.time) ゼロ幅ガードは防御的で、通常クエリでは到達しない)。
-        clip.clearGainPoints();
+        clip.getGainPointsRW().clear();
         clip.getGainPointsRW().push_back({ 1.0, -6.0f });
         clip.getGainPointsRW().push_back({ 1.0,  0.0f });
         const double v = clip.getEnvelopeDBAt(1.0);

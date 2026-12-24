@@ -188,7 +188,6 @@ public:
     float getMetronomePan()    const        { return metronomePan.load(); }
     int  getMetronomeSound() const          { return metronomeSound.load(); }
     bool getMetronomeAccent() const         { return metronomeAccent.load(); }
-    float getMetronomeRateMul() const       { return metronomeRateMul.load(); }
     bool isCurrentlyPlaying() const { return playing.load(); }
     double getCurrentPositionSeconds() const { return currentPosition.load(); }
     double getSampleRate() const { return currentSampleRate; }
@@ -276,8 +275,6 @@ public:
         bool                                     stereo     { false };
     };
     void setRecordingTargets(std::vector<RecordingTarget> targets);
-
-    void clearRecordingTargets();
 
     // ディスクストリーミング ON/OFF (既定 ON)。OFF で再生時の音声読み込みを従来の同期読みに戻す
     // (切り分け/万一の不具合時のロールバック)。実行時に変えても renderClip が次ブロックから従う

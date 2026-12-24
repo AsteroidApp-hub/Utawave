@@ -198,12 +198,6 @@ Track* TrackManager::addFolderTrack(int insertAfter)
     return ptr;
 }
 
-bool TrackManager::hasFolderTrack() const
-{
-    for (auto& t : tracks) if (t->isFolderTrack()) return true;
-    return false;
-}
-
 Track* TrackManager::addAppCaptureTrack(int insertAfter)
 {
     // "App N" 採番 (addFolderTrack の "Folder N" と同じ方式)

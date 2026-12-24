@@ -75,22 +75,6 @@ struct Biquad
         normalise(b0n, b1n, b2n, a0, a1n, a2n);
     }
 
-    void setLowShelf(double sr, double freq, double gainDb, double S) noexcept
-    {
-        const double A  = std::pow(10.0, gainDb / 40.0);
-        const double w0 = 2.0 * 3.14159265358979323846 * clampFreq(freq, sr) / sr;
-        const double cs = std::cos(w0), sn = std::sin(w0);
-        const double beta = std::sqrt(A) / (S > 0.01 ? S : 0.01);
-        const double am1 = A - 1.0, ap1 = A + 1.0;
-        const double b0n = A * (ap1 - am1 * cs + beta * sn);
-        const double b1n = 2.0 * A * (am1 - ap1 * cs);
-        const double b2n = A * (ap1 - am1 * cs - beta * sn);
-        const double a0  = ap1 + am1 * cs + beta * sn;
-        const double a1n = -2.0 * (am1 + ap1 * cs);
-        const double a2n = ap1 + am1 * cs - beta * sn;
-        normalise(b0n, b1n, b2n, a0, a1n, a2n);
-    }
-
     void setHighShelf(double sr, double freq, double gainDb, double S) noexcept
     {
         const double A  = std::pow(10.0, gainDb / 40.0);

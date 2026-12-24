@@ -80,8 +80,6 @@ public:
     void getCommandInfo(juce::CommandID commandID, juce::ApplicationCommandInfo& info) override;
     bool perform(const InvocationInfo& info) override;
 
-    juce::ApplicationCommandManager& getCommandManager() { return commandManager; }
-
     // 起動画面から呼ぶ：新規プロジェクトを生成し、現在のセッションを置き換える
     bool createNewProject(const juce::File& projectFile, double sampleRate, int bitDepth);
     // 起動画面から呼ぶ：既存プロジェクトを読み込み、現在のセッションを置き換える

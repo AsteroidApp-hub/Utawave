@@ -1035,8 +1035,8 @@ public:
         expect(chain.getMissingPlugin(1) == nullptr && chain.getMissingPlugin(2) != nullptr, "moves with swap");
         chain.insertPluginAt(2, BuiltInFactory::create("utawave.comp"));
         expect(chain.getMissingPlugin(2) == nullptr, "inserting a plugin replaces the placeholder");
-        chain.removeMissingPlugin(3);
-        expect(chain.getMissingPluginSlots().empty(), "removeMissingPlugin removes it");
+        expect(chain.takeMissingPlugin(3) != nullptr);
+        expect(chain.getMissingPluginSlots().empty(), "takeMissingPlugin removes it");
     }
     // 壊れた .uta の巨大/負の slotIndex で空スロットを何十億も作って固まらないこと
     // (ファジングの timeout-uta で見つかった回帰)。範囲外は欠落と同じく末尾へ置く

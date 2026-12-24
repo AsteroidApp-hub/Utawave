@@ -248,21 +248,6 @@ public:
 
     void testEnvelopeShift()
     {
-        beginTest("shiftRightEnvelope rebases points");
-        // 空はそのまま空
-        expect(shiftRightEnvelope<TestPt>({}, 1.0, 0.0f).empty());
-
-        std::vector<TestPt> src = { {0.0, -12.0f}, {1.0, -6.0f}, {2.0, 0.0f}, {3.0, -3.0f} };
-        // splitLocal=1.5, 境界 dB=-9 → 期待: {0,-9}, {2-1.5=0.5,0}, {3-1.5=1.5,-3}
-        auto out = shiftRightEnvelope<TestPt>(src, 1.5, -9.0f);
-        expect(out.size() == 3);
-        expect(approxEq(out[0].time, 0.0) && approxEq(out[0].dB, -9.0));
-        expect(approxEq(out[1].time, 0.5) && approxEq(out[1].dB, 0.0));
-        expect(approxEq(out[2].time, 1.5) && approxEq(out[2].dB, -3.0));
-        // splitLocal がちょうどある点 (time==splitLocal) は > 判定で除外 (境界点に集約)
-        auto out2 = shiftRightEnvelope<TestPt>(src, 2.0, -1.0f);
-        expect(out2.size() == 2);                                // {0,-1}, {3-2=1,-3}
-        expect(approxEq(out2[1].time, 1.0) && approxEq(out2[1].dB, -3.0));
     }
 };
 

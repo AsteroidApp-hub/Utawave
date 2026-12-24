@@ -23,11 +23,6 @@ bool TimelineView::isClipInSelection(const AudioClip* clip) const
         || std::any_of(extraSelections.begin(), extraSelections.end(), [clip](const ClipRef& r) { return r.clip == clip; });
 }
 
-void TimelineView::addToSelection(const ClipRef& ref)
-{
-    if (ref.valid() && ! isClipInSelection(ref.clip)) extraSelections.push_back(ref);
-}
-
 void TimelineView::selectAllClips()
 {
     clearAllSelections();

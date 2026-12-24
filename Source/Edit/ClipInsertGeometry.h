@@ -124,20 +124,4 @@ namespace ClipInsertGeometry
         t2 = std::min(t2, hi);
     }
 
-    // 分割の「右部分」が引き継ぐゲインエンベロープ。元クリップ (クリップ先頭=0 のローカル秒) の
-    // ポイントのうち splitLocal より後ろを (-splitLocal) シフトしてコピーし、境界 (時刻0) に
-    // 分割点の dB を 1 点足す。ClipSplitAction の右クリップと同じ手法。
-    // Pt は { double time; float dB; } 互換 (production では AudioClip の GainPoint)。
-    template <class Pt>
-    inline std::vector<Pt> shiftRightEnvelope(const std::vector<Pt>& src,
-                                              double splitLocal, float dbAtSplit)
-    {
-        std::vector<Pt> out;
-        if (src.empty()) return out;
-        out.push_back({ 0.0, dbAtSplit });
-        for (const auto& gp : src)
-            if (gp.time > splitLocal)
-                out.push_back({ gp.time - splitLocal, gp.dB });
-        return out;
-    }
 }

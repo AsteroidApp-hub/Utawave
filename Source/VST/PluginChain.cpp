@@ -315,18 +315,6 @@ void PluginChain::swapSlots(int a, int b)
     if (onChainChanged) onChainChanged();
 }
 
-void PluginChain::movePlugin(int from, int to)
-{
-    {
-        const juce::ScopedLock sl(chainLock);
-        if (from < 0 || from >= slots.size()) return;
-        to = juce::jlimit(0, slots.size() - 1, to);
-        slots.move(from, to);
-        activePluginCount.store(slots.size(), std::memory_order_release);
-    }
-    if (onChainChanged) onChainChanged();
-}
-
 void PluginChain::setMissingPlugin(int slotIdx, const juce::XmlElement& pluginXml)
 {
     if (slotIdx < 0 || slotIdx >= kMaxSlots) return;
@@ -347,11 +335,6 @@ std::vector<int> PluginChain::getMissingPluginSlots() const
     for (auto& [slot, xml] : missingPlugins)
         if (xml != nullptr) out.push_back(slot);
     return out;
-}
-
-void PluginChain::removeMissingPlugin(int slotIdx)
-{
-    if (missingPlugins.erase(slotIdx) > 0 && onChainChanged) onChainChanged();
 }
 
 std::unique_ptr<juce::XmlElement> PluginChain::takeMissingPlugin(int slotIdx)

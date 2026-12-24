@@ -216,22 +216,6 @@ void AudioEngine::setRecordingTargets(std::vector<RecordingTarget> targets)
     publishRecConfig(std::move(next), /*drain=*/ true);
 }
 
-void AudioEngine::clearRecordingTargets()
-{
-    auto next = std::make_shared<RecordingConfig>();
-    {
-        const juce::SpinLock::ScopedLockType l(recConfigLock);
-        if (activeRecConfig)   // 遡及録音設定は維持し、targets だけ空にする
-        {
-            next->retro        = activeRecConfig->retro;
-            next->retroLiveBuf = activeRecConfig->retroLiveBuf;
-            next->retroInputCh = activeRecConfig->retroInputCh;
-            next->retroStereo  = activeRecConfig->retroStereo;
-        }
-    }
-    publishRecConfig(std::move(next), /*drain=*/ true);
-}
-
 void AudioEngine::setRetrospectiveTarget(juce::AudioFormatWriter::ThreadedWriter* writer,
                                          LiveRecordingBuffer* liveBuf, int inputCh, bool stereo)
 {

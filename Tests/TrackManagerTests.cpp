@@ -254,7 +254,6 @@ public:
         expect(f != nullptr && f->isFolderTrack(), "addFolderTrack creates a folder track");
         expect(f->getName() == "Folder 1", "folder auto-naming starts at 1");
         expect(tm.addFolderTrack()->getName() == "Folder 2", "folder auto-naming increments");
-        expect(tm.hasFolderTrack(), "hasFolderTrack");
 
         // 所属 + 正規化: c を f の子に (b の後ろにいる) → 正規化で f の直後へ寄る
         c->setFolderParent(f);

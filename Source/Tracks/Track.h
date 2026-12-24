@@ -44,7 +44,6 @@ public:
 
     // TrackManager から色サイクルに使うためのパレットアクセサ。
     static juce::Colour paletteColour(int idx);
-    static int paletteSize() { return 8; }
 
     // Identity
     const juce::String& getName()   const { return name; }
@@ -177,11 +176,6 @@ public:
         auto* ptr = clip.get();
         midiClips.push_back(std::move(clip));
         return ptr;
-    }
-    void removeMidiClip(int i)
-    {
-        if (i < 0 || (size_t)i >= midiClips.size()) return;
-        midiClips.erase(midiClips.begin() + i);
     }
     // MIDI クリップを所有権ごと取り出す (Undo アクションで保持して後で戻すため)。
     // 見つからなければ nullptr。

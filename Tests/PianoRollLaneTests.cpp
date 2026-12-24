@@ -66,7 +66,8 @@ public:
             PianoRollEditor ed(clip, 120.0);
             ed.setSize(900, 520);
             ed.setSnapMode(SnapMode::Quarter);
-            ed.selectAllAndQuantizeForTests();
+            ed.keyPressed({ 'A', juce::ModifierKeys::commandModifier, 0 });
+            ed.keyPressed(juce::KeyPress('Q'));
             std::vector<juce::MidiMessage> playable;
             clip.appendPlayableEvents(playable, 0.0);
             expectEquals((int) playable.size(), 2, "only the visible note sounds after select-all + quantize");

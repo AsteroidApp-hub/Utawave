@@ -43,7 +43,6 @@ public:
     // 選択。最後に選んだトラックを Shift+クリックの起点にする
     void setSelectedTrack(int index);                           // これだけを選ぶ
     void setSelectedTracks(const std::vector<int>& indices);
-    void clearTrackSelection()                                  { setSelectedTracks({}); }
     const std::set<int>& getSelectedTrackIndices() const        { return selectedIndices; }
 
     // トラックの追加

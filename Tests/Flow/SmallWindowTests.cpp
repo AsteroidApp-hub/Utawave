@@ -493,7 +493,7 @@ private:
         set(u8"マーカーも取り込む", false); set(u8"テンポ・拍子も取り込む", false); button(u8"読み込み");
         expectEquals((int) midiTracks().size(), 2);
         for (auto* m : midiTracks()) expectWithinAbsoluteError(m->getMidiClip(0)->getStartPosition(), 4.0, 1.0e-6);
-        if (midiTracks().size() == 2) expect(midiTracks()[1]->getMidiClip(0)->isDrumChannel());
+        if (midiTracks().size() == 2) expect(midiTracks()[1]->getMidiClip(0)->getChannel() == 9);
         expect(a.settings().initialBpm == bpm0 && a.timeline().getMarkers().empty()); undoAll("notes only");
 
         beginTest("midi import: dropped on the timeline, markers move along");

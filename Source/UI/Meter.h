@@ -20,17 +20,6 @@ namespace MeterDraw
     static constexpr float kRedDb    =  0.0f;   // これ以上は赤 (0 dBFS オーバー)
     static constexpr float kYellowDb = -6.0f;   // これ以上 0dB 未満は黄 (クリップ手前)
 
-    // dB レベルに応じた標準色を返す:
-    //    0 dBFS 以上 → 赤 (ピークオーバー)
-    //   -6 〜 0 dB   → 黄 (クリップ手前)
-    //    それ以下     → 緑
-    inline juce::Colour colourForDb(float db)
-    {
-        if (db >= kRedDb)    return AppColours::meterRed;
-        if (db >= kYellowDb) return AppColours::meterYellow;
-        return AppColours::meterGreen;
-    }
-
     // 縦メーター描画 (MasterPanel 等で使用)。
     // db: 現在値、holdDb: ピークホールド表示 (なし = minDb 未満)、vuRefLevel: 0 VU 基準線
     inline void drawVertical(juce::Graphics& g, juce::Rectangle<int> b,

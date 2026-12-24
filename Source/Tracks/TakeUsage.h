@@ -37,15 +37,4 @@ namespace TakeUsage
         return merged;
     }
 
-    inline bool laneHasUsedTake(const Track& track, int laneIdx)
-    {
-        if (laneIdx <= 0 || laneIdx >= track.getLaneCount()) return false;
-        const Lane* lane0 = track.getLane(0);
-        const Lane* lane  = track.getLane(laneIdx);
-        if (lane0 == nullptr || lane == nullptr) return false;
-        for (const auto& c : lane->clips)
-            if (c != nullptr && !usedRanges(*c, *lane0).empty())
-                return true;
-        return false;
-    }
 }

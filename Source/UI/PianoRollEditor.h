@@ -122,7 +122,6 @@ public:
     void setCtrlLaneForTests(int idx)    { selectCtrlLane((CtrlLane) idx); }
     bool hasCtrlSelectionForTests() const { return ctrlSelActive; }
     int  getSelectedCountForTests() const { return (int) selected.size(); }
-    void selectAllAndQuantizeForTests()  { selectAll(); quantizeSelected(); }
     void setStepModeForTests(bool v)
     {
         setMidiInputAvailable(true);   // ボタンは MIDI 接続中のみ有効なので先に開放
@@ -194,7 +193,6 @@ private:
     // 上から ボタンの段 / 小節番号の段 / ノートの面 (左に鍵盤) / 下の欄 (左に見出し) / 横スクロールバー
     enum class Zone { Toolbar, Ruler, LaneEdge, Keyboard, LaneHeader, Lane, Corner, Grid };
     Zone   zoneAt(juce::Point<int> p) const;
-    bool   inGrid(juce::Point<int> p) const;
     int    topH() const       { return toolbarH + rulerH; }
     int    laneTop() const    { return getHeight() - velocityH; }
     int    laneBottom() const { return getHeight() - kScrollBarH; }

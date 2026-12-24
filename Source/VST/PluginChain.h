@@ -33,7 +33,6 @@ public:
     // プラグインインスタンスを破棄せず取り出す（D&D 移動など、別チェーンに移すために使う）。
     // スロットは空になり末尾の空スロットは掃除される。返り値が空（nullptr）の場合は何もしない。
     std::unique_ptr<juce::AudioPluginInstance> extractPlugin(int index);
-    void   movePlugin(int from, int to);
     void   swapSlots(int a, int b);
     int    getNumPlugins() const;
     // ロックを取らずにスロット数を読む (audio thread のガード用)。値は getNumPlugins() と一致する。
@@ -71,11 +70,10 @@ public:
     // プロジェクトを開いた時に見つからなかった / 生成できなかったプラグインの保存データ (<Plugin> 要素)
     // をスロットごとに預かる。音は通さない (処理はしない) が、保存時にそのまま書き戻すので、
     // プラグインが使えない環境で開いて保存しても設定が消えない。そのスロットへ別のプラグインを
-    // 挿すか、removeMissingPlugin で取り除くまで残る
+    // 挿すか、takeMissingPlugin で取り出すまで残る
     void setMissingPlugin(int slotIdx, const juce::XmlElement& pluginXml);
     const juce::XmlElement* getMissingPlugin(int slotIdx) const;
     std::vector<int> getMissingPluginSlots() const;
-    void removeMissingPlugin(int slotIdx);
     // 預かり物を取り出す (Undo で戻せるように呼び出し側が持っておく)。無ければ nullptr
     std::unique_ptr<juce::XmlElement> takeMissingPlugin(int slotIdx);
     void clearMissingPlugins();

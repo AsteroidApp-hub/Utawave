@@ -61,8 +61,6 @@ public:
 
     static juce::String fileExtension() { return ".uta"; }
 
-    // 旧名 (Trakova) 時代の拡張子。XML ルートタグ互換は load() に残すが、保存・「開く」は常に新拡張子
-    static juce::String legacyFileExtension() { return ".trakova"; }
     // 「開く」ダイアログ用ワイルドカード (新拡張子のみ)
     static juce::String openWildcard() { return "*" + fileExtension(); }
 

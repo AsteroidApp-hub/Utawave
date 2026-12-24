@@ -503,7 +503,7 @@ public:
             int takeLane = -1;
             for (int li = 1; li < t->getLaneCount(); ++li)
                 for (auto& c : t->getLane(li)->clips) if (c.get() == takeClip) takeLane = li;
-            expect(TakeUsage::laneHasUsedTake(*t, takeLane), "fresh take is shown as in use");
+            expect(takeLane > 0, "the take is on a take lane");
             const auto used = TakeUsage::usedRanges(*takeClip, *t->getLane(0));
             expect(used.size() == 1 && approxEq(used[0].start, 1.0, 1e-9) && approxEq(used[0].end, 5.0, 1e-9),
                    "the whole take [1,5] is in use");
@@ -953,7 +953,6 @@ public:
         t->getLane(2)->addClip(takeB, 0.0, 10.0, t->getFormatManager(), t->getThumbnailCache());
 
         expect(TakeUsage::usedRanges(*a, *lane0).empty(), "empty lane0 -> nothing in use");
-        expect(!TakeUsage::laneHasUsedTake(*t, 1), "lane1 not in use yet");
 
         // lane0 に A の [2,4] と [6,8] を採用 (同じアンカー = fileOffset == start)
         auto* u1 = lane0->addClip(takeA, 2.0, 2.0, t->getFormatManager(), t->getThumbnailCache());
@@ -971,10 +970,7 @@ public:
             expect(approxEq(r[0].start, 2.0, 1e-9) && approxEq(r[0].end, 4.0, 1e-9), "range 1 = [2,4]");
             expect(approxEq(r[1].start, 6.0, 1e-9) && approxEq(r[1].end, 8.0, 1e-9), "range 2 = [6,8]");
         }
-        expect(TakeUsage::laneHasUsedTake(*t, 1), "lane1 has a used take");
-        expect(!TakeUsage::laneHasUsedTake(*t, 2), "lane2 (other file) not in use");
-        expect(!TakeUsage::laneHasUsedTake(*t, 0), "lane0 itself is never a take lane");
-        expect(!TakeUsage::laneHasUsedTake(*t, 9), "out-of-range lane is safe");
+        expect(TakeUsage::usedRanges(*t->getLane(2)->clips.front(), *lane0).empty(), "lane2 (other file) not in use");
 
         // 重なる / 接する採用区間は 1 つにまとめる (クロスフェードの重なり)
         auto* u3 = lane0->addClip(takeA, 3.9, 1.0, t->getFormatManager(), t->getThumbnailCache());

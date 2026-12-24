@@ -19,11 +19,6 @@ PianoRollEditor::Zone PianoRollEditor::zoneAt(juce::Point<int> p) const
     return Zone::Grid;
 }
 
-bool PianoRollEditor::inGrid(juce::Point<int> p) const
-{
-    return zoneAt(p) == Zone::Grid;
-}
-
 PianoRollEditor::HitResult PianoRollEditor::hitTestNote(juce::Point<int> p) const
 {
     if (p.y > laneTop()) return {};

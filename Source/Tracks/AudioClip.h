@@ -153,14 +153,9 @@ public:
     juce::AudioFormatReader* getOrCreateReader()
     {
         if (!cachedReader && formatManager != nullptr)
-        {
             cachedReader.reset(formatManager->createReaderFor(file));
-            if (cachedReader) cachedSampleRate = cachedReader->sampleRate;
-        }
         return cachedReader.get();
     }
-    double getCachedSampleRate() const { return cachedSampleRate; }
-    void   closeReader() { cachedReader.reset(); }
     // ファイル末尾が伸びた後にサムネイルを再読込（録音中に作られたクリップ用）。
     // ハッシュは内容ベース (contentHashForFile)。録音中に書かれた古い (短い) ファイルとは
     // サイズ/更新日時が違うので確実にキャッシュをバイパスして再デコードする一方、確定後の
@@ -188,7 +183,6 @@ public:
         // 同一パスのファイル内容・長さが変わるため、古いリーダーを使い続けると拡大表示が
         // 古い末尾長のままになる (次回 getOrCreateReader で開き直させる)。
         cachedReader.reset();
-        cachedSampleRate = 0.0;
     }
 
     void setStartPosition(double pos)   { startPosition = pos; }
@@ -210,7 +204,6 @@ public:
         file = f;
         thumbnail = acquireThumbnail(f);   // 共有中の波形は書き換えず、新しいファイルの波形へ付け替える
         cachedReader.reset();
-        cachedSampleRate = 0.0;
     }
     // 編集で音声ファイルを差し替える (キー変更・タイムストレッチ・元に戻す)。波形も描き直す
     void replaceFile(const juce::File& f)
@@ -234,7 +227,6 @@ public:
     void setStretch(const ClipStretch& st)         { stretch = st.isActive() ? st : ClipStretch{}; }
     const ClipAra& getAra() const                  { return ara; }
     void setAra(const ClipAra& a)                  { ara = a.isActive() ? a : ClipAra{}; }
-    void resetColour()                   { customColour = false; }
 
     // フェード
     double getFadeInSecs()  const { return fadeInSecs; }
@@ -269,7 +261,6 @@ public:
     // クリップゲインエンベロープ (ブレークポイント方式)
     const std::vector<GainPoint>& getGainPoints() const { return gainPoints; }
     std::vector<GainPoint>&       getGainPointsRW()     { return gainPoints; }
-    void clearGainPoints() { gainPoints.clear(); }
     bool hasGainEnvelope() const { return !gainPoints.empty(); }
 
     // 時刻 t (クリップ内秒数) におけるエンベロープのdBを返す（線形補間）
@@ -340,7 +331,6 @@ private:
     std::shared_ptr<juce::AudioThumbnail>    thumbnail;
     std::shared_ptr<juce::AudioThumbnail>    acquireThumbnail(const juce::File& f);
     std::unique_ptr<juce::AudioFormatReader> cachedReader;
-    double                                   cachedSampleRate { 0.0 };
 
 public:
     // 波形描画キャッシュ。同じ条件なら drawChannels を再実行せず Image を blit するだけ。

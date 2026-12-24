@@ -47,7 +47,6 @@ public:
 
     // 観測用 (テスト/デバッグ): リングから供給できた read 回数 / 全 read 回数。
     juce::int64 getRingHits()  const noexcept { return ringHits.load(std::memory_order_relaxed); }
-    juce::int64 getReadCalls() const noexcept { return readCalls.load(std::memory_order_relaxed); }
 
 private:
     int useTimeSlice() override;  // bg 先読み
@@ -75,7 +74,6 @@ private:
     std::atomic<juce::int64> wantFrom      { -1 }; // consumer 公開: いま欲しい先頭位置
 
     std::atomic<juce::int64> ringHits  { 0 };
-    std::atomic<juce::int64> readCalls { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FileStreamVoice)
 };

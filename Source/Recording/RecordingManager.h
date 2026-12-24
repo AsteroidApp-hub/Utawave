@@ -89,7 +89,6 @@ public:
     {
         recordingBitDepth = (bits == 16 || bits == 24 || bits == 32) ? bits : 24;
     }
-    int  getBitDepth() const { return recordingBitDepth; }
 
     // 録音レイテンシ補正: クリップ配置 (start, dur, fileOffset) を compSecs だけ手前へ
     // ずらす純関数。開始が floorStart (既定 0 = タイムライン先頭) を割る場合はそこへ

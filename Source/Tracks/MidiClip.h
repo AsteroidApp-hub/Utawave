@@ -113,7 +113,6 @@ public:
     const juce::String& getName() const { return name; }
     juce::Colour getColour()  const { return colour; }
     int  getChannel()         const { return channel; }
-    bool isDrumChannel()      const { return channel == 9; }   // MIDI ch10 (0-based 9)
 
     void setStartPosition(double pos) { startPosition = pos; }
     void setDuration(double d)        { duration = juce::jmax(0.0, d); }
@@ -148,37 +147,6 @@ public:
             out.push_back(off);
         }
     }
-
-    // ── 編集機能 ──
-    // 全ノートを半音単位で移調（範囲外は -127..127 にクランプ）
-    void transposeSemitones(int semitones)
-    {
-        for (int i = 0; i < sequence.getNumEvents(); ++i)
-        {
-            auto* ev = sequence.getEventPointer(i);
-            auto& m = ev->message;
-            if (m.isNoteOnOrOff())
-            {
-                const int newNote = juce::jlimit(0, 127, m.getNoteNumber() + semitones);
-                m.setNoteNumber(newNote);
-            }
-        }
-    }
-    // 全ノートのベロシティに倍率を掛ける（0.0〜2.0 程度を想定）
-    void scaleVelocity(float factor)
-    {
-        for (int i = 0; i < sequence.getNumEvents(); ++i)
-        {
-            auto* ev = sequence.getEventPointer(i);
-            auto& m = ev->message;
-            if (m.isNoteOn())
-            {
-                int v = juce::jlimit(1, 127, juce::roundToInt(m.getVelocity() * factor));
-                m.setVelocity((float) v / 127.0f);
-            }
-        }
-    }
-
     // ノート範囲（描画時のスケーリングに使う）。空シーケンスでは {60, 72} を返す
     void getNoteRange(int& minNote, int& maxNote) const
     {
