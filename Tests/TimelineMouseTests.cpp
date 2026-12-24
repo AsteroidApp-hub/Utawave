@@ -161,7 +161,7 @@ struct MouseScene
     // 掴みどころ (端・重なり・フェード・音量の線) が多い場所を多めに選ぶ
     juce::Point<float> somewhere()
     {
-        const auto area = tv.getContentAreaForTests();
+        const auto area = tv.getScene().layout.area();
         if (r.nextInt(6) == 0) return { (float) r.nextInt(1500), (float) (area.getY() + r.nextInt(area.getHeight())) };
         const int t = r.nextInt(tm.getTrackCount());
         auto* track = tm.getTrack(t);

@@ -81,22 +81,24 @@ set(UTAWAVE_CORE_SOURCES
 set(UTAWAVE_TIMELINE_SOURCES
     Source/UI/ClipAraTools.cpp
     Source/UI/ClipAudioTools.cpp
+    Source/UI/ClipGrips.cpp
+    Source/UI/ClipPainter.cpp
     Source/UI/ClipStretchTools.cpp
+    Source/UI/ClipWave.cpp
+    Source/UI/InlineNameEditor.cpp
+    Source/UI/LanePainter.cpp
+    Source/UI/TimelineGestures_Clips.cpp
+    Source/UI/TimelineGestures_Midi.cpp
+    Source/UI/TimelineGestures_Range.cpp
+    Source/UI/TimelineLayout.cpp
+    Source/UI/TimelinePainter.cpp
     Source/UI/TimelineRuler.cpp
     Source/UI/TimelineRuler_Mouse.cpp
+    Source/UI/TimelineScene.cpp
     Source/UI/TimelineView.cpp
     Source/UI/TimelineView_ContextMenu.cpp
-    Source/UI/TimelineView_DrawClip.cpp
-    Source/UI/TimelineView_Drawing.cpp
-    Source/UI/TimelineView_Markers.cpp
-    Source/UI/TimelineView_MidiEdit.cpp
     Source/UI/TimelineView_Mouse.cpp
-    Source/UI/TimelineView_MouseDrag.cpp
-    Source/UI/TimelineView_MouseMidi.cpp
-    Source/UI/TimelineView_MousePress.cpp
-    Source/UI/TimelineView_MouseRelease.cpp
-    Source/UI/TimelineView_Selection.cpp
-    Source/UI/TimelineView_Stretch.cpp
+    Source/UI/TimelineView_Names.cpp
     Source/UI/TimelineView_Zoom.cpp
 )
 

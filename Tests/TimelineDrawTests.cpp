@@ -71,10 +71,10 @@ struct DrawScene
     juce::Rectangle<int> row(int track, int lane = 0)
     {
         auto* t = tm.getTrack(track);
-        const auto a = tv.getContentAreaForTests();
+        const auto a = tv.getScene().layout.area();
         return { a.getX(), a.getY() + tm.getTrackY(track) + t->getLaneTop(lane) - tv.getScrollY(), a.getWidth(), t->getLaneRowHeight(lane) };
     }
-    int x(double secs) { return tv.getContentAreaForTests().getX() + (int) (secs * kPxPerSec - tv.getScrollX()); }
+    int x(double secs) { return tv.getScene().layout.area().getX() + (int) (secs * kPxPerSec - tv.getScrollX()); }
 
     juce::Image shot(float scale = 1.0f) { return tv.createComponentSnapshot(tv.getLocalBounds(), false, scale); }
     // 一部だけを描き直した絵 (残りは前の絵のまま)

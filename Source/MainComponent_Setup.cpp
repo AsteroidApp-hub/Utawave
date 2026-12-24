@@ -379,8 +379,8 @@ void MainComponent::connectRuler()
     ruler.onEditBpm        = [this](double sec) { showTempoDialog(sec); };
     ruler.onEditMeter      = [this](int bar)    { showMeterDialog(bar); };
     ruler.isTempoLocked    = [this] { return isRecording; };
-    ruler.onSnapTime       = [this](double t) { return timelineView.snapTimePublic(t); };
-    ruler.onSnapTimeForBpm = [this](double t, const std::vector<BpmChange>& changes) { return timelineView.snapTimeWithTempoMap(t, changes); };
+    ruler.onSnapTime       = [this](double t) { return timelineView.getScene().snap(t); };
+    ruler.onSnapTimeForBpm = [this](double t, const std::vector<BpmChange>& changes) { return timelineView.getScene().snap(t, changes); };
 
     // ループ範囲 (LOOP のオン / オフは変えない)
     ruler.onSetLoopRange = [this](double s, double e) { setLoop(s, e, loopActive); };

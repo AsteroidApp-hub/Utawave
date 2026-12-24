@@ -70,7 +70,7 @@ public:
         AudioClip* clip(int i) { return track()->getLane(0)->clips[(size_t) i].get(); }
         int        count()     { return (int) track()->getLane(0)->clips.size(); }
         float x(double sec) const { return (float) (sec * 200.0); }
-        float y(double part)      { return (float) (tv.getContentAreaForTests().getY() + tm.getTrackY(0) + track()->getMainHeight() * part); }
+        float y(double part)      { return (float) (tv.getScene().layout.area().getY() + tm.getTrackY(0) + track()->getMainHeight() * part); }
         juce::MouseEvent ev(juce::Point<float> p, int clicks = 1)
         {
             return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier,
@@ -273,7 +273,7 @@ public:
             auto* c = s.add(src, 2.0, 4.0, 1.0);
             s.tv.setTimeStretchEnabled(on);
             renderAhead(s, src, 1.0, 4.0, 1.25, 0.0, 6.0);
-            const float low = (float) (s.tv.getContentAreaForTests().getY() + s.tm.getTrackY(0) + s.track()->getMainHeight() - 5);
+            const float low = (float) (s.tv.getScene().layout.area().getY() + s.tm.getTrackY(0) + s.track()->getMainHeight() - 5);
             const juce::Point<float> a { s.x(6.0) - 4.0f, low }, b { s.x(7.0), low };
             const auto before = s.state();
             s.comp.mouseDown(s.ev(a)); s.comp.mouseDrag(s.ev(b));

@@ -15,18 +15,6 @@
 #include "../Source/UI/PianoRollEditor.h"
 #include "../Source/Audio/AudioEngine.h"
 
-// 右クリックメニューからしか呼ばれない非公開の関数を呼ぶ窓口 (本体側にテスト用の口を足さない)。
-// 明示的インスタンス化ではアクセス指定が検査されないことを使う
-namespace midiTimelinePeek
-{
-    template <typename Tag, typename Tag::type Member>
-    struct Expose { friend typename Tag::type access(Tag) { return Member; } };
-    struct MergeTag    { using type = void (TimelineView::*)(Track*);            friend type access(MergeTag); };
-    struct QuantizeTag { using type = void (TimelineView::*)(Track*, MidiClip*); friend type access(QuantizeTag); };
-    template struct Expose<MergeTag,    &TimelineView::mergeSelectedMidiClips>;
-    template struct Expose<QuantizeTag, &TimelineView::quantizeMidiClip>;
-}
-
 namespace
 {
 
@@ -153,7 +141,7 @@ public:
         }
         void noRange() { tv.setSelectionRange(0.0, 0.0, false); }
         float x(double sec) const { return (float) (sec * 200.0); }
-        float rowTop(int track) { return (float) (tv.getContentAreaForTests().getY() + tm.getTrackY(track)); }
+        float rowTop(int track) { return (float) (tv.getScene().layout.area().getY() + tm.getTrackY(track)); }
         float body(int track)   { return rowTop(track) + tm.getTrack(track)->getMainHeight() * 0.6f; }
         float title(int track)  { return rowTop(track) + 6.0f; }
         juce::MouseEvent ev(juce::Point<float> p, int mods = 0)
@@ -167,8 +155,8 @@ public:
         void drag(juce::Point<float> a, juce::Point<float> b, int mods = 0)
         { comp.mouseDown(ev(a, mods)); comp.mouseDrag(ev(b, mods)); comp.mouseUp(ev(b, mods)); }
         void select(int track, double sec) { click({ x(sec), body(track) }, juce::ModifierKeys::shiftModifier); }
-        void merge(int track)                { (tv.*access(midiTimelinePeek::MergeTag{}))(tm.getTrack(track)); }
-        void quantize(int track, MidiClip* c) { (tv.*access(midiTimelinePeek::QuantizeTag{}))(tm.getTrack(track), c); }
+        void merge(int track)                { tv.mergeSelectedMidiClips(*tm.getTrack(track)); }
+        void quantize(int, MidiClip* c)      { tv.quantizeMidiClip(*c); }
         MidiClip* at(int track, double sec)
         {
             for (int i = 0; i < count(track); ++i)

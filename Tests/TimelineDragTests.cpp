@@ -62,7 +62,7 @@ public:
         // トラックのクリップ下半分 (移動として掴める高さ)
         float y(int track)
         {
-            return (float) (tv.getContentAreaForTests().getY() + tm.getTrackY(track)
+            return (float) (tv.getScene().layout.area().getY() + tm.getTrackY(track)
                             + tm.getTrack(track)->getMainHeight() * 7 / 10);
         }
         juce::MouseEvent ev(juce::Point<float> p, int extraMods = 0)
@@ -554,7 +554,7 @@ public:
         expectWithinAbsoluteError(c->getStartPosition(), 1.13, 1.0e-9, "left edge: start unchanged");
         s.drag({ s.x(4.13) - 3.0f, s.y(0) }, { s.x(4.13) - 5.0f, s.y(0) });
         expectWithinAbsoluteError(c->getDuration(), 3.0, 1.0e-9, "right edge: length unchanged");
-        const float chipY = (float) (s.tv.getContentAreaForTests().getY() + 4);
+        const float chipY = (float) (s.tv.getScene().layout.area().getY() + 4);
         s.drag({ s.x(1.53) + 5.0f, chipY }, { s.x(1.53) + 6.0f, chipY });
         expectWithinAbsoluteError(c->getFadeInSecs(), 0.4, 1.0e-9, "fade handle: fade unchanged");
         expect(! s.undo.canUndo(), "nothing was added to the undo history");
@@ -642,7 +642,7 @@ public:
                 expect(same(g, gStart, gDur) && same(o, oStart, oDur), "undo brings the length back" + tag);
 
                 select();
-                const float chipY = (float) (s.tv.getContentAreaForTests().getY() + 4);
+                const float chipY = (float) (s.tv.getScene().layout.area().getY() + 4);
                 s.drag({ s.x(gStart + 0.4) + 5.0f, chipY }, { s.x(gStart + 0.6) + 5.0f, chipY });
                 expect(g->getFadeInSecs() > 0.5, "the grabbed fade gets longer" + tag);
                 expect(same(o, oStart, oDur) && std::abs(o->getFadeInSecs() - oFade) < 1.0e-9, "the other clip is untouched" + tag);

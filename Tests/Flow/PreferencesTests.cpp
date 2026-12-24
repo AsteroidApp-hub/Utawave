@@ -33,10 +33,6 @@ namespace peek
     PREF_EXPOSE(MainComponent, midiKeyboardInput, std::unique_ptr<juce::MidiInput> MainComponent::*)
     PREF_EXPOSE(MainComponent, streamMirror,      StreamMirrorOutput MainComponent::*)
     PREF_EXPOSE(MainComponent, openPianoRollFor,  void (MainComponent::*)(MidiClip*, Track*))
-    PREF_EXPOSE(TimelineView,  appSettings,        AppSettings TimelineView::*)
-    PREF_EXPOSE(TimelineView,  swipeCompEnabled,   bool TimelineView::*)
-    PREF_EXPOSE(TimelineView,  highlightUsedTakes, bool TimelineView::*)
-    PREF_EXPOSE(TimelineView,  timeStretchEnabled, bool TimelineView::*)
     PREF_EXPOSE(MasterPanel,   vuReferenceLevel,   float MasterPanel::*)
     PREF_EXPOSE(TrackHeaderPanel, vuReferenceLevel,   float TrackHeaderPanel::*)
     PREF_EXPOSE(TrackHeaderPanel, loudnessTargetLufs, float TrackHeaderPanel::*)
@@ -196,7 +192,7 @@ private:
         std::function<bool(App&, bool)> applied;        // すぐに効いたか (true = 変えた後 / false = 戻した後)。無ければ nullptr = 使う時に設定を読む
     };
 
-    static AppSettings&  timelineCopy(App& a)  { return PREF_GET(a.timeline(), TimelineView, appSettings); }
+    static AppSettings&  timelineCopy(App& a)  { return a.timeline().getScene().settings; }
     static bool near(double a, double b)       { return std::abs(a - b) < 1.0e-6; }
 
     // 停止すると再生開始位置へ戻るか
@@ -255,14 +251,14 @@ private:
             { u8"クロスフェードをゼロクロス点", "song.zeroCrossingFade", nullptr, [](App& a, bool on) { return timelineCopy(a).zeroCrossingFade == on; } },
             { u8"MIDI 編集の再生バー", "app.midiPagingEnabled", nullptr, [this](App&, bool on) { return pianoRoll() != nullptr && PREF_GET(*pianoRoll(), PianoRollEditor, pagingEnabled) != on; } },
             { u8"ボタンの上にマウスを乗せたとき", "app.showTooltips", nullptr, [](App& a, bool on) { return (PREF_GET(a.mc, MainComponent, tooltipWindow) == nullptr) == on; } },
-            { u8"波形の下側の角をドラッグ", "app.enableTimeStretch", nullptr, [](App& a, bool on) { return PREF_GET(a.timeline(), TimelineView, timeStretchEnabled) == on; } },
+            { u8"波形の下側の角をドラッグ", "app.enableTimeStretch", nullptr, [](App& a, bool on) { return a.timeline().getScene().timeStretch == on; } },
             { u8"フォルダトラックを追加できる", "app.enableFolderTracks", nullptr, [](App& a, bool on) { return a.headers().folderTracksEnabled() == on; } },
             { u8"Pan・Rev をフォルダトラックに", "app.showFolderPanRev", nullptr, [this](App& a, bool on) { return folderPanVisible(a) != on; } },
             { u8"録音をデバイスのレイテンシ分", "app.recLatencyAutoComp", nullptr, [](App& a, bool on) { return (a.engine().getRecordingLatencyCompSecs() < 0.001) == on; } },
             { u8"追加の録音補正", "app.recLatencyManualMs", "-120", [](App& a, bool on) { return (a.engine().getRecordingLatencyCompSecs() < -0.08) == on; } },
             { u8"Q (リテイク)", "app.retakeKeepsTake", nullptr, nullptr },
-            { u8"テイクリスト上をドラッグ", "app.swipeComping", nullptr, [](App& a, bool on) { return PREF_GET(a.timeline(), TimelineView, swipeCompEnabled) == on; } },
-            { u8"テイクリストで採用中", "app.highlightUsedTakes", nullptr, [](App& a, bool on) { return PREF_GET(a.timeline(), TimelineView, highlightUsedTakes) != on; } },
+            { u8"テイクリスト上をドラッグ", "app.swipeComping", nullptr, [](App& a, bool on) { return a.timeline().getScene().swipeComping == on; } },
+            { u8"テイクリストで採用中", "app.highlightUsedTakes", nullptr, [](App& a, bool on) { return a.timeline().getScene().highlightUsedTakes != on; } },
             { u8"入力モニター中", "app.monitorThroughInserts", nullptr, [](App& a, bool on) { const float p = monitorPeak(a); return on ? p > 0.4f : p > 0.005f && p < 0.05f; } },
             { u8"ディスクストリーミング", "app.diskStreaming", nullptr, [](App& a, bool on) { return a.engine().isDiskStreamingEnabled() != on; } },
             { u8"オーディオをマルチコア", "app.multicoreAudio", nullptr, [](App& a, bool on) { return a.engine().isMulticoreAudioEnabled() != on; } },

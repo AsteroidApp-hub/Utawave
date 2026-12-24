@@ -197,7 +197,7 @@ public:
         float y(int track, int laneIdx, double part)
         {
             auto* t = tm.getTrack(track);
-            return (float) (tv.getContentAreaForTests().getY() + tm.getTrackY(track) + t->getLaneTop(laneIdx)
+            return (float) (tv.getScene().layout.area().getY() + tm.getTrackY(track) + t->getLaneTop(laneIdx)
                             + t->getLaneRowHeight(laneIdx) * part);
         }
         juce::MouseEvent ev(juce::Point<float> p, int mods = 0)

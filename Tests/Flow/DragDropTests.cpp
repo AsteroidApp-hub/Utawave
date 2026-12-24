@@ -20,7 +20,6 @@ namespace peek
     struct tag { using type = __VA_ARGS__; friend type access(tag); }; \
     template struct Expose<tag, &owner::name>;
     DROP_EXPOSE(ChipsTag, InsertRack, fxChips, juce::OwnedArray<juce::TextButton> InsertRack::*)
-    DROP_EXPOSE(TimeToXTag,     TimelineView, positionToX, double (TimelineView::*)(double) const)
 }
 
 class DragDropTests : public FlowTest
@@ -43,10 +42,10 @@ private:
     using Details = juce::DragAndDropTarget::SourceDetails;
 
     // ── 音声ファイル ──
-    static int timeToX(App& a, double sec) { return juce::roundToInt((a.timeline().*access(peek::TimeToXTag{}))(sec)); }
+    static int timeToX(App& a, double sec) { return juce::roundToInt(a.timeline().getScene().layout.xOf(sec)); }
     static int trackY(App& a, int track)
     {
-        return a.timeline().getContentAreaForTests().getY() + a.tracks().getTrackY(track) - a.timeline().getScrollY() + 20;
+        return a.timeline().getScene().layout.area().getY() + a.tracks().getTrackY(track) - a.timeline().getScrollY() + 20;
     }
     bool drop(App& a, std::vector<juce::File> files, double sec, int y)
     {
@@ -145,7 +144,7 @@ private:
         const int many = tracks.getTrackCount(), hidden = clipCount(tracks.getTrack(0), 0);
         a.timeline().scrollTrackIntoView(many - 1); settle();
         expect(a.timeline().getScrollY() > 60, "scrolled");
-        expect(drop(a, { one }, 1.0, a.timeline().getContentAreaForTests().getY() - 10));
+        expect(drop(a, { one }, 1.0, a.timeline().getScene().layout.area().getY() - 10));
         expectEquals(tracks.getTrackCount(), many + 1, "a new track, not the one hidden under the ruler");
         for (int i = 0; i < many; ++i) if (i != 0) expectEquals(clipCount(tracks.getTrack(i), 0), 0);
         expectEquals(clipCount(tracks.getTrack(0), 0), hidden);

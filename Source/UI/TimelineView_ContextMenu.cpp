@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// 波形クリップの右クリックメニュー。項目と、選ばれた時に呼ぶ処理を並べるだけにして、処理の中身は
+// クリップの右クリックメニュー。項目と、選ばれた時に呼ぶ処理を並べるだけにして、処理の中身は
 // ClipAudioTools (結合 / 無音カット / テンポ / ラウドネス)・ClipStretchTools (キー変更 / 伸縮)・ClipAraTools に置く。
 // 項目を足したら Tests/Flow/ContextMenuTests.cpp の一覧にも足すこと
 
 #include "TimelineView.h"
+#include "ActionMenu.h"
 #include "ClipAudioTools.h"
 #include "ColourMenu.h"
 #include "../Audio/KeyChange.h"
 
-void TimelineView::showAudioClipContextMenu(const ClipRef& ref)
+void TimelineView::openClipMenu(const ClipRef& ref)
 {
-    if (isShowing() || isOnDesktop()) grabKeyboardFocus();
+    takeFocus();
     if (! selection.contains(ref.clip))   // 選んでいないクリップなら、それだけを選ぶ
     {
         selection.clear();
@@ -30,7 +31,7 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& ref)
         {
             std::vector<AudioClip*> clips;
             for (auto& r : selection.clips()) clips.push_back(r.clip);
-            if (clips.empty()) if (auto* c = ClipLookup::findByUid(trackManager, uid)) clips.push_back(c);
+            if (clips.empty()) if (auto* c = ClipLookup::findByUid(scene.tracks, uid)) clips.push_back(c);
             edit.change(clips, [colour](AudioClip& c) { c.setColour(colour); });
         });
     });
@@ -40,8 +41,8 @@ void TimelineView::showAudioClipContextMenu(const ClipRef& ref)
         m.add(tr(u8"クロスフェードを描く"), [this] { applyCrossfadeToSelection(FadeOpMode::CrossfadeOnly); });
     m.add(tr(u8"無音区間をカット..."), session.forClip(clip, [this](const ClipRef& r) { ClipAudioTools::askStripSilence(session, r); }));
     m.add(tr(u8"テンポを検出"),        session.forClip(clip, [this](const ClipRef& r) { ClipAudioTools::detectTempo(session, r, onApplyDetectedBpm); }));
-    m.add(tr(u8"ラウドネスを ") + juce::String(appSettings.loudnessTargetLufs, 1) + tr(u8" LUFS に合わせる"),
-          session.forClip(clip, [this](const ClipRef& r) { ClipAudioTools::matchLoudness(session, r, appSettings.loudnessTargetLufs); }));
+    m.add(tr(u8"ラウドネスを ") + juce::String(scene.settings.loudnessTargetLufs, 1) + tr(u8" LUFS に合わせる"),
+          session.forClip(clip, [this](const ClipRef& r) { ClipAudioTools::matchLoudness(session, r, scene.settings.loudnessTargetLufs); }));
     addKeyItems(m, clip);
     m.separator();
     ara.addItems(m, ref);
@@ -80,4 +81,25 @@ void TimelineView::addKeyItems(ActionMenu& m, const AudioClip& clip)
 void TimelineView::consolidateSelectedClips()
 {
     ClipAudioTools::consolidate(session, getAudioFolder ? getAudioFolder() : juce::File());
+}
+
+//==============================================================================
+void TimelineView::openMidiMenu(const MidiClipRef& target)
+{
+    // メニューを開いている間に消えることがあるので、選ばれた時にもう一度確かめる
+    const auto exists = [this, target] { return target.track != nullptr && ClipLookup::ownerOf(scene.tracks, target.clip) == target.track; };
+    if (! exists()) return;
+    const auto whileAlive = [exists](std::function<void()> action) { return [exists, action] { if (exists()) action(); }; };
+    const auto counted    = [](const juce::String& text, int n) { return n >= 2 ? text + " (" + juce::String(n) + ")" : text; };
+    const auto chosen     = selection.midi();
+    const int  sameTrack  = (int) std::count_if(chosen.begin(), chosen.end(), [&](const auto& c) { return c.track == target.track; });
+
+    ActionMenu m;
+    m.add(tr(u8"ピアノロールを開く"), whileAlive([this, target] { if (onMidiClipDoubleClicked) onMidiClipDoubleClicked(target.clip, target.track); }));
+    m.add(tr(u8"クォンタイズ (GRID)"), whileAlive([this, target] { quantizeMidiClip(*target.clip); }), scene.hasGrid());
+    if (sameTrack >= 2)
+        m.add(counted(tr(u8"選択したMIDIクリップを結合"), sameTrack), whileAlive([this, target] { mergeSelectedMidiClips(*target.track); }));
+    m.separator();
+    m.add(counted(tr(u8"削除"), (int) chosen.size()), whileAlive([this] { deleteSelectedMidiClip(); }));
+    m.show(*this, juce::PopupMenu::Options());
 }

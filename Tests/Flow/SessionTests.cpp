@@ -27,10 +27,6 @@ namespace peek
     struct ExposePanel { friend typename Tag::type access(Tag) { return Member; } };
     struct reorderTag { using type = void (TrackHeaderPanel::*)(int, Track*); friend type access(reorderTag); };
     template struct ExposePanel<reorderTag, &TrackHeaderPanel::performReorder>;
-    struct quantizeTag { using type = void (TimelineView::*)(Track*, MidiClip*); friend type access(quantizeTag); };
-    template struct ExposePanel<quantizeTag, &TimelineView::quantizeMidiClip>;
-    struct joinMidiTag { using type = void (TimelineView::*)(Track*); friend type access(joinMidiTag); };
-    template struct ExposePanel<joinMidiTag, &TimelineView::mergeSelectedMidiClips>;
 }
 
 namespace
@@ -336,8 +332,8 @@ struct Session
             {
                 auto* t = tm().getTrack(anyTrack());
                 if (t->getMidiClipCount() == 0) return {};
-                if (chance(0.5)) { (tv().*access(peek::quantizeTag{}))(t, t->getMidiClip(0)); return "quantize"; }
-                (tv().*access(peek::joinMidiTag{}))(t); return "join MIDI";
+                if (chance(0.5)) { tv().quantizeMidiClip(*t->getMidiClip(0)); return "quantize"; }
+                tv().mergeSelectedMidiClips(*t); return "join MIDI";
             }
             case 58: case 59:   // 再生しながら録音 (パンチイン)
             {
