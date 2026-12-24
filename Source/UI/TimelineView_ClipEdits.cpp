@@ -97,7 +97,7 @@ TimelineView::JoinFades TimelineView::clearSpace(Track& track, Lane& lane, doubl
         if (std::find(keep.begin(), keep.end(), c.get()) == keep.end()) others.push_back(c.get());
 
     // 切り口のフェード。重ねる相手がいればクロスフェード、いなければ元のフェード (範囲の削除では短いフェード)
-    auto fadeAt = [edge](double joint, double original, double length)
+    auto fadeAt = [=](double joint, double original, double length)
     { return juce::jmin(joint > 0.001 ? joint : edge == CutEdge::ShortFade ? kShortFade : original, length * 0.5); };
 
     const auto crossfades = CrossfadeKeeper::find(lane);
