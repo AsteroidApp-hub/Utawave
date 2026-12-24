@@ -29,9 +29,26 @@ juce::File bundledFile()
     return {};
 }
 
-void open(const juce::String& anchor)
+// ブラウザに渡すファイル
+static juce::File fileForBrowser()
 {
     const auto guide = bundledFile();
+   #if defined(UTAWAVE_MS_STORE)
+    // パッケージの中のファイルは、ほかのアプリ (ブラウザ) から読めないことがあるので、一時フォルダへ写したものを開く。
+    // 写せなければ元のファイルのまま試す
+    juce::MemoryBlock data;
+    if (guide.existsAsFile() && guide.loadFileAsData(data))
+    {
+        const auto copy = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("utawave-" + guide.getFileName());
+        if (copy.replaceWithData(data.getData(), data.getSize())) return copy;
+    }
+   #endif
+    return guide;
+}
+
+void open(const juce::String& anchor)
+{
+    const auto guide = fileForBrowser();
     if (! guide.existsAsFile())
     {
         // 同梱のガイドが無い (Windows で zip を展開せずに中の exe を直接起動すると、exe だけが取り出される) 時は、

@@ -48,6 +48,22 @@ if(UTAWAVE_SANITIZE)
     endif()
 endif()
 
+# ── Microsoft Store (MSIX) 版 (既定 OFF) ──
+# .github/workflows/msstore.yml だけが ON にする。zip / Setup.exe の配布ビルドには影響しない。
+#   - 更新通知を出さない (Store の製品は Store 経由でだけ更新する決まり)
+#   - 同梱ヘルプを一時フォルダへ写してから開く (パッケージの中のファイルはブラウザから読めないことがある)
+#   - VC++ ランタイムを exe に組み込む。パッケージに DLL を同梱すると、読み込んだ VST もその DLL を
+#     使うことになり、より新しいランタイムを必要とする VST が落ちるため
+# 詳細は Docs/MICROSOFT_STORE_SETUP.md。JUCE / LAME を含む全ターゲットに効かせるためここに置く。
+option(UTAWAVE_MS_STORE "Build for the Microsoft Store (MSIX)" OFF)
+if(UTAWAVE_MS_STORE)
+    if(NOT MSVC)
+        message(FATAL_ERROR "UTAWAVE_MS_STORE は Windows (MSVC) 専用です")
+    endif()
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    message(STATUS "Utawave: Microsoft Store build")
+endif()
+
 # ── メモリ安全のための実行時チェック (配布ビルドにも掛ける) ──
 # macOS: libc++ のハードニング (fast)。vector[] / string_view / span 等の範囲外アクセスを、メモリを
 #   壊す前にその場でトラップで止める (黙って壊れて後で別の場所で落ちるのを防ぐ)。性能影響はごく小さい。
@@ -344,6 +360,10 @@ set(UTAWAVE_CRASH_REPORT_URL "" CACHE STRING "Crash report POST endpoint embedde
 if(UTAWAVE_CRASH_REPORT_URL)
     target_compile_definitions(Utawave PRIVATE UTAWAVE_CRASH_REPORT_URL="${UTAWAVE_CRASH_REPORT_URL}")
     message(STATUS "Utawave: crash report URL = ${UTAWAVE_CRASH_REPORT_URL}")
+endif()
+
+if(UTAWAVE_MS_STORE)
+    target_compile_definitions(Utawave PRIVATE UTAWAVE_MS_STORE=1)
 endif()
 
 # 本体の C++ シンボルを外へ公開しない (macOS)。公開すると、同じライブラリ (r8brain 等) を
