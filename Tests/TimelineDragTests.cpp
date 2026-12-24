@@ -570,6 +570,22 @@ public:
         expectEquals((int) t.clips(0).size(), 2, "both clips are there");
         if (t.clips(0).size() == 2)
             expect(t.clips(0)[0].get() == back && t.clips(0)[1].get() == front, "a click keeps the stacking order");
+
+        // クロスフェードの真ん中と両端
+        for (const double at : { 2.75, 2.5, 3.0 })
+        {
+            Scene x(1);
+            auto* a = x.add(0, 0.0, 3.0);
+            auto* b = x.add(0, 2.5, 3.0, 1.0);
+            a->setFadeOutSecs(0.5);
+            b->setFadeInSecs(0.5);
+            const auto was = [&] { return std::vector<double> { a->getDuration(), a->getFadeOutSecs(), b->getStartPosition(), b->getDuration(), b->getFileOffset(), b->getFadeInSecs() }; };
+            const auto before = was();
+            x.drag({ x.x(at), x.y(0) }, { x.x(at) + 2.0f, x.y(0) + 1.0f });
+            expect(was() == before && ! x.undo.canUndo(), "crossfade at " + juce::String(at) + ": a shaky click changes nothing");
+            x.drag({ x.x(at), x.y(0) }, { x.x(at) - 20.0f, x.y(0) });
+            expect(was() != before && x.undo.canUndo(), "crossfade at " + juce::String(at) + ": a real drag still works");
+        }
     }
 
     void testGroupToOtherTrack()

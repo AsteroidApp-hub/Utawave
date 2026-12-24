@@ -455,10 +455,12 @@ public:
 
     void drag(const juce::MouseEvent& e) override
     {
-        if (! isAlive()) return;
-        if      (mode == ClipGrip::CrossfadeRight) moveRight(moved(e));
-        else if (mode == ClipGrip::CrossfadeLeft)  moveLeft(moved(e));
-        else                                       moveBoth(moved(e));
+        if (! isAlive() || (! dragging && isJitter(e))) return;
+        dragging = true;
+        const double by = isJitter(e) ? 0.0 : moved(e);   // 押した所へ戻したら、元の位置
+        if      (mode == ClipGrip::CrossfadeRight) moveRight(by);
+        else if (mode == ClipGrip::CrossfadeLeft)  moveLeft(by);
+        else                                       moveBoth(by);
         scene.repaint();
     }
     void release(const juce::MouseEvent&) override { if (isAlive()) finish(); }
@@ -513,6 +515,7 @@ private:
 
     AudioClip &left, &right;
     const ClipState wasLeft, wasRight;
+    bool dragging { false };
 };
 
 //==============================================================================
