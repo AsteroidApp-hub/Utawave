@@ -116,10 +116,10 @@ struct Song
         engine.setMasterGain((float) rnd(0.3, 1.2));
 
         engine.setAppSettings(cfg);
-        engine.setMetronomeBpm(cfg.initialBpm);
-        engine.setMetronomeBeatsPerBar(4);
-        engine.setMetronomeSound(r.nextInt(3) * 2);   // 1 と 3 は毎回違うノイズを使うので比べられない
-        if (auto* c = tm->getClickTrack()) engine.setMetronomePan(c->getPan());
+        engine.getMetronome().setBpm(cfg.initialBpm);
+        engine.getMetronome().setBeatsPerBar(4);
+        engine.getMetronome().setSound(r.nextInt(3) * 2);   // 1 と 3 は毎回違うノイズを使うので比べられない
+        if (auto* c = tm->getClickTrack()) engine.getMetronome().setPan(c->getPan());
         engine.setMulticoreAudioEnabled(chance(0.5));
         engine.setDiskStreamingEnabled(chance(0.7));
         engine.setForcedAudioWorkerCountForTests(3);

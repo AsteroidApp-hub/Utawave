@@ -52,9 +52,11 @@ utawave_console(UtawaveTests
         Tests/CrashReporterTests.cpp
         Tests/DeviceChangeTests.cpp
         Tests/EditActionsTests.cpp
+        Tests/EditUnitTests.cpp
         Tests/EffectEditorTests.cpp
         Tests/EnginePartsTests.cpp
         Tests/EngineSessionTests.cpp
+        Tests/EngineUnitTests.cpp
         Tests/ExportDialogTests.cpp
         Tests/ExportEngineTests.cpp
         Tests/FileStreamVoiceTests.cpp

@@ -2,53 +2,49 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
-#include <JuceHeader.h>
+#include "../AppSettings.h"
+#include <atomic>
 #include <cmath>
 
-/**
-    ホスト (AudioEngine) の再生位置・テンポ・拍子・ループ範囲をプラグインへ伝える AudioPlayHead。
+// ループ範囲。画面が決めて、音のスレッドが読む
+struct LoopRange
+{
+    std::atomic<bool>   active { false };
+    std::atomic<double> start  { 0.0 }, end { 0.0 };
+    std::atomic<int>    wraps  { 0 };          // 折り返した回数 (ループ録音をテイクに分けるため)
+};
 
-    プラグインは processBlock 内で getPlayHead()->getPosition() を呼び、再生位置やテンポを取得する。
-    EQ 等のサンプル処理だけで完結するプラグインはこれを使わないが、Melodyne (Transfer による
-    取り込み位置の同期) やテンポ同期ディレイ/LFO など **transport 情報に依存するプラグインは
-    これが無いと正しく動作しない** (Melodyne の場合、ホストが再生中であることと再生位置を
-    取得できず、取り込んだ音声をタイムラインへ同期できない)。
-
-    update() / getPosition() はともにオーディオスレッドから同期的に呼ばれる (update はブロック
-    先頭、getPosition はその直後のプラグイン processBlock 内)。同一スレッド・逐次アクセスなので
-    アトミックは不要。1 インスタンスを全トラック/マスターのチェーンで共有する (同一ブロック内は
-    全プラグインが同じ位置を見る)。
-*/
+/** 再生位置・テンポ・拍子・ループ範囲をプラグインへ伝える。これが無いと、テンポに合わせるディレイや、
+    取り込んだ音を曲の位置に合わせるプラグイン (Melodyne など) が正しく動かない。
+    ブロックの先頭で 1 回 update し、そのブロックで動くプラグイン全部が同じ位置を見る。
+    同じスレッドから順に使うので、待ち合わせは要らない (書き出しは自分のものを持つ)。 */
 class EnginePlayHead : public juce::AudioPlayHead
 {
 public:
-    // ブロック先頭で現在の位置情報をセットする (秒・サンプル・テンポ・拍子・ループ)。
-    // ppqPosition は四分音符単位の累積拍 (Utawave のモデルは 1 拍 = 四分音符)。
-    void update (juce::int64 timeInSamples, double timeInSeconds,
-                 double bpm, double ppqPosition, double ppqOfLastBarStart,
-                 int tsNum, int tsDen, bool playing, bool recording,
-                 bool looping, double loopStartPpq, double loopEndPpq)
+    void update(double posSecs, double sampleRate, const AppSettings& song, bool playing, bool recording, const LoopRange* loop)
     {
-        juce::AudioPlayHead::PositionInfo info;
-        info.setTimeInSamples (timeInSamples);
-        info.setTimeInSeconds (timeInSeconds);
-        info.setBpm (bpm);
-        info.setPpqPosition (ppqPosition);
-        info.setPpqPositionOfLastBarStart (ppqOfLastBarStart);
-        info.setTimeSignature (juce::AudioPlayHead::TimeSignature { tsNum, tsDen });
-        info.setIsPlaying (playing);
-        info.setIsRecording (recording);
-        info.setIsLooping (looping);
-        if (looping)
-            info.setLoopPoints (juce::AudioPlayHead::LoopPoints { loopStartPpq, loopEndPpq });
+        int bar = 1, beat = 1, tsNum = 4, tsDen = 4;
+        song.barAndBeatAtTime(posSecs, bar, beat);
+        song.getMeterAtBar(bar, tsNum, tsDen);
+        const double beats = song.beatsAtTime(posSecs);   // 1 拍 = 四分音符
+
+        PositionInfo info;
+        info.setTimeInSamples((juce::int64) std::llround(posSecs * sampleRate));
+        info.setTimeInSeconds(posSecs);
+        info.setBpm(song.bpmAtTime(posSecs));
+        info.setPpqPosition(beats);
+        info.setPpqPositionOfLastBarStart(std::floor(beats + TempoMap::kBeatTouch) - (double) (beat - 1));
+        info.setTimeSignature(TimeSignature { tsNum, tsDen });
+        info.setIsPlaying(playing);
+        info.setIsRecording(recording);
+        const bool looping = loop != nullptr && loop->active.load();
+        info.setIsLooping(looping);
+        if (looping) info.setLoopPoints(LoopPoints { song.beatsAtTime(loop->start.load()), song.beatsAtTime(loop->end.load()) });
         current = info;
     }
 
-    juce::Optional<juce::AudioPlayHead::PositionInfo> getPosition() const override
-    {
-        return current;
-    }
+    juce::Optional<PositionInfo> getPosition() const override { return current; }
 
 private:
-    juce::AudioPlayHead::PositionInfo current;
+    PositionInfo current;
 };

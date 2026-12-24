@@ -104,9 +104,9 @@ public:
         a.toolbar().onMetronomeSettings(); settle();
         auto* d = dialog(kClick); expect(d != nullptr); if (d == nullptr) return;
         part<juce::Slider>(d, 0)->setValue(-12.0, juce::sendNotificationSync); part<juce::Slider>(d, 1)->setValue(-0.5, juce::sendNotificationSync);
-        part<juce::ComboBox>(d)->setSelectedId(3, juce::sendNotificationSync); part<juce::ToggleButton>(d)->setToggleState(! e.getMetronomeAccent(), juce::sendNotificationSync);
-        expectWithinAbsoluteError(e.getMetronomeVolume(), juce::Decibels::decibelsToGain(-12.0f) * 0.5f, 1.0e-4f);
-        expect(e.getMetronomePan() == -0.5f && e.getMetronomeSound() == 2);
+        part<juce::ComboBox>(d)->setSelectedId(3, juce::sendNotificationSync); part<juce::ToggleButton>(d)->setToggleState(! e.getMetronome().getAccent(), juce::sendNotificationSync);
+        expectWithinAbsoluteError(e.getMetronome().getVolume(), juce::Decibels::decibelsToGain(-12.0f) * 0.5f, 1.0e-4f);
+        expect(e.getMetronome().getPan() == -0.5f && e.getMetronome().getSound() == 2);
 
         beginTest("with a click track both sides follow each other");
         a.headers().onAddClickTrack(); pump(30);
@@ -116,7 +116,7 @@ public:
         const bool accent = ! click->isClickAccent();
         part<juce::ToggleButton>(d)->setToggleState(accent, juce::sendNotificationSync);
         expectWithinAbsoluteError(click->getVolume(), -20.0f, 0.01f);
-        expect(click->getPan() == 0.25f && click->getClickSound() == 4 && click->isClickAccent() == accent && e.getMetronomeSound() == 4);
+        expect(click->getPan() == 0.25f && click->getClickSound() == 4 && click->isClickAccent() == accent && e.getMetronome().getSound() == 4);
         click->setVolume(-3.0f); a.headers().onTrackChanged();
         expectWithinAbsoluteError(part<juce::Slider>(d, 0)->getValue(), -3.0, 0.05, "follows the fader");
         d->exitModalState(0); pump(60); expect(dialog(kClick) == nullptr);

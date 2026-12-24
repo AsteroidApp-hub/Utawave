@@ -123,7 +123,7 @@ void MainComponent::openPianoRollFor(MidiClip* clip, Track* track)
         const int index = trackManager.indexOf(track);   // 開いた後に並びが変わるので、鳴らす時に調べる
         if (index < 0) return;
         if (on) audioEngine.ensureLiveMidiTargetPrepared(trackManager, index);
-        audioEngine.previewMidiNote(index, note, velocity, on);
+        audioEngine.getLiveMidi().preview(index, note, velocity, on);
     };
 
     // アプリの設定 (窓の中で変えたら保存する)
@@ -173,12 +173,12 @@ void MainComponent::openMetronomeDialog()
     {
         // 音の倍率 → トラックの dB (フェーダーと同じ目盛り)
         apply([v](Track& t) { t.setVolume(juce::Decibels::gainToDecibels(juce::jmax(1.0e-4f, v) * 2.0f, -60.0f)); },
-              [this, v] { audioEngine.setMetronomeVolume(v); });
+              [this, v] { audioEngine.getMetronome().setVolume(v); });
     };
-    metronomeDialog.onPan    = [this, apply](float p) { apply([p](Track& t) { t.setPan(p); },           [this, p] { audioEngine.setMetronomePan(p); }); };
-    metronomeDialog.onSound  = [this, apply](int s)   { apply([s](Track& t) { t.setClickSound(s); },    [this, s] { audioEngine.setMetronomeSound(s); }); };
-    metronomeDialog.onAccent = [this, apply](bool on) { apply([on](Track& t) { t.setClickAccent(on); }, [this, on] { audioEngine.setMetronomeAccent(on); }); };
-    metronomeDialog.open({ audioEngine.getMetronomeVolume(), audioEngine.getMetronomePan(), audioEngine.getMetronomeSound(), audioEngine.getMetronomeAccent() });
+    metronomeDialog.onPan    = [this, apply](float p) { apply([p](Track& t) { t.setPan(p); },           [this, p] { audioEngine.getMetronome().setPan(p); }); };
+    metronomeDialog.onSound  = [this, apply](int s)   { apply([s](Track& t) { t.setClickSound(s); },    [this, s] { audioEngine.getMetronome().setSound(s); }); };
+    metronomeDialog.onAccent = [this, apply](bool on) { apply([on](Track& t) { t.setClickAccent(on); }, [this, on] { audioEngine.getMetronome().setAccent(on); }); };
+    metronomeDialog.open({ audioEngine.getMetronome().getVolume(), audioEngine.getMetronome().getPan(), audioEngine.getMetronome().getSound(), audioEngine.getMetronome().getAccent() });
 }
 
 // ── 設定と一覧 ──────────────────────────────────────────────────────

@@ -20,7 +20,7 @@ private:
         const Track* track { nullptr };   // 比べるためだけに使う (消えていることがある)
         juce::String exe;
         std::unique_ptr<AppAudioCapture> device;                 // アプリ未選択や、始められなかった時は無し
-        std::shared_ptr<AudioEngine::AppCaptureVoice> voice;
+        std::shared_ptr<AppAudioMix::Voice> voice;
     };
     static Capture start(Track&, double sampleRate);
     static bool matches(const std::vector<Capture>&, const std::vector<Track*>&);

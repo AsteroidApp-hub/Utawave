@@ -56,18 +56,18 @@ private:
 
     void measureDelays(bool includeClick);
     int  folderLatency(Track* folder);
-    static void setDelay(TrackDelay& d, int samples, int blockSize);
 
     void renderBlock(double posStart, int n);
     void collectActiveTracks(const PlaybackSnapshot& snap);
     void renderAudioTracks(PlaybackSnapshot& snap, double posStart, int n);
     void renderAudioTrack(PlaybackSnapshot& snap, int ai, double posStart, int n);
-    void renderMidiTrack(MidiPlayback& mp, double posStart, int n);
+    void renderMidiTrack(PlaybackSnapshot::Midi& mp, double posStart, int n);
     void addTrackOut(const PlaybackSnapshot& snap, int trackIdx, Track* track, const juce::AudioBuffer<float>& buf, int n);
     void mixFolders(int n);
     void mixReverb(int n);
     void renderClick(Track* click, double posStart, int n);
     void copyToOutput(juce::AudioBuffer<float>& out, int feedPos, int n) const;
+    void delayTrack(int ti, juce::AudioBuffer<float>& buf, int n) { if (ti < (int) trackDelays.size()) trackDelays[(size_t) ti].process(buf, n); }
 
     AudioEngine& eng;
     const double sr, startSec;
@@ -83,8 +83,8 @@ private:
 
     // プラグイン遅延補正 (PDC)
     int  masterLatency { 0 }, totalSkip { 0 };
-    std::vector<TrackDelay> trackDelays;     // 添字 = トラック番号
-    TrackDelay clickDelay;
+    std::vector<DelayLine> trackDelays;     // 添字 = トラック番号
+    DelayLine clickDelay;
     bool clickPlays { false };
     std::unordered_map<Track*, int> folderLatencies;
 
@@ -157,7 +157,7 @@ AudioEngine::OfflineRender::OfflineRender(AudioEngine& e, double start, int tota
     : eng(e), sr(e.currentSampleRate), startSec(start), totalSamples(total),
       blockSize(e.currentBufferSize > 0 ? juce::jmin(e.currentBufferSize, 8192) : 1024),
       preFader(pre),
-      startSnap(e.grabSnapshot()), cfg(e.grabAppSettings()),
+      startSnap(e.snapshot.get()), cfg(e.songSettings.get()),
       bounce(e, sr, blockSize),
       mix(2, blockSize), midiBuf(2, blockSize), clickBuf(2, blockSize)
 {
@@ -177,8 +177,7 @@ AudioEngine::OfflineRender::OfflineRender(AudioEngine& e, double start, int tota
     // 再生用のワーカーは audio thread 専用なので、書き出しの間だけ自分のものを起こす。
     // 「オーディオのマルチコア処理」が OFF なら 1 本で処理する (スレッド非対応のプラグイン向け)
     if (eng.multicoreEnabled.load())
-        pool.start(eng.forcedWorkerCount >= 0 ? eng.forcedWorkerCount
-                                              : juce::jmax(0, juce::SystemStats::getNumCpus() - 2));
+        pool.start(eng.workersToUse());
 }
 
 // 書き出し中は、停止中のプレビューとモニターの返しを休ませる。同じプラグインを 2 つのスレッドから
@@ -188,11 +187,7 @@ AudioEngine::OfflineRender::BounceSession::BounceSession(AudioEngine& e, double 
     : eng(e), sr(sampleRate), block(blockSize)
 {
     eng.offlineRenderActive.store(true);
-    if (! eng.waitForCallbackToLeave())
-    {
-        const juce::SpinLock::ScopedLockType l(eng.monConfigLock);
-        if (eng.activeMonConfig) untouchable = eng.activeMonConfig->chain;
-    }
+    if (! eng.waitForCallbackToLeave()) untouchable = eng.monitor.getSource()->chain;
 }
 
 // 戻す設定は今の値を使う。書き出し中に機器が切り替わっていると、始めた時の値では古い。
@@ -241,12 +236,6 @@ int AudioEngine::OfflineRender::folderLatency(Track* folder)
     return folderLatencies[folder] = bounce.prepare(folder->getPluginChain());
 }
 
-void AudioEngine::OfflineRender::setDelay(TrackDelay& d, int samples, int blockSize)
-{
-    d.delaySamples = samples;
-    if (samples > 0) d.buf.setSize(2, samples + blockSize, false, true, true);
-}
-
 // プラグインの遅延を揃える。一番遅いトラックに他を合わせ、全体の遅れ (トラックの最大 + マスター) は
 // 先頭に余分に描いて読み飛ばす。遅延のあるプラグインが無ければ何もしないのと同じ。
 //  - Pre-Fader は波形だけ (INS を通さない) なので、INS の遅延は 0
@@ -281,15 +270,15 @@ void AudioEngine::OfflineRender::measureDelays(bool includeClick)
     }
     maxLatency = juce::jmax(maxLatency, clickLatency);
 
-    if (! preFader && eng.masterChain) masterLatency = bounce.prepare(*eng.masterChain);
+    if (! preFader) masterLatency = bounce.prepare(*eng.masterChain);
     totalSkip = maxLatency + masterLatency;
 
     if (maxLatency > 0 && maxIdx >= 0)
     {
         trackDelays.resize((size_t) (maxIdx + 1));
-        for (auto& [ti, lat] : latencies) setDelay(trackDelays[(size_t) ti], maxLatency - lat, blockSize);
+        for (auto& [ti, lat] : latencies) trackDelays[(size_t) ti].prepare(maxLatency - lat, maxLatency - lat + blockSize);
     }
-    setDelay(clickDelay, totalSkip - clickLatency, blockSize);
+    clickDelay.prepare(totalSkip - clickLatency, totalSkip - clickLatency + blockSize);
 }
 
 // ── 描画 ─────────────────────────────────────────────────────────────
@@ -314,11 +303,11 @@ void AudioEngine::OfflineRender::renderBlock(double posStart, int n)
 {
     mix.setSize(2, n, false, false, true);
     mix.clear();
-    if (cfg) fillPlayHead(head, posStart, sr, *cfg, /*playing*/ true, /*recording*/ false, /*looping*/ false, 0.0, 0.0);
+    head.update(posStart, sr, *cfg, /*playing*/ true, /*recording*/ false, nullptr);
 
     bool clickOn = false;
     {
-        const auto snap = eng.grabSnapshot();
+        const auto snap = eng.snapshot.get();
         collectActiveTracks(*snap);
         renderAudioTracks(*snap, posStart, n);
 
@@ -342,11 +331,8 @@ void AudioEngine::OfflineRender::renderBlock(double posStart, int n)
 
     if (! preFader)
     {
-        if (eng.masterChain)
-        {
-            noMidi.clear();
-            runInserts(*eng.masterChain, mix, noMidi, &head);
-        }
+        noMidi.clear();
+        runInserts(*eng.masterChain, mix, noMidi, &head);
         mix.applyGain(eng.masterGain.load());
     }
     if (clickOn) addStereo(mix, clickBuf, n, clickGains);   // 再生と同じく、マスターは通さない
@@ -396,7 +382,7 @@ void AudioEngine::OfflineRender::renderAudioTrack(PlaybackSnapshot& snap, int ai
     buf.setSize(2, n, false, false, true);
     buf.clear();
 
-    eng.renderTrackClips(snap, ti, buf, scratchBufs[(size_t) ai], posStart, n, /*allowStreaming*/ false);
+    snap.addClips(ti, buf, scratchBufs[(size_t) ai], posStart, n, { sr, eng.recording.getMuteFrom(), /*ahead*/ false });
     if (auto* r = snap.rendererOf(ti)) r->renderBlockOffline(buf, n, &head);
 
     if (! preFader)
@@ -404,11 +390,11 @@ void AudioEngine::OfflineRender::renderAudioTrack(PlaybackSnapshot& snap, int ai
         juce::MidiBuffer none;
         runInserts(activeTracks[(size_t) ai]->getPluginChain(), buf, none, &head);
     }
-    eng.applyTrackDelay(trackDelays, ti, buf, n);
+    delayTrack(ti, buf, n);
 }
 
 // 内蔵シンセが ON ならその音、OFF なら MIDI を INS (VST 音源) に渡して鳴らす。結果は midiBuf
-void AudioEngine::OfflineRender::renderMidiTrack(MidiPlayback& mp, double posStart, int n)
+void AudioEngine::OfflineRender::renderMidiTrack(PlaybackSnapshot::Midi& mp, double posStart, int n)
 {
     auto& syn = synths[mp.trackIdx];
     if (syn == nullptr)
@@ -426,7 +412,7 @@ void AudioEngine::OfflineRender::renderMidiTrack(MidiPlayback& mp, double posSta
     midiBuf.clear();
     if (mp.track->isSynthEnabled()) syn->processBlock(midiBuf, midi);
     runInserts(mp.track->getPluginChain(), midiBuf, midi, &head);
-    eng.applyTrackDelay(trackDelays, mp.trackIdx, midiBuf, n);
+    delayTrack(mp.trackIdx, midiBuf, n);
 }
 
 // Pre-Fader は波形そのまま (音量 / パン / リバーブ / フォルダのどれも通さない)
@@ -466,7 +452,7 @@ void AudioEngine::OfflineRender::mixReverb(int n)
 void AudioEngine::OfflineRender::renderClick(Track* click, double posStart, int n)
 {
     clickBuf.setSize(2, n, false, false, true);
-    clickSynth.render(clickBuf.getWritePointer(0), n, sr, eng.clickBlockAt(posStart, cfg.get()), /*allowNew*/ true);
+    clickSynth.render(clickBuf.getWritePointer(0), n, sr, eng.metronome.blockAt(posStart, cfg.get()), /*allowNew*/ true);
     noMidi.clear();
     finishClick(click, clickBuf, noMidi, &head, clickDelay, n);
 

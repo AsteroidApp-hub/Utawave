@@ -678,7 +678,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         expectWithinAbsoluteError(pL, 1.0f, 0.03f, "child routes through folder at unity");
         expectWithinAbsoluteError(pR, 1.0f, 0.03f, "R matches L");
         const int folderIdx = s.tm->indexOf(folder);
-        expect(s.engine.getTrackOutputPeakL(folderIdx) > -20.0f,
+        expect(s.engine.getMeters().getTrackPeakL(folderIdx) > -20.0f,
                "folder meter shows bus level while playing");
 
         // (2) フォルダ Vol -6.02dB (gain 0.5): 子だけ半分 → 0.25 + 0.5 = 0.75
@@ -698,9 +698,9 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         // VU は時定数 300ms の追従なので同じ時間では途中 (-30dB 前後) — 凍結 (-6dB 付近) との
         // 区別には -20dB 閾値で十分
         runBlocks(s.engine, 80);
-        expect(s.engine.getTrackOutputPeakL(folderIdx) <= -90.0f,
+        expect(s.engine.getMeters().getTrackPeakL(folderIdx) <= -90.0f,
                "muted folder Peak decays instead of freezing");
-        expect(s.engine.getTrackOutputVUL(folderIdx) <= -20.0f,
+        expect(s.engine.getMeters().getTrackVUL(folderIdx) <= -20.0f,
                "muted folder VU decays instead of freezing");
         folder->setMuted(false);
 
@@ -818,12 +818,12 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
     // 取り込みは outputChannelData にしか触れない) なので個別検証しない。
     void testAppCaptureMix()
     {
-        using Voice = AudioEngine::AppCaptureVoice;
+        using Voice = AppAudioMix::Voice;
         auto makeVoices = [](std::initializer_list<std::shared_ptr<Voice>> vs)
         {
-            auto out = std::make_shared<AudioEngine::AppCaptureVoices>();
+            auto out = std::make_shared<AppAudioMix::Voices>();
             for (auto& v : vs) out->push_back(v);
-            return std::shared_ptr<const AudioEngine::AppCaptureVoices>(out);
+            return std::shared_ptr<const AppAudioMix::Voices>(out);
         };
 
         beginTest("app capture: voice mixes into output + mirror, honours gain, detaches");
@@ -838,8 +838,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             voice->ring = ring;
             voice->gainL.store(0.5f);
             voice->gainR.store(0.5f);
-            engine.setAppCaptureVoices(makeVoices({ voice }));
-            expect(engine.hasAppCaptureVoices(), "hasAppCaptureVoices true after publish");
+            engine.getAppAudio().setVoices(makeVoices({ voice }));
+            expect(! engine.getAppAudio().isEmpty(), "hasAppCaptureVoices true after publish");
 
             auto mirror = std::make_shared<StreamMirrorRing>();
             engine.setMirrorRing(mirror);
@@ -903,8 +903,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expect(std::abs(outL[0] - 0.8f) < 1.0e-4f, "resumes after re-priming");
 
             // (6) 解除後は混ざらない
-            engine.setAppCaptureVoices(nullptr);
-            expect(!engine.hasAppCaptureVoices(), "hasAppCaptureVoices false after detach");
+            engine.getAppAudio().setVoices(nullptr);
+            expect(!! engine.getAppAudio().isEmpty(), "hasAppCaptureVoices false after detach");
             pushConst(kBlock);
             runBlock();
             expect(std::abs(outL[0]) < 1.0e-6f, "detached voices no longer mix");
@@ -920,7 +920,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             }
             auto voice2 = std::make_shared<Voice>();
             voice2->ring = ring2;
-            engine.setAppCaptureVoices(makeVoices({ voice2 }));
+            engine.getAppAudio().setVoices(makeVoices({ voice2 }));
             runBlock();
             expect(std::abs(outL[0]) < 1.0e-6f,
                    "fresh voice re-primes (no stale reader state carryover)");
@@ -936,7 +936,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             ring3->reset(kSR);
             auto voice3 = std::make_shared<Voice>();
             voice3->ring = ring3;
-            engine.setAppCaptureVoices(makeVoices({ voice2, voice3 }));
+            engine.getAppAudio().setVoices(makeVoices({ voice2, voice3 }));
             auto push3 = [&ring3](int n)
             {
                 std::vector<float> l((size_t) n, 0.2f), r((size_t) n, 0.2f);
@@ -963,14 +963,14 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             chain.addPlugin(std::make_unique<GainFakePlugin>(2.0f));
             chain.prepareToPlay(kSR, kBlock);
             voice2->chain = &chain;
-            engine.setAppCaptureVoices(makeVoices({ voice2 }));
+            engine.getAppAudio().setVoices(makeVoices({ voice2 }));
             // リングには 0.8 の在庫 (目標水位分) が残っているので、読まれるのは 0.8 → ×2 = 1.6
             { std::vector<float> l((size_t) kBlock, 0.8f); ring2->push(l.data(), l.data(), kBlock); }
             runBlock();
             expect(std::abs(outL[0] - 1.6f) < 1.0e-3f, "INS chain applies to captured audio (0.8 x2)");
-            expect(engine.getPeakL() > 3.0f,
+            expect(engine.getMeters().getPeakL() > 3.0f,
                    "master peak meter reflects captured audio (~+4 dBFS)");
-            engine.setAppCaptureVoices(nullptr);
+            engine.getAppAudio().setVoices(nullptr);
         }
 
         beginTest("app capture: mixes on top of playback and follows track solo rules");
@@ -984,9 +984,9 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
 
             auto ring = std::make_shared<StreamMirrorRing>();
             ring->reset(kSR);
-            auto voice = std::make_shared<AudioEngine::AppCaptureVoice>();
+            auto voice = std::make_shared<AppAudioMix::Voice>();
             voice->ring = ring;
-            s.engine.setAppCaptureVoices(makeVoices({ voice }));
+            s.engine.getAppAudio().setVoices(makeVoices({ voice }));
 
             std::vector<float> inSilence((size_t) kBlock, 0.0f);
             const float* ins[2] = { inSilence.data(), inSilence.data() };
@@ -1020,7 +1020,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             for (int b = 0; b < 12; ++b) { pushConst(kBlock); runBlock(); }
             expect(std::abs(outL[0] - 0.8f) < 0.01f, "app voice solo silences normal tracks");
 
-            s.engine.setAppCaptureVoices(nullptr);
+            s.engine.getAppAudio().setVoices(nullptr);
         }
     }
 
@@ -1292,12 +1292,12 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
                 cfg.meterChanges = { { 0, 4, 4 }, { 1, 3, 4 } };
             }
             s.engine.setAppSettings(cfg);
-            s.engine.setMetronomeBpm(120.0);
-            s.engine.setMetronomeBeatsPerBar(4);
-            s.engine.setMetronomeSound(k.sound);
-            s.engine.setMetronomeAccent(k.accent);
-            s.engine.setMetronomeRateMul(k.rate);
-            s.engine.setMetronomePan(k.pan);
+            s.engine.getMetronome().setBpm(120.0);
+            s.engine.getMetronome().setBeatsPerBar(4);
+            s.engine.getMetronome().setSound(k.sound);
+            s.engine.getMetronome().setAccent(k.accent);
+            s.engine.getMetronome().setRateMul(k.rate);
+            s.engine.getMetronome().setPan(k.pan);
             s.start();
 
             const int blocks = 420;   // ~4.5 秒
@@ -1360,7 +1360,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             // 3 拍目 (72000 サンプル) の 100 サンプル前で 120 → 30 BPM。同じブロックの中で起きる
             cfg.bpmChanges = { { 0.0, 120.0 }, { 71900.0 / kSR, 30.0 } };
             s.engine.setAppSettings(cfg);
-            s.engine.setMetronomeSound(2);
+            s.engine.getMetronome().setSound(2);
             s.start();
             s.engine.play();
             auto live = playToBuffer(s.engine, 200);
@@ -1378,8 +1378,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expect(writeMonoConstWav(wav, (int) (4 * kSR), 0.0f), "source write");
             auto* other = s.addConstTrack(wav, 4.0);
             s.tm->addClickTrack()->setVolume(0.0f);
-            s.engine.setMetronomeBpm(120.0);
-            s.engine.setMetronomeSound(2);
+            s.engine.getMetronome().setBpm(120.0);
+            s.engine.getMetronome().setSound(2);
             s.start();
             s.engine.play();
             auto onlyAt = [&](int fromBlock, int blocks, int sample)
@@ -1393,9 +1393,9 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expect(clickOnsets(playToBuffer(s.engine, 22)).empty(), "silent while another track is soloed");
             other->setSoloed(false);                                                  // 0.75 秒 = 拍 1 の途中
             expect(onlyAt(70, 40, 48000), "un-solo: next beat only");                 // 〜 1.17 秒
-            s.engine.setMetronomeEnabled(false);
+            s.engine.getMetronome().setEnabled(false);
             playToBuffer(s.engine, 40);                                               // 〜 1.60 秒 (拍 3 は黙る)
-            s.engine.setMetronomeEnabled(true);
+            s.engine.getMetronome().setEnabled(true);
             expect(onlyAt(150, 45, 96000), "un-mute: next beat only");                // 〜 2.08 秒
         }
     }
@@ -1653,16 +1653,16 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         dev.outLatency = 960;   // 20ms @48k
         engine.audioDeviceAboutToStart(&dev);
 
-        expectWithinAbsoluteError(engine.getDeviceRoundTripLatencySecs(), 0.030, 1e-9);
+        expectWithinAbsoluteError(engine.getLatency().getRoundTripSecs(), 0.030, 1e-9);
 
-        engine.setRecordingLatencyComp(true, 5.0);
-        expectWithinAbsoluteError(engine.getRecordingLatencyCompSecs(), 0.035, 1e-9);
+        engine.getLatency().setPreference(true, 5.0);
+        expectWithinAbsoluteError(engine.getLatency().getRecordingSecs(), 0.035, 1e-9);
 
-        engine.setRecordingLatencyComp(false, 12.0);   // 自動 OFF は手動分のみ
-        expectWithinAbsoluteError(engine.getRecordingLatencyCompSecs(), 0.012, 1e-9);
+        engine.getLatency().setPreference(false, 12.0);   // 自動 OFF は手動分のみ
+        expectWithinAbsoluteError(engine.getLatency().getRecordingSecs(), 0.012, 1e-9);
 
-        engine.setRecordingLatencyComp(true, -40.0);   // 手動マイナスで自動分を打ち消せる
-        expectWithinAbsoluteError(engine.getRecordingLatencyCompSecs(), -0.010, 1e-9);
+        engine.getLatency().setPreference(true, -40.0);   // 手動マイナスで自動分を打ち消せる
+        expectWithinAbsoluteError(engine.getLatency().getRecordingSecs(), -0.010, 1e-9);
 
         engine.audioDeviceStopped();
     }
@@ -1696,9 +1696,9 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             if (k.master > 0) s.engine.getMasterChain().addPlugin(std::make_unique<LatencyFakePlugin>(k.master));
             auto* voice = s.tm->addTrack({}, false);
             voice->setRecArmed(true);
-            s.engine.setRecordingLatencyComp(k.automatic, 0.0);
+            s.engine.getLatency().setPreference(k.automatic, 0.0);
             s.start();
-            expectWithinAbsoluteError(s.engine.getPlaybackLatencySecs(), (k.track + k.master) / kSR, 1.0e-9);
+            expectWithinAbsoluteError(s.engine.getLatency().getPlaybackSecs(), (k.track + k.master) / kSR, 1.0e-9);
 
             RecordingManager mgr(s.engine, *s.tm, s.fmt);
             auto recDir = tempDir.getChildFile("heard_rec");
@@ -1741,17 +1741,17 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             backing->getPluginChain().addPlugin(std::make_unique<LatencyFakePlugin>(3000));
             s.engine.getMasterChain().addPlugin(std::make_unique<LatencyFakePlugin>(5000));
             s.tm->addClickTrack()->setVolume(0.0f);
-            s.engine.setMetronomeBpm(60.0);
-            s.engine.setMetronomeSound(2);
+            s.engine.getMetronome().setBpm(60.0);
+            s.engine.getMetronome().setSound(2);
             s.start();
             s.engine.play();
             auto live = playToBuffer(s.engine, 40);
-            s.engine.setMetronomeEnabled(false);                // 1 拍目の音は遅延の途中 → 最後まで出る
+            s.engine.getMetronome().setEnabled(false);                // 1 拍目の音は遅延の途中 → 最後まで出る
             auto rest = playToBuffer(s.engine, 60);
             const auto on = clickOnsets(live);
             expect(! on.empty() && std::abs(on.front() - 8000) <= 1, "first beat is delayed by 8000 samples");
             expect(on.size() == 1, "one strike");
-            s.engine.setMetronomeEnabled(true);
+            s.engine.getMetronome().setEnabled(true);
             backing->setMuted(true);
             auto later = playToBuffer(s.engine, 60);
             expect(clickOnsets(rest).empty() || clickOnsets(rest).front() > 0, "no stray strike");
@@ -1791,40 +1791,40 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expect(w != nullptr, "writer create");
             tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w.release(), bg, 65536);
         }
-        s.engine.setRecordingTarget(tw.get(), nullptr, 0, false);
+        s.engine.getRecordingFeed().setTargets({ { tw.get(), nullptr, 0, false } });
 
         // ── A: カウントイン遡及録音 (writeFrom 0.2 < recStart 0.5) ──
         // 再生 0.0 から開始し、書き込みは 0.2 から (R 位置 0.5 を待たない)
-        s.engine.setRecordingActive(true, 0.5, 0.2);
+        s.engine.getRecordingFeed().setActive(true, 0.5, 0.2);
         s.engine.setPosition(0.0);
         s.engine.play();
         const int blocksA = 94;   // ~1.0s
         runBlocksWithInput(s.engine, blocksA, 0.25f);
         const double elapsedA  = blocksA * blockSecs;
-        const double recordedA = (double)s.engine.getRecordedSampleCount() / kSR;
+        const double recordedA = (double)s.engine.getRecordingFeed().getSampleCount() / kSR;
         expectWithinAbsoluteError(recordedA, elapsedA - 0.2, 2.0 * blockSecs);
         s.engine.stop();
-        s.engine.setRecordingActive(false);
+        s.engine.getRecordingFeed().setActive(false);
 
         // ── B: ループ内の途中から録音 → ラップ後も書き続ける (ゲートがループ頭へ移動) ──
         // loop [0.3, 0.8] / recStart = writeFrom = 0.5 / 再生は 0.45 から
         s.engine.setLoopRange(0.3, 0.8, true);
-        s.engine.setRecordingActive(true, 0.5, 0.5);
+        s.engine.getRecordingFeed().setActive(true, 0.5, 0.5);
         s.engine.setPosition(0.45);
         s.engine.play();
         const int blocksB = 60;   // ~0.64s (途中で 0.8 → 0.3 へ 1 回ラップ)
         runBlocksWithInput(s.engine, blocksB, 0.25f);
         const double elapsedB  = blocksB * blockSecs;
-        const double recordedB = (double)s.engine.getRecordedSampleCount() / kSR;
+        const double recordedB = (double)s.engine.getRecordingFeed().getSampleCount() / kSR;
         // 期待値 = 全駆動時間 − ゲート前 (0.45 → 0.5 の 0.05s)。ラップ後 (0.3 → ...) も
         // 全て録音される。ゲートが移動しない旧バグでは 0.3 → 0.5 が毎周欠けて大きく下回る
         expectWithinAbsoluteError(recordedB, elapsedB - 0.05, 3.0 * blockSecs);
         s.engine.stop();
-        s.engine.setRecordingActive(false);
+        s.engine.getRecordingFeed().setActive(false);
         s.engine.setLoopRange(0.0, 0.0, false);
 
         // 後始末 (teardown バリアは audio thread 不在のため即時)
-        s.engine.setRecordingTarget(nullptr, nullptr);
+        s.engine.getRecordingFeed().setTargets({});
         tw.reset();
         bg.stopThread(2000);
         expect(wav.existsAsFile() && wav.getSize() > 0, "recorded file has data");
@@ -2046,7 +2046,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         runBlocksWithInput(s.engine, 40, 0.25f);
 
         const double expFileStart = 1.0 + lateBlocks * blockSecs;
-        expectWithinAbsoluteError(s.engine.getRetroFirstWritePosSecs(0.0), expFileStart,
+        expectWithinAbsoluteError(s.engine.getRecordingFeed().getRetroFirstWritePos(0.0), expFileStart,
                                   blockSecs * 1.5);
 
         const double endPos = s.engine.getCurrentPositionSeconds();
@@ -2065,9 +2065,9 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         }
 
         // マーカーは解除では消えず (停止処理が配置で読むため)、次の登録でリセットされる
-        expect(s.engine.getRetroFirstWritePosSecs(-1.0) >= 0.0, "marker retained after teardown");
+        expect(s.engine.getRecordingFeed().getRetroFirstWritePos(-1.0) >= 0.0, "marker retained after teardown");
         expect(mgr.startRetrospective(track, 2.0), "second retro capture starts");
-        expectWithinAbsoluteError(s.engine.getRetroFirstWritePosSecs(123.0), 123.0, 1e-9);
+        expectWithinAbsoluteError(s.engine.getRecordingFeed().getRetroFirstWritePos(123.0), 123.0, 1e-9);
         mgr.stopRetrospective(false, 2.0);   // 破棄 (後始末)
     }
 
@@ -2103,18 +2103,18 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w.release(), bg, 65536);
         }
         // stereo=true で登録するが、駆動は 1 入力チャンネルのみ (runBlocksWithInput)
-        s.engine.setRecordingTarget(tw.get(), nullptr, 0, /*stereo=*/true);
+        s.engine.getRecordingFeed().setTargets({ { tw.get(), nullptr, 0, /*stereo=*/true } });
 
-        s.engine.setRecordingActive(true, 0.0, 0.0);
+        s.engine.getRecordingFeed().setActive(true, 0.0, 0.0);
         s.engine.setPosition(0.0);
         s.engine.play();
         runBlocksWithInput(s.engine, 40, 0.25f);   // ここで旧コードは境界外参照でクラッシュ
         s.engine.stop();
-        s.engine.setRecordingActive(false);
+        s.engine.getRecordingFeed().setActive(false);
 
-        expect(s.engine.getRecordedSampleCount() > 0, "stereo writer received samples from mono input");
+        expect(s.engine.getRecordingFeed().getSampleCount() > 0, "stereo writer received samples from mono input");
 
-        s.engine.setRecordingTarget(nullptr, nullptr);
+        s.engine.getRecordingFeed().setTargets({});
         tw.reset();
         bg.stopThread(2000);
         expect(wav.existsAsFile() && wav.getSize() > 0, "stereo/mono recorded file has data");
@@ -2207,8 +2207,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             Scene c;
             c.tm->addClickTrack();
             c.start();
-            c.engine.setMetronomeBpm(120.0);      // 1 拍 0.5 秒
-            c.engine.setMetronomeEnabled(true);
+            c.engine.getMetronome().setBpm(120.0);      // 1 拍 0.5 秒
+            c.engine.getMetronome().setEnabled(true);
             c.engine.setLoopRange(0.5, 1.0, true);   // 1 拍だけのループ
             c.engine.setPosition(0.75);
             c.engine.play();
@@ -2325,7 +2325,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
                 Scene s;                          // キーボードの演奏先でも、停止したら鳴り止む
                 addMidiNote(s, synth, 0.1, 4.0);
                 s.start();
-                s.engine.setLiveMidiTargetTrack(0);
+                s.engine.getLiveMidi().setTarget(0);
                 s.engine.play();
                 runBlocks(s.engine, 20);
                 s.engine.stop();
@@ -2424,8 +2424,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             auto* t = s.tm->addTrack({}, false);   // 空トラック (クリップ無し)
             t->setVolume(0.0f); t->setPan(0.0f);
             s.start();                              // 停止中 (play しない)
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             s.engine.setMonitorChain(nullptr, t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
             const float peak = runWithInput(s.engine, 4, 0.25f);
             expect(std::abs(peak - 0.25f) < 0.01f, "dry monitor returns input unchanged (~0.25)");
@@ -2438,8 +2438,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f);
             t->getPluginChain().addPlugin(std::make_unique<GainFakePlugin>(2.0f));
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
             const float peak = runWithInput(s.engine, 4, 0.25f);
             expect(std::abs(peak - 0.5f) < 0.01f, "INS (gain x2) is applied to the monitor return (~0.5)");
@@ -2453,8 +2453,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f);
             t->getPluginChain().addPlugin(std::make_unique<GainFakePlugin>(2.0f));
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             s.engine.setMonitorChain(nullptr, t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
             const float peak = runWithInput(s.engine, 4, 0.25f);
             expect(std::abs(peak - 0.25f) < 0.01f,
@@ -2487,8 +2487,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
                 auto* t = s.addConstTrack(wav, 1.0);
                 t->getPluginChain().addPlugin(std::make_unique<GainFakePlugin>(2.0f));
                 s.start();
-                s.engine.setInputMonitoringActive(true);
-                s.engine.setMonitorReverbSend(0.0f);
+                s.engine.getMonitor().setActive(true);
+                s.engine.getMonitor().setReverbSend(0.0f);
                 s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
                 s.engine.play();
                 const float peak = runWithInput(s.engine, 12, 0.0f);
@@ -2506,8 +2506,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f);
             t->getPluginChain().addPlugin(std::make_unique<GainFakePlugin>(2.0f));
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
 
             s.engine.setOfflineRenderActiveForTests(true);
@@ -2531,7 +2531,7 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f);
             t->getPluginChain().addPlugin(BuiltInFactory::create("utawave.reverb"));
             s.start();
-            s.engine.setInputMonitoringActive(true);
+            s.engine.getMonitor().setActive(true);
             s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
             expect(runWithInput(s.engine, 40, 0.5f) > 0.1f, "the voice is returned through the reverb");
             juce::AudioBuffer<float> out;
@@ -2552,8 +2552,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f);
             t->setInputChannel(0);
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             s.engine.setMonitorChain(nullptr, t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
 
             juce::AudioBuffer<float> out(2, kBlock), in(2, kBlock);
@@ -2580,8 +2580,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f);
             t->setInputChannel(0);
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             s.engine.setMonitorChain(nullptr, t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
 
             juce::AudioBuffer<float> out(2, kBlock), in(2, kBlock);
@@ -2626,8 +2626,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             auto* t = s.tm->addTrack({}, false);     // mono
             t->setVolume(0.0f); t->setInputChannel(0);
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
 
             float pL = 0, pR = 0;
             runPanned(s, -1.0f, &pL, &pR);           // ハードL
@@ -2647,8 +2647,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             auto* t = s.tm->addTrack({}, false);     // mono
             t->setPan(0.0f); t->setInputChannel(0);
             s.start();
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
 
             auto monitorPeak = [&s](Track* tr) -> float
             {
@@ -2686,8 +2686,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             t->setVolume(0.0f); t->setPan(0.0f); t->setInputChannel(0);
             t->getPluginChain().addPlugin(std::make_unique<PrepareGatedFakePlugin>(2.0f));
 
-            s.engine.setInputMonitoringActive(true);
-            s.engine.setMonitorReverbSend(0.0f);
+            s.engine.getMonitor().setActive(true);
+            s.engine.getMonitor().setReverbSend(0.0f);
             // setMonitorChain が未 prepare を検出して prepareToPlay する → ゲインが効く
             s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(),
                                      t->getPan(), t->getVolume());
@@ -2771,17 +2771,17 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         expect(s.tm->getTrack(0) == b, "b moved to index 0");
 
         s.engine.ensureLiveMidiTargetPrepared(*s.tm, 0);
-        s.engine.setLiveMidiTargetTrack(0);
-        s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+        s.engine.getLiveMidi().setTarget(0);
+        s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
         float pL = 0, pR = 0;
         runBlocks(s.engine, 8, &pL, &pR);
         expect(pL < 0.01f, "synth-off track b at index 0 stays silent (not a's synth)");
-        s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 69));
+        s.engine.getLiveMidi().push(juce::MidiMessage::noteOff(1, 69));
         runBlocks(s.engine, 30);
 
         s.engine.ensureLiveMidiTargetPrepared(*s.tm, 1);
-        s.engine.setLiveMidiTargetTrack(1);
-        s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+        s.engine.getLiveMidi().setTarget(1);
+        s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
         runBlocks(s.engine, 8, &pL, &pR);
         expectWithinAbsoluteError(pL, 0.25f, 0.03f, "track a at index 1 sounds");
     }
@@ -2853,8 +2853,8 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
         auto* t = s.tm->addTrack({}, false);
         t->setMidiTrack(true); t->setSynthEnabled(true); t->setSynthWaveform(0); t->setVolume(0.0f);
         s.start();
-        s.engine.setLiveMidiTargetTrack(0);
-        s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+        s.engine.getLiveMidi().setTarget(0);
+        s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
         runBlocks(s.engine, 8);
 
         std::vector<float> sound;
@@ -2897,9 +2897,9 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             Scene s;
             auto* t = addEmptyMidiTrack(s, /*synthOn*/ true);
             s.start();
-            s.engine.setLiveMidiTargetTrack(0);
+            s.engine.getLiveMidi().setTarget(0);
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
             float pL = 0, pR = 0;
             runBlocks(s.engine, 8, &pL, &pR);
             expectWithinAbsoluteError(pL, 0.25f, 0.03f,
@@ -2907,30 +2907,30 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             expectWithinAbsoluteError(pR, 0.25f, 0.03f,
                                       "stopped: synth sounds on live note-on (R)");
             // 停止中のライブ演奏でも Peak/VU が反応する (マスター + トラック出力メータ)
-            expect(s.engine.getPeakL() > -40.0f, "stopped: master peak reacts to live playing");
-            expect(s.engine.getTrackOutputPeakL(0) > -40.0f, "stopped: track meter reacts to live playing");
+            expect(s.engine.getMeters().getPeakL() > -40.0f, "stopped: master peak reacts to live playing");
+            expect(s.engine.getMeters().getTrackPeakL(0) > -40.0f, "stopped: track meter reacts to live playing");
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 69));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOff(1, 69));
             runBlocks(s.engine, 30);   // リリース 50ms を通過
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL < 0.01f, "stopped: silent after live note-off");
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL > 0.1f, "held note sounds before target change");
-            s.engine.setLiveMidiTargetTrack(-1);
+            s.engine.getLiveMidi().setTarget(-1);
             runBlocks(s.engine, 30);
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL < 0.01f, "target cleared: hanging note is stopped (allNotesOff)");
 
             // 押しっぱなしのまま synth を ON→OFF に切替えても note-off は落とさない
             // (ゲートは note-on のみ。落とすと停止中プレビューがボイスを鳴らし続ける)
-            s.engine.setLiveMidiTargetTrack(0);
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+            s.engine.getLiveMidi().setTarget(0);
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL > 0.1f, "note sounds before synth toggle");
             t->setSynthEnabled(false);
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 69));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOff(1, 69));
             runBlocks(s.engine, 30);
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL < 0.01f, "note-off delivered even after synth was disabled mid-hold");
@@ -2942,45 +2942,45 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             auto* t = addEmptyMidiTrack(s, /*synthOn*/ false);
             t->getPluginChain().addPlugin(std::make_unique<MidiTriggeredFakePlugin>());
             s.start();
-            s.engine.setLiveMidiTargetTrack(0);
+            s.engine.getLiveMidi().setTarget(0);
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
             float pL = 0, pR = 0;
             runBlocks(s.engine, 4, &pL, &pR);
             expectWithinAbsoluteError(pL, 0.5f, 0.03f,
                                       "stopped: live MIDI reaches the INS chain (VSTi)");
-            expect(s.engine.getPeakL() > -40.0f, "stopped: master peak reacts to chain output");
-            expect(s.engine.getTrackOutputPeakL(0) > -40.0f, "stopped: track meter reacts to chain output");
+            expect(s.engine.getMeters().getPeakL() > -40.0f, "stopped: master peak reacts to chain output");
+            expect(s.engine.getMeters().getTrackPeakL(0) > -40.0f, "stopped: track meter reacts to chain output");
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 60));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOff(1, 60));
             runBlocks(s.engine, 2);
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL < 0.01f, "stopped: chain silent after note-off");
 
             // ターゲット解除でチェーンの処理自体が止まる (押しっぱなしでも鳴り続けない)
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
             runBlocks(s.engine, 2, &pL, &pR);
             expect(pL > 0.3f, "held chain note sounds before target change");
-            s.engine.setLiveMidiTargetTrack(-1);
+            s.engine.getLiveMidi().setTarget(-1);
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL < 0.01f, "target cleared: chain stops rendering");
 
             // ターゲットを戻しても鳴り出さない: 停止中の切替時に旧チェーンへ all-notes-off
             // (liveMidiChainFlush) が届いている (旧実装は flush が再生ループ専用で、押しっぱなし
             // ノートがプラグイン内部に残り、再ターゲットで復活して鳴り続けた)
-            s.engine.setLiveMidiTargetTrack(0);
+            s.engine.getLiveMidi().setTarget(0);
             runBlocks(s.engine, 4, &pL, &pR);
             expect(pL < 0.01f, "re-target: stale held note was flushed while stopped");
 
             // ミュート中もイベントはチェーンへ届く (出力だけ混ぜない):
             // ミュート中に離した鍵がミュート解除後に鳴り残らない
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 62, (juce::uint8) 100));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 62, (juce::uint8) 100));
             runBlocks(s.engine, 2, &pL, &pR);
             expect(pL > 0.3f, "note sounds before mute");
             t->setMuted(true);
             runBlocks(s.engine, 2, &pL, &pR);
             expect(pL < 0.01f, "muted: chain output not mixed");
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 62));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOff(1, 62));
             runBlocks(s.engine, 2);
             t->setMuted(false);
             runBlocks(s.engine, 4, &pL, &pR);
@@ -2992,10 +2992,10 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             Scene s;
             addEmptyMidiTrack(s, /*synthOn*/ true);
             s.start();
-            s.engine.setLiveMidiTargetTrack(0);
+            s.engine.getLiveMidi().setTarget(0);
             s.engine.play();
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
             float pL = 0, pR = 0;
             runBlocks(s.engine, 8, &pL, &pR);
             expectWithinAbsoluteError(pL, 0.25f, 0.03f,
@@ -3008,10 +3008,10 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             auto* t = addEmptyMidiTrack(s, /*synthOn*/ false);
             t->getPluginChain().addPlugin(std::make_unique<MidiTriggeredFakePlugin>());
             s.start();
-            s.engine.setLiveMidiTargetTrack(0);
+            s.engine.getLiveMidi().setTarget(0);
             s.engine.play();
 
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
             float pL = 0, pR = 0;
             runBlocks(s.engine, 4, &pL, &pR);
             expectWithinAbsoluteError(pL, 0.5f, 0.03f,
@@ -3029,19 +3029,19 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             auto* t = addEmptyMidiTrack(s, /*synthOn*/ true);
             juce::ignoreUnused(t);
             s.engine.invalidatePlayback();   // 停止中の編集: dirty を立てるだけ (再構築しない)
-            s.engine.setLiveMidiTargetTrack(0);
+            s.engine.getLiveMidi().setTarget(0);
 
             // 修復前: この時点の snapshot には synth が無い → drain は空振りで無音のはず
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
             float pL = 0, pR = 0;
             runBlocks(s.engine, 8, &pL, &pR);
             expect(pL < 0.01f, "stale snapshot: newly added track has no synth yet");
 
             // ensureLiveMidiTargetPrepared で snapshot を再構築 → 以降は鳴る
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOff(1, 69));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOff(1, 69));
             runBlocks(s.engine, 4);
             s.engine.ensureLiveMidiTargetPrepared(*s.tm, 0);
-            s.engine.pushLiveMidi(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
+            s.engine.getLiveMidi().push(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 127));
             runBlocks(s.engine, 8, &pL, &pR);
             expectWithinAbsoluteError(pL, 0.25f, 0.03f,
                                       "after ensure: newly added track sounds on live note-on");

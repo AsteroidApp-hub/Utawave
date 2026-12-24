@@ -27,8 +27,8 @@ RecordingManager::WriteProblem RecordingManager::getWriteProblem() const
 {
     if (recWriteFailed->load() || (sessionUsesRetro && retroWriteFailed->load()))
         return WriteProblem::diskError;
-    if (audioEngine.getRecordingDroppedBlocks() != recDroppedBase
-        || (sessionUsesRetro && audioEngine.getRetroDroppedBlocks() != retroDroppedBase))
+    if (audioEngine.getRecordingFeed().getDroppedBlocks() != recDroppedBase
+        || (sessionUsesRetro && audioEngine.getRecordingFeed().getRetroDroppedBlocks() != retroDroppedBase))
         return WriteProblem::samplesDropped;
     return WriteProblem::none;
 }
@@ -80,9 +80,9 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec, bo
     if (recording) return false;
     lastStartFailures.clear();
     recWriteFailed    = std::make_shared<std::atomic<bool>>(false);
-    recDroppedBase    = audioEngine.getRecordingDroppedBlocks();
+    recDroppedBase    = audioEngine.getRecordingFeed().getDroppedBlocks();
     loopRounds        = 0;
-    activeLatencyComp = audioEngine.getRecordingLatencyCompSecs();   // 録音中に機器の設定が変わっても、置く時の補正は変えない
+    activeLatencyComp = audioEngine.getLatency().getRecordingSecs();   // 録音中に機器の設定が変わっても、置く時の補正は変えない
 
     // 裏で録っている (遡及録音) トラックは、そのファイルをそのまま使う (Punch From Retro)。他のトラックは下で新しく録り始める
     sessionUsesRetro = punchFromRetro = retroActive && retroTrack != nullptr && retroTrack->isRecArmed() && ! loopRecording;
@@ -90,7 +90,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec, bo
     {
         punchInRecStart = recStartSec;
         retroTrack->startLiveRecording(recStartSec, retroLatencyComp);
-        audioEngine.setRetrospectiveLiveBuffer(&retroTrack->getLiveBuffer());
+        audioEngine.getRecordingFeed().setRetrospectiveLiveBuffer(&retroTrack->getLiveBuffer());
     }
 
     // カウントインやプリロールの間も録る。クリップは R の位置から見せるので、左端を伸ばすとブレスを戻せる
@@ -101,7 +101,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec, bo
     // 1 周がまるごと録れない。位置では待たず、用意ができ次第書く
     const bool punchInLoop = loopRecording && audioEngine.isCurrentlyPlaying() && playFromSec >= recStartSec;
 
-    std::vector<AudioEngine::RecordingTarget> targets;
+    std::vector<RecordingFeed::Target> targets;
     for (int i = 0; i < trackManager.getTrackCount(); ++i)
     {
         auto* track = trackManager.getTrack(i);
@@ -132,18 +132,18 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec, bo
     recording = punchFromRetro || ! activeRecordings.empty();
     UTAWAVE_RACE_POINT("record.ready");
     if (recording)
-        audioEngine.setRecordingActive(true, punchInLoop ? juce::jmin(recStartSec, loopStart) : recStartSec,
+        audioEngine.getRecordingFeed().setActive(true, punchInLoop ? juce::jmin(recStartSec, loopStart) : recStartSec,
                                              punchInLoop ? juce::jmin(writeFrom, loopStart)   : writeFrom);
     // 全トラックのファイルを用意し終えてから、まとめて書き始める (同じブロックから始まる)
     UTAWAVE_RACE_POINT("record.targets");
-    if (! targets.empty()) audioEngine.setRecordingTargets(std::move(targets));
+    if (! targets.empty()) audioEngine.getRecordingFeed().setTargets(std::move(targets));
     return recording;
 }
 
 void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
 {
     if (!recording) return;
-    audioEngine.setRecordingActive(false);
+    audioEngine.getRecordingFeed().setActive(false);
 
     // 新しい録音に覆われて消えるクリップ。再生中の音声処理がまだ読んでいるので破棄を遅らせる
     RemovedClips removed;
@@ -151,7 +151,7 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
     // 裏で録っていたファイルを使う 1 トラックと、R を押してから録り始めたトラックが混ざることがある
     if (punchFromRetro) finishPunchFromRetro(endPositionSeconds, takesOnly, removed);
 
-    audioEngine.setRecordingTarget(nullptr, nullptr);
+    audioEngine.getRecordingFeed().setTargets({});
     settleLoopStart();
     for (auto& ar : activeRecordings)
     {
@@ -170,7 +170,7 @@ void RecordingManager::stopRecording(double endPositionSeconds, bool takesOnly)
 // 再生中のパンチイン (Punch From Retro): 裏で録っていたファイルをそのまま使い、R を押した位置から見せる
 void RecordingManager::finishPunchFromRetro(double endPos, bool takesOnly, RemovedClips& removed)
 {
-    audioEngine.setRetrospectiveTarget(nullptr);
+    audioEngine.getRecordingFeed().setRetrospective({});
     retroWriter.reset();  // フラッシュ・クローズ
 
     auto* track     = std::exchange(retroTrack, nullptr);
@@ -179,7 +179,7 @@ void RecordingManager::finishPunchFromRetro(double endPos, bool takesOnly, Remov
     punchFromRetro  = false;
     if (track == nullptr) return;
 
-    const double fileStart = audioEngine.getRetroFirstWritePosSecs(retroPlayStart);
+    const double fileStart = audioEngine.getRecordingFeed().getRetroFirstWritePos(retroPlayStart);
     placeRecording(*track, file, punchInRecStart, endPos, fileStart, retroLatencyComp, takesOnly, removed);
     track->cancelLiveRecording();  // ライブ波形オーバーレイを消す
 }
@@ -189,7 +189,7 @@ void RecordingManager::finishRecording(ActiveRecording& ar, double endPos, bool 
 {
     // 書き込みが R 位置より後から始まった時 (カウントイン無しでファイルの用意が遅れた) は、
     // 左端をファイルの先頭へ寄せる (fileOffset は負にできない)
-    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
+    const double fileStart = audioEngine.getRecordingFeed().getFirstWritePos(ar.fileStartPos);
     placeRecording(*ar.track, ar.file, juce::jmax(ar.startPosition, fileStart), endPos, fileStart,
                    activeLatencyComp, takesOnly, removed);
     ar.track->cancelLiveRecording();
@@ -233,7 +233,7 @@ AudioClip* RecordingManager::addClip(Track& track, int laneIdx, const juce::File
 // 書き始める前に先頭へ折り返していたら、1 周目の始まりは R の位置ではなく、書き始めた位置になる
 void RecordingManager::settleLoopStart()
 {
-    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(-1.0);
+    const double fileStart = audioEngine.getRecordingFeed().getFirstWritePos(-1.0);
     if (fileStart < 0.0) return;   // まだ書いていない
     for (auto& ar : activeRecordings)
         if (ar.punchIn && fileStart < ar.startPosition)
@@ -246,7 +246,7 @@ void RecordingManager::settleLoopStart()
 // pass 周目 (0 始まり) のテイクを、空いているテイクレーンへ置く。sung = その周で録れた長さ (歌い切った周は省く)
 AudioClip* RecordingManager::placeLoopTake(ActiveRecording& ar, int pass, double sung)
 {
-    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
+    const double fileStart = audioEngine.getRecordingFeed().getFirstWritePos(ar.fileStartPos);
     const auto slice = loopTakeSlice(pass, ar.startPosition, fileStart, ar.loopStart, ar.loopEnd);
     const double dur = juce::jmin(slice.dur, sung);
     if (dur <= kMinTakeSecs) return nullptr;   // 末尾の直前に R を押した時の、一瞬だけの 1 周目
@@ -277,8 +277,8 @@ void RecordingManager::finishLoopRecording(ActiveRecording& ar, bool takesOnly, 
 
     // 録れた長さは書き込んだサンプル数で数える (再生位置はループで戻り、時計は OS の補正やスリープでずれる)
     const double rate      = audioEngine.getSampleRate() > 0.0 ? audioEngine.getSampleRate() : 48000.0;
-    const double written   = (double) audioEngine.getRecordedSampleCount() / rate;
-    const double fileStart = audioEngine.getRecordingFirstWritePosSecs(ar.fileStartPos);
+    const double written   = (double) audioEngine.getRecordingFeed().getSampleCount() / rate;
+    const double fileStart = audioEngine.getRecordingFeed().getFirstWritePos(ar.fileStartPos);
     const double sung      = written - juce::jmax(0.0, ar.startPosition - fileStart);   // カウントインの分を除く
     const double firstPass = loopTakeSlice(0, ar.startPosition, fileStart, ar.loopStart, ar.loopEnd).dur;
 
@@ -304,13 +304,13 @@ void RecordingManager::discardRecording()
 {
     if (!recording) return;
 
-    audioEngine.setRecordingActive(false);
+    audioEngine.getRecordingFeed().setActive(false);
 
     // Punch From Retro: retro キャプチャごと破棄 (retro ファイルは R 押下前の
     // 遡及区間も含むが、リテイクでは丸ごと録り直すので残さない)
     if (punchFromRetro)
     {
-        audioEngine.setRetrospectiveTarget(nullptr);
+        audioEngine.getRecordingFeed().setRetrospective({});
         retroWriter.reset();
         if (retroTrack) retroTrack->cancelLiveRecording();
         if (retroFile.existsAsFile()) retroFile.deleteFile();
@@ -321,7 +321,7 @@ void RecordingManager::discardRecording()
     }
 
     // teardown バリア (audio が旧 config を手放すまで待つ) を通してから writer を破棄する
-    audioEngine.setRecordingTarget(nullptr, nullptr);
+    audioEngine.getRecordingFeed().setTargets({});
 
     std::vector<std::unique_ptr<AudioClip>> discarded;
     for (auto& ar : activeRecordings)
@@ -390,7 +390,7 @@ bool RecordingManager::followLoop()
 {
     settleLoopStart();
     const int before = loopRounds;
-    for (const int now = audioEngine.getRecordedLoopWraps(); loopRounds < now; ++loopRounds) onLoopWrap();
+    for (const int now = audioEngine.getRecordingFeed().getLoopWraps(audioEngine.getLoopWrapCount()); loopRounds < now; ++loopRounds) onLoopWrap();
     return loopRounds != before;
 }
 
@@ -409,17 +409,17 @@ bool RecordingManager::startRetrospective(Track* track, double playStartSec)
 {
     if (retroActive || track == nullptr || track->isMidiTrack()) return false;
     retroWriteFailed = std::make_shared<std::atomic<bool>>(false);
-    retroDroppedBase = audioEngine.getRetroDroppedBlocks();
+    retroDroppedBase = audioEngine.getRecordingFeed().getRetroDroppedBlocks();
     auto opened = openRecordingFile(*track, track->getName() + "_retro", retroWriteFailed);
     if (opened.writer == nullptr) return false;
 
     // R を押すまでは波形を見せない (裏で書くだけ)
-    audioEngine.setRetrospectiveTarget(opened.writer.get(), nullptr, track->getInputChannel(), track->isStereo());
+    audioEngine.getRecordingFeed().setRetrospective({ opened.writer.get(), nullptr, track->getInputChannel(), track->isStereo() });
     retroTrack       = track;
     retroFile        = opened.file;
     retroWriter      = std::move(opened.writer);
     retroPlayStart   = playStartSec;
-    retroLatencyComp = audioEngine.getRecordingLatencyCompSecs();
+    retroLatencyComp = audioEngine.getLatency().getRecordingSecs();
     retroActive      = true;
     return true;
 }
@@ -427,7 +427,7 @@ bool RecordingManager::startRetrospective(Track* track, double playStartSec)
 bool RecordingManager::stopRetrospective(bool commit, double playEndSec)
 {
     if (! retroActive || (recording && punchFromRetro)) return false;
-    audioEngine.setRetrospectiveTarget(nullptr);
+    audioEngine.getRecordingFeed().setRetrospective({});
     retroWriter.reset();   // ファイルを書き終える
     retroActive = false;
     auto* track     = std::exchange(retroTrack, nullptr);
@@ -436,7 +436,7 @@ bool RecordingManager::stopRetrospective(bool commit, double playEndSec)
 
     if (commit && file.existsAsFile())
     {
-        const double fileStart = audioEngine.getRetroFirstWritePosSecs(retroPlayStart);   // 実際に書き始めた位置
+        const double fileStart = audioEngine.getRecordingFeed().getRetroFirstWritePos(retroPlayStart);   // 実際に書き始めた位置
         const double length    = playEndSec - fileStart;
         const auto   placed    = compensateLatency(fileStart, length, 0.0, retroLatencyComp, fileStart);
         if (length > kMinTakeSecs && placed.dur > kMinClipSecs)

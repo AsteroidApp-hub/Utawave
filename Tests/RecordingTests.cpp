@@ -869,7 +869,7 @@ public:
         t->setRecArmed(true);
 
         // ── 通常録音: lead = 先行録音分 (preRec) + comp ──
-        engine.setRecordingLatencyComp(false, 20.0);   // comp = 0.020s (手動のみ)
+        engine.getLatency().setPreference(false, 20.0);   // comp = 0.020s (手動のみ)
         bool ok = rm.startRecording(1.0, 0.5);          // R=1.0 / 再生 0.5 から (preRec 0.5)
         expect(ok, "normal recording starts");
         expect(approxEq(t->getRecordingStartPos(), 1.0, 1e-9), "display start = R position");
@@ -878,7 +878,7 @@ public:
 
         // ── 負の comp は負リードとして保持 (内容を遅く描き、確定クリップの
         //    後ろずらし配置と一致させる) ──
-        engine.setRecordingLatencyComp(false, -10.0);
+        engine.getLatency().setPreference(false, -10.0);
         ok = rm.startRecording(2.0, 2.0);
         expect(ok, "recording starts with negative comp");
         expect(approxEq(t->getLiveBufferLeadSecs(), -0.01, 1e-9),
@@ -886,7 +886,7 @@ public:
         rm.stopRecording(2.005);
 
         // ── ループ録音: ラップ後の lead は comp (カウントインのリードは落ちるが補正は残る) ──
-        engine.setRecordingLatencyComp(false, 30.0);   // comp = 0.030s
+        engine.getLatency().setPreference(false, 30.0);   // comp = 0.030s
         ok = rm.startRecording(6.0, 6.0, true, 5.0, 10.0);
         expect(ok, "loop recording starts");
         expect(approxEq(t->getLiveBufferLeadSecs(), 0.03, 1e-9), "loop take1 lead = comp");
@@ -896,10 +896,10 @@ public:
         rm.stopRecording(6.01);
 
         // ── Punch From Retro: lead = retro 開始時のスナップショット (R 押下時の値ではない) ──
-        engine.setRecordingLatencyComp(false, 40.0);   // retro 開始時 comp = 0.040s
+        engine.getLatency().setPreference(false, 40.0);   // retro 開始時 comp = 0.040s
         ok = rm.startRetrospective(t, 2.0);
         expect(ok, "retrospective starts");
-        engine.setRecordingLatencyComp(false, 10.0);   // R 押下時は別の値に変えておく
+        engine.getLatency().setPreference(false, 10.0);   // R 押下時は別の値に変えておく
         ok = rm.startRecording(3.0, 3.0);              // retro アクティブ + アーム済み → パンチ
         expect(ok, "punch-from-retro starts");
         expect(approxEq(t->getRecordingStartPos(), 3.0, 1e-9), "punch display start = R position");

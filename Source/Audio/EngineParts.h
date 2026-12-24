@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "DelayLine.h"
 #include "MixBus.h"
 #include "PanLaw.h"
 #include "../Tracks/Track.h"
@@ -74,6 +75,15 @@ namespace EngineParts
                            juce::AudioPlayHead* head)
     {
         if (chain.getActivePluginCountAtomic() > 0) chain.processBlock(buf, midi, head);
+    }
+
+    // 合成したクリック (左だけに入っている) を両 ch に広げ、CLICK トラックの INS と遅延補正を通す
+    inline void finishClick(Track* click, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi,
+                            juce::AudioPlayHead* head, DelayLine& delay, int numSamples)
+    {
+        buf.copyFrom(1, 0, buf, 0, 0, numSamples);
+        if (click != nullptr) runInserts(click->getPluginChain(), buf, midi, head);
+        delay.process(buf, numSamples);
     }
 
     // ── MIDI ──

@@ -20,7 +20,6 @@ using ClipSink = std::function<void(std::vector<std::unique_ptr<AudioClip>>&&)>;
 // LaneSnapshotAction / ClipSplitAction / StripSilenceAction は undo/redo でクリップを作り直すため、
 // 履歴がポインタを覚えていると破棄済みを触る (v0.5.6 Windows 実クラッシュ) か、見つからずに
 // 「録音の前にしたクリップの移動が元に戻らない」ことになる。番号は作り直しても引き継がれる。
-// TimelineView::clipResolver (全レーン走査) を繋ぐ。
 using ClipResolver = std::function<AudioClip*(juce::int64 uid)>;
 
 inline AudioClip* findClipByUid(const Lane& lane, juce::int64 uid)
@@ -125,9 +124,7 @@ private:
 };
 
 // 複数クリップのプロパティ変更（移動・リサイズ・フェード・クロスフェード）
-// resolverCb (クリップの探索) は必須引数。本番経路は TimelineView::clipResolver() を渡す。
-// nullptr は「対象クリップの寿命を呼び出し側が保証する」テスト等の限定用途のみ (明示させるため
-// デフォルト引数にしない。PluginActions の ChainResolver と同じ作法)
+// resolverCb (クリップの探し方) は必ず渡す。nullptr は、クリップが消えないと分かっているテストだけ
 class ClipsPropertyAction : public juce::UndoableAction
 {
 public:

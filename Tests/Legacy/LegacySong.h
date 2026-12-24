@@ -103,7 +103,7 @@ inline juce::AudioBuffer<float> play(Song& s)
 {
     Device dev;
     s.engine.setAppSettings(s.settings);
-    s.engine.setMetronomeBpm(s.settings.initialBpm);
+    s.engine.getMetronome().setBpm(s.settings.initialBpm);
     s.engine.audioDeviceAboutToStart(&dev);
     s.engine.preparePlayback(s.tm);
     s.engine.play();

@@ -98,7 +98,7 @@ struct PlaybackExportTests : public juce::UnitTest
         expectEquals(file.getNumSamples(), samples, "length");
 
         // 再生はプラグインの先読みのぶんだけ遅れて聞こえる (書き出しは前へ詰める)
-        const int shift = (int) std::lround(a.engine.getPlaybackLatencySecs() * a.rate);
+        const int shift = (int) std::lround(a.engine.getLatency().getPlaybackSecs() * a.rate);
         expect(shift <= look * 8, "delay is within the recorded length");
         int at = 0;
         const float diff = worst(live, file, shift, at);

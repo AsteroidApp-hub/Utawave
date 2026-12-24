@@ -75,7 +75,7 @@ struct EngineSessionTests : public juce::UnitTest
         std::vector<std::unique_ptr<Take>> takes, finished;
         std::unique_ptr<Take> retro;
         auto mirror = std::make_shared<StreamMirrorRing>(); StreamMirrorReader mirrorReader; mirror->reset(s.rate); e.setMirrorRing(mirror);
-        std::vector<std::shared_ptr<AudioEngine::AppCaptureVoice>> voices;
+        std::vector<std::shared_ptr<AppAudioMix::Voice>> voices;
         std::vector<std::unique_ptr<AudioClip>> gone;
         double phase = 0.0; int blocks = 0; bool monitor = false;
         double writeFrom = 0.0;
@@ -83,11 +83,11 @@ struct EngineSessionTests : public juce::UnitTest
         auto randomTrack = [&]() -> Track* { return s.tm->getTrack(r.nextInt(s.tm->getTrackCount())); };
         auto stopRecording = [&]
         {
-            e.setRecordingActive(false); e.setRecordingTargets({});
+            e.getRecordingFeed().setActive(false); e.getRecordingFeed().setTargets({});
             for (auto& t : takes) finished.push_back(std::move(t));
             takes.clear();
         };
-        auto stopRetro = [&] { e.setRetrospectiveTarget(nullptr); if (retro) finished.push_back(std::move(retro)); };
+        auto stopRetro = [&] { e.getRecordingFeed().setRetrospective({}); if (retro) finished.push_back(std::move(retro)); };
         auto operate = [&]() -> juce::String
         {
             auto* t = randomTrack(); const int idx = s.tm->indexOf(t);
@@ -103,52 +103,52 @@ struct EngineSessionTests : public juce::UnitTest
                 case 9: t->setReverbSend(r.nextBool() ? 0.0f : r.nextFloat()); return "send";
                 case 10: t->setSemitoneTranspose(r.nextInt(9) - 4); return "transpose";
                 case 11: t->setSynthEnabled(! t->isSynthEnabled()); t->setSynthWaveform(r.nextInt(3)); return "synth";
-                case 12: e.setLiveMidiTargetTrack(r.nextInt(3) == 0 ? -1 : idx); return "keyboard to";
+                case 12: e.getLiveMidi().setTarget(r.nextInt(3) == 0 ? -1 : idx); return "keyboard to";
                 case 13: case 14:
                 {
                     const int note = 48 + r.nextInt(5);
                     const int kind = r.nextInt(8);
-                    e.pushLiveMidi(kind == 0 ? juce::MidiMessage::pitchWheel(1, r.nextInt(16384)) : kind == 1 ? juce::MidiMessage::allNotesOff(1)
+                    e.getLiveMidi().push(kind == 0 ? juce::MidiMessage::pitchWheel(1, r.nextInt(16384)) : kind == 1 ? juce::MidiMessage::allNotesOff(1)
                                    : kind < 5 ? juce::MidiMessage::noteOn(1, note, (juce::uint8) 90) : juce::MidiMessage::noteOff(1, note));
                     return "keyboard";
                 }
-                case 15: { const int note = r.nextInt(4) == 0 ? -1 : 50 + r.nextInt(4); const bool on = r.nextBool(); e.previewMidiNote(r.nextInt(5) == 0 ? -1 : idx, note, 0.7f, on); return "preview"; }
+                case 15: { const int note = r.nextInt(4) == 0 ? -1 : 50 + r.nextInt(4); const bool on = r.nextBool(); e.getLiveMidi().preview(r.nextInt(5) == 0 ? -1 : idx, note, 0.7f, on); return "preview"; }
                 case 16:
                 {
-                    monitor = ! monitor; e.setInputMonitoringActive(monitor); e.setMonitorReverbSend(r.nextBool() ? 0.0f : r.nextFloat());
+                    monitor = ! monitor; e.getMonitor().setActive(monitor); e.getMonitor().setReverbSend(r.nextBool() ? 0.0f : r.nextFloat());
                     const int ch = r.nextInt(3); const bool st = r.nextBool(), chain = r.nextInt(3) != 0; const float pan = r.nextFloat() * 2.0f - 1.0f;
                     e.setMonitorChain(monitor && chain ? &t->getPluginChain() : nullptr, ch, st, pan, -3.0f); return "monitor";
                 }
-                case 17: e.setMetronomeEnabled(! e.isMetronomeEnabled()); e.setMetronomeVolume(0.2f + 0.3f * r.nextFloat()); return "click";
+                case 17: e.getMetronome().setEnabled(! e.getMetronome().isEnabled()); e.getMetronome().setVolume(0.2f + 0.3f * r.nextFloat()); return "click";
                 case 18: e.setOfflineRenderActiveForTests(r.nextInt(3) == 0); return "export flag";
                 case 19:
                 {
                     voices.clear();
                     for (int i = r.nextInt(3); i > 0; --i)
                     {
-                        auto v = std::make_shared<AudioEngine::AppCaptureVoice>(); v->ring = std::make_shared<StreamMirrorRing>(); v->ring->reset(r.nextBool() ? 48000.0 : 44100.0);
+                        auto v = std::make_shared<AppAudioMix::Voice>(); v->ring = std::make_shared<StreamMirrorRing>(); v->ring->reset(r.nextBool() ? 48000.0 : 44100.0);
                         v->gainL = r.nextFloat(); v->gainR = r.nextFloat(); v->mute = r.nextInt(5) == 0; v->solo = r.nextInt(6) == 0; v->trackIdx = r.nextInt(s.tm->getTrackCount());
                         voices.push_back(v);
                     }
-                    e.setAppCaptureVoices(std::make_shared<const AudioEngine::AppCaptureVoices>(voices)); return "apps";
+                    e.getAppAudio().setVoices(std::make_shared<const AppAudioMix::Voices>(voices)); return "apps";
                 }
                 case 20: case 21:
                 {
                     if (! takes.empty()) { stopRecording(); return "stop recording"; }
                     const double pos = e.getCurrentPositionSeconds(), lead = r.nextInt(3) == 0 ? 0.0 : r.nextDouble() * 0.2;
-                    std::vector<AudioEngine::RecordingTarget> targets;
+                    std::vector<RecordingFeed::Target> targets;
                     for (int i = 1 + r.nextInt(3); i > 0; --i)
                     {
                         const int ch = r.nextInt(3); const bool st = r.nextBool();
                         takes.push_back(newTake(s.rate, ch, st)); targets.push_back({ takes.back()->writer.get(), &takes.back()->live, ch, st });
                     }
-                    writeFrom = pos + r.nextDouble() * 0.05; e.setRecordingActive(true, writeFrom + lead, writeFrom); e.setRecordingTargets(targets); return "record";
+                    writeFrom = pos + r.nextDouble() * 0.05; e.getRecordingFeed().setActive(true, writeFrom + lead, writeFrom); e.getRecordingFeed().setTargets(targets); return "record";
                 }
                 case 22:
                 {
                     if (retro) { stopRetro(); return "stop retro"; }
                     const int ch = r.nextInt(3); const bool st = r.nextBool(); retro = newTake(s.rate, ch, st);
-                    e.setRetrospectiveTarget(retro->writer.get(), r.nextBool() ? &retro->live : nullptr, ch, st); return "retro";
+                    e.getRecordingFeed().setRetrospective({ retro->writer.get(), r.nextBool() ? &retro->live : nullptr, ch, st }); return "retro";
                 }
                 case 23:
                 {
@@ -172,7 +172,7 @@ struct EngineSessionTests : public juce::UnitTest
             const float* ins[4]; float* outs[4];
             for (int ch = 0; ch < 4; ++ch) { ins[ch] = in.getReadPointer(ch); outs[ch] = out.getWritePointer(ch); }
             const bool writing = e.isCurrentlyPlaying() && numIn > 0;
-            const double posBefore = e.getCurrentPositionSeconds(); const auto recorded = e.getRecordedSampleCount(); const int wraps = e.getLoopWrapCount();
+            const double posBefore = e.getCurrentPositionSeconds(); const auto recorded = e.getRecordingFeed().getSampleCount(); const int wraps = e.getLoopWrapCount();
             e.audioDeviceIOCallbackWithContext(numIn > 0 ? ins : nullptr, numIn, outs, numOut, s.block, {});
             // 録音されるはずの音 (ループの境目ではブロックが分かれるので、書き始めたかどうかはエンジンの数で見る)
             auto expectWritten = [&](Take& t, int n)
@@ -180,7 +180,7 @@ struct EngineSessionTests : public juce::UnitTest
                 const int chL = juce::jlimit(0, numIn - 1, t.inputCh), chR = numIn >= 2 ? juce::jlimit(0, numIn - 1, t.inputCh + 1) : chL;
                 for (int i = s.block - n; i < s.block; ++i) { t.expected[0].push_back(in.getSample(chL, i)); if (t.stereo) t.expected[1].push_back(in.getSample(chR, i)); }
             };
-            const int got = (int) (e.getRecordedSampleCount() - recorded);
+            const int got = (int) (e.getRecordingFeed().getSampleCount() - recorded);
             if (! takes.empty() && writing)
             {
                 for (auto& t : takes) expectWritten(*t, got);
@@ -197,14 +197,14 @@ struct EngineSessionTests : public juce::UnitTest
             }
             mirrorReader.pull(*mirror, mirrorOut.getWritePointer(0), mirrorOut.getWritePointer(1), s.block, s.rate);
             h.add(mirrorOut.getReadPointer(0), s.block); h.add(mirrorOut.getReadPointer(1), s.block);
-            h.add(e.getCurrentPositionSeconds()); h.add((double) e.getLoopWrapCount()); h.add((double) e.getRecordedSampleCount());
-            for (float v : { e.getPeakL(), e.getPeakR(), e.getVUL(), e.getVUR(), e.getPeakHoldL(), e.getPeakHoldR(), e.getRecordingPeak() }) h.add(v);
-            h.add(e.getRecordingFirstWritePosSecs(-1.0)); h.add(e.getRetroFirstWritePosSecs(-1.0));
+            h.add(e.getCurrentPositionSeconds()); h.add((double) e.getLoopWrapCount()); h.add((double) e.getRecordingFeed().getSampleCount());
+            for (float v : { e.getMeters().getPeakL(), e.getMeters().getPeakR(), e.getMeters().getVUL(), e.getMeters().getVUR(), e.getMeters().getPeakHoldL(), e.getMeters().getPeakHoldR(), e.getRecordingFeed().getPeak() }) h.add(v);
+            h.add(e.getRecordingFeed().getFirstWritePos(-1.0)); h.add(e.getRecordingFeed().getRetroFirstWritePos(-1.0));
             auto livePeaks = [&](const Take& t) { const int n = t.live.getPeakCount(); h.add((double) n); for (int i = juce::jmax(0, n - 12); i < n; ++i) h.add(t.live.getPeak(i)); };
             for (auto& t : takes) livePeaks(*t);
             if (retro) livePeaks(*retro);
-            for (int ch = 0; ch < 5; ++ch) { h.add(e.getInputPeak(ch)); h.add(e.getInputVU(ch)); }
-            for (int t = 0; t < s.tm->getTrackCount(); ++t) { h.add(e.getTrackOutputPeakL(t)); h.add(e.getTrackOutputPeakR(t)); h.add(e.getTrackOutputVUL(t)); h.add(e.getTrackOutputVUR(t)); }
+            for (int ch = 0; ch < 5; ++ch) { h.add(e.getMeters().getInputPeak(ch)); h.add(e.getMeters().getInputVU(ch)); }
+            for (int t = 0; t < s.tm->getTrackCount(); ++t) { h.add(e.getMeters().getTrackPeakL(t)); h.add(e.getMeters().getTrackPeakR(t)); h.add(e.getMeters().getTrackVUL(t)); h.add(e.getMeters().getTrackVUR(t)); }
             ++blocks;
         };
 
@@ -229,7 +229,7 @@ struct EngineSessionTests : public juce::UnitTest
         }
         Hash after; e.play(); for (int i = 0; i < 5; ++i) runBlock(after); e.stop(); marks.add("after export " + after.text());
 
-        e.setAppCaptureVoices(nullptr); e.setMirrorRing(nullptr); e.clearPlayback();
+        e.getAppAudio().setVoices(nullptr); e.setMirrorRing(nullptr); e.clearPlayback();
         for (auto& t : finished) checkTake(*t, seed);
         return marks;
     }

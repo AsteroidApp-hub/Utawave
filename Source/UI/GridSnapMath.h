@@ -7,14 +7,9 @@
 #include <algorithm>
 #include "../AppSettings.h"
 
-// 変拍子 / 途中テンポ変更対応のグリッドスナップ (JUCE 非依存・ヘッダオンリーの純関数)。
-// TimelineView::drawTrackRows の背景グリッド線生成と**同じ歩進 (TempoMap::advance)** で
-// 「小節頭 + 小節内サブグリッド」の時刻を求め、最も近い線へスナップする。
-// 旧実装 (round(secs/unit)*unit の固定間隔・Bar=4 拍固定) は拍子変更があると
-// 小節頭に吸着できなかった (5/4 や 6/4 の小節頭が 4 拍の倍数に乗らないため)。
-// 条件を変える時は drawTrackRows のグリッド線生成と必ず両方直すこと (ずれると
-// 「見えている線に吸着しない」バグに戻る)。RulerRangeMath と同じ作法で
-// GridSnapMathTests が検証する。
+// 途中で拍子やテンポが変わる曲でも、見えているグリッドの線へ吸着させる計算。
+// 線の位置は TimelinePainter の描画と同じ進め方 (TempoMap::advance) で求める。どちらかを変える時は必ず両方直す
+// (ずれると、見えている線に吸着しなくなる)
 namespace GridSnapMath
 {
 
@@ -43,7 +38,7 @@ inline double snapToGrid(double secs, SnapMode mode, double baseBpm,
     if (mode == SnapMode::Off) return secs;
     if (secs <= 0.0) return 0.0;
 
-    // グリッド単位を「拍数」で表す (音価なので BPM に依らず一定。drawTrackRows と同式)
+    // グリッド単位を「拍数」で表す (音価なので BPM に依らず一定。描画と同じ式)
     const double spbRef     = 60.0 / (baseBpm > 1.0 ? baseBpm : 1.0);
     const double unitBeats  = snapModeUnitSecs(mode, baseBpm) / (spbRef > 1e-9 ? spbRef : 1e-9);
     const bool   barOnly    = (mode == SnapMode::Bar);   // Bar の 4 拍固定値は使わない

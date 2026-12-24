@@ -114,7 +114,7 @@ double Transport::heardLater() const
 {
     if (auto* device = engine.getDeviceManager().getCurrentAudioDevice())
         if (const double rate = device->getCurrentSampleRate(); rate > 0.0)
-            return (device->getOutputLatencyInSamples() + device->getCurrentBufferSizeSamples()) / rate + engine.getPlaybackLatencySecs();
+            return (device->getOutputLatencyInSamples() + device->getCurrentBufferSizeSamples()) / rate + engine.getLatency().getPlaybackSecs();
     return 0.0;
 }
 

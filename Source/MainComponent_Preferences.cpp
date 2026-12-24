@@ -164,10 +164,10 @@ private:
         addHeading(tr(u8"録音フロー"));
 
         const Action updateRecComp = [this] {
-            mc.audioEngine.setRecordingLatencyComp(mc.appPrefs.recLatencyAutoComp, mc.appPrefs.recLatencyManualMs);
+            mc.audioEngine.getLatency().setPreference(mc.appPrefs.recLatencyAutoComp, mc.appPrefs.recLatencyManualMs);
         };
-        const double shiftMs = (mc.audioEngine.getDeviceRoundTripLatencySecs()
-                                + mc.audioEngine.getPlaybackLatencySecs()) * 1000.0;   // 実際にずらす量
+        const double shiftMs = (mc.audioEngine.getLatency().getRoundTripSecs()
+                                + mc.audioEngine.getLatency().getPlaybackSecs()) * 1000.0;   // 実際にずらす量
         appToggle(tr(u8"録音をデバイスのレイテンシ分だけ自動で手前にずらす") + juce::String::formatted(" (%.1f ms)", shiftMs),
                   &AppPreferences::recLatencyAutoComp, updateRecComp);
         addSlider(tr(u8"追加の録音補正 (ms, +で手前へ)"), { -300.0, 300.0 }, 1.0, " ms",

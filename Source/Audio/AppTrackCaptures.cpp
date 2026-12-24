@@ -8,7 +8,7 @@
 
 void AppTrackCaptures::stop(AudioEngine& engine)
 {
-    engine.setAppCaptureVoices(nullptr);   // 先に音の処理から外す
+    engine.getAppAudio().setVoices(nullptr);   // 先に音の処理から外す
     captures.clear();                      // 取り込みのスレッドはここで終わる
 }
 
@@ -18,7 +18,7 @@ AppTrackCaptures::Capture AppTrackCaptures::start(Track& track, double sampleRat
     if (c.exe.isEmpty()) return c;
     auto device = std::make_unique<AppAudioCapture>();
     if (device->start(c.exe, sampleRate).isNotEmpty()) return c;   // 対応していない環境など
-    c.voice        = std::make_shared<AudioEngine::AppCaptureVoice>();
+    c.voice        = std::make_shared<AppAudioMix::Voice>();
     c.voice->ring  = device->getRing();
     c.voice->chain = &track.getPluginChain();   // トラックを消す時は clearPlayback が、音の処理が手放すまで待つ
     c.device       = std::move(device);
@@ -47,10 +47,10 @@ void AppTrackCaptures::sync(TrackManager& trackManager, AudioEngine& engine)
                                            { return c.track == t && c.exe == t->getAppCaptureExe() && c.device != nullptr; });
             next.push_back(same != captures.end() ? std::move(*same) : start(*t, engine.getSampleRate()));
         }
-        auto voices = std::make_shared<AudioEngine::AppCaptureVoices>();
+        auto voices = std::make_shared<AppAudioMix::Voices>();
         for (auto& c : next)
             if (c.voice != nullptr && c.voice->ring != nullptr) voices->push_back(c.voice);
-        engine.setAppCaptureVoices(voices->empty() ? nullptr : voices);
+        engine.getAppAudio().setVoices(voices->empty() ? nullptr : voices);
         captures = std::move(next);   // 使わなくなった取り込みはここで止まる
     }
 

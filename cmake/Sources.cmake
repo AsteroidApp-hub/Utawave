@@ -8,18 +8,25 @@ set(UTAWAVE_CORE_SOURCES
     Source/ARA/AraDocument_Archive.cpp
     Source/ARA/AraDocument_Render.cpp
     Source/ARA/AraHost.cpp
+    Source/Audio/AppAudioMix.cpp
     Source/Audio/AudioDeviceSettings.cpp
     Source/Audio/AudioEngine.cpp
     Source/Audio/AudioEngine_Export.cpp
     Source/Audio/AudioEngine_Playback.cpp
-    Source/Audio/AudioEngine_Prepare.cpp
     Source/Audio/AudioFileImporter.cpp
     Source/Audio/AudioImport.cpp
     Source/Audio/AudioWorkerPool.cpp
+    Source/Audio/EngineMeters.cpp
     Source/Audio/FileStreamVoice.cpp
+    Source/Audio/InputMonitor.cpp
+    Source/Audio/LiveMidi.cpp
+    Source/Audio/Metronome.cpp
     Source/Audio/PitchEngine.cpp
+    Source/Audio/PlaybackBuilder.cpp
+    Source/Audio/PlaybackSnapshot.cpp
     Source/Audio/RateConversion.cpp
     Source/Audio/RawWav.cpp
+    Source/Audio/RecordingFeed.cpp
     Source/Audio/builtin/BuiltInCompressor.cpp
     Source/Audio/builtin/BuiltInDeEsser.cpp
     Source/Audio/builtin/BuiltInDelay.cpp

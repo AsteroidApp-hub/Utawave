@@ -176,7 +176,7 @@ void RecordingSession::warnAboutResult(bool recordedAudio) const
             : tr(u8"ディスクへの書き込みが間に合わず、録音の一部が欠けた可能性があります。\n録音した音を確認してください。"));
 
     // 1 秒以上録ってずっと無音なら、マイクの使用許可が無いか、入力の選び違い
-    if (recordedAudio && engine.getRecordedSampleCount() > (juce::int64) engine.getSampleRate() && engine.getRecordingPeak() < 1.0e-4f)
+    if (recordedAudio && engine.getRecordingFeed().getSampleCount() > (juce::int64) engine.getSampleRate() && engine.getRecordingFeed().getPeak() < 1.0e-4f)
         onStatus(tr(u8"録音した音が無音でした。マイクの使用許可と、トラックの入力 (In:) を確認してください"), 12000);
 }
 

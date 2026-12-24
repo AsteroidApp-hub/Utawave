@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// 再生の準備: 曲の今の中身から、音声処理 (audio thread) が読むスナップショットを 1 つ作って公開する。
-// 再生開始のほか、再生中に編集するたびに呼ばれる。すべて message thread で行い、公開するまで
-// 誰にも見えないので、ここではロックも確保も自由にしてよい。1 つの役目 = 1 関数。
-
-#include "AudioEngine.h"
+#include "PlaybackBuilder.h"
 #include "ClipCover.h"
 #include "FileStreamVoice.h"
 #include "ZeroCrossing.h"
+#include "../AppSettings.h"
 #include "../MIDI/InternalSynth.h"
-#include "../Tracks/AudioClip.h"
 #include "../Tracks/MidiClip.h"
 #include "../Tracks/TrackManager.h"
 #include "../VST/PluginChain.h"
-#include <unordered_map>
 
 namespace
 {
@@ -32,14 +27,14 @@ namespace
     }
 }
 
-struct AudioEngine::PlaybackPreparation
+// 1 回分。1 つの役目 = 1 関数
+struct PlaybackBuilder::Build
 {
-    PlaybackPreparation(AudioEngine& e, TrackManager& t)
-        : eng(e), tm(t), numTracks(t.getTrackCount()), rate(e.currentSampleRate), block(e.currentBufferSize)
-    {
-        const juce::SpinLock::ScopedLockType l(eng.snapshotLock);
-        previous = eng.activeSnapshot;
-    }
+    using Clip = PlaybackSnapshot::Clip;
+    using Midi = PlaybackSnapshot::Midi;
+
+    Build(PlaybackBuilder& b, const Song& s)
+        : own(b), song(s), tm(s.tracks), numTracks(s.tracks.getTrackCount()), rate(s.sampleRate), block(s.blockSize), previous(s.previous) {}
 
     std::shared_ptr<PlaybackSnapshot> run()
     {
@@ -50,68 +45,59 @@ struct AudioEngine::PlaybackPreparation
         indexClips();
         attachRenderers();
         keepUsedReaders();
-        // 破棄系の編集で外されたクリップを延命する。前のスナップショットがまだ指しているため、
-        // それより後に片付くこのスナップショットに持たせる
-        snap->graveyard = std::move(eng.pendingGraveyard);
-        eng.pendingGraveyard.clear();
+        snap->graveyard = std::move(own.removedClips);
+        own.removedClips.clear();
 
-        if (rate > 0.0 && block > 0)   // 機器が動いていなければ、動き出した時にもう一度呼ばれる
+        if (song.ready())
         {
             collectMidi();
             assignSynths();
-            eng.lastBlockPosEnd.store(-1.0, std::memory_order_relaxed);
             prepareChains();
             makeBuffers();
             makeFolderBuses();
             alignLatency();
-            eng.snapshotPreparedSr    = rate;
-            eng.snapshotPreparedBlock = block;
+            own.lastRate  = rate;
+            own.lastBlock = block;
         }
         return snap;
     }
 
 private:
-    AudioEngine& eng;
-    TrackManager& tm;
-    const int numTracks;
-    const double rate;
-    const int block;
-    std::shared_ptr<PlaybackSnapshot> previous, snap { std::make_shared<PlaybackSnapshot>() };
+    PlaybackBuilder& own;
+    const Song&      song;
+    TrackManager&    tm;
+    const int        numTracks;
+    const double     rate;
+    const int        block;
+    const std::shared_ptr<const PlaybackSnapshot> previous;
+    std::shared_ptr<PlaybackSnapshot> snap { std::make_shared<PlaybackSnapshot>() };
 
     // ── クリップ ──
 
-    // CLICK トラックの音量とミュートは、メトロノームの設定になる
     void findClickTrack()
     {
-        for (int ti = 0; ti < numTracks; ++ti)
-        {
-            auto* track = tm.getTrack(ti);
-            if (! track->isClickTrack()) continue;
-            snap->clickTrack = track;
-            eng.metronomeVolume.store(juce::Decibels::decibelsToGain(track->getVolume()) * 0.5f);   // 0.5 = クリックの基本音量
-            eng.metronomeEnabled.store(! track->isMuted());
-            return;
-        }
+        for (int ti = 0; ti < numTracks && snap->clickTrack == nullptr; ++ti)
+            if (auto* t = tm.getTrack(ti); t->isClickTrack()) snap->clickTrack = t;
     }
 
     // 前回開いたものがあれば流用する (再生中の編集のたびに開き直すと、一瞬止まって感じる)。
     // 同じファイルを使うクリップ (分割した録音など) でも共有し、開けるファイル数の上限に当たらないようにする
     std::shared_ptr<juce::AudioFormatReader> readerFor(const juce::String& key, const juce::File& file)
     {
-        if (const auto it = eng.readerPool.find(key); it != eng.readerPool.end()) return it->second;
-        std::shared_ptr<juce::AudioFormatReader> r(eng.formatManager.createReaderFor(file));
-        if (r != nullptr) eng.readerPool.emplace(key, r);
+        if (const auto it = own.readers.find(key); it != own.readers.end()) return it->second;
+        std::shared_ptr<juce::AudioFormatReader> r(own.formats.createReaderFor(file));
+        if (r != nullptr) own.readers.emplace(key, r);
         return r;
     }
     // 先読み。使わない設定の時や作れない時は nullptr (reader から直接読む)
     std::shared_ptr<FileStreamVoice> voiceFor(const juce::String& key, const juce::File& file)
     {
-        if (! eng.diskStreamingEnabled.load()) return nullptr;
-        if (const auto it = eng.voicePool.find(key); it != eng.voicePool.end()) return it->second;
-        std::unique_ptr<juce::AudioFormatReader> ahead(eng.formatManager.createReaderFor(file)), direct(eng.formatManager.createReaderFor(file));
+        if (! song.readAhead) return nullptr;
+        if (const auto it = own.voices.find(key); it != own.voices.end()) return it->second;
+        std::unique_ptr<juce::AudioFormatReader> ahead(own.formats.createReaderFor(file)), direct(own.formats.createReaderFor(file));
         if (ahead == nullptr || direct == nullptr) return nullptr;
-        auto v = std::make_shared<FileStreamVoice>(std::move(ahead), std::move(direct), eng.streamThread);
-        eng.voicePool.emplace(key, v);
+        auto v = std::make_shared<FileStreamVoice>(std::move(ahead), std::move(direct), own.streaming);
+        own.voices.emplace(key, v);
         return v;
     }
 
@@ -132,11 +118,11 @@ private:
                 const auto reader = readerFor(key, clip->getFile());
                 if (reader == nullptr) continue;
 
-                PlaybackClip pc;
+                Clip pc;
                 pc.trackIdx       = ti;
                 pc.file           = clip->getFile();
                 pc.sourceClip     = clip.get();
-                pc.envelope       = std::make_shared<GainEnvelope>(clip->getGainPoints());
+                pc.envelope       = std::make_shared<PlaybackSnapshot::GainEnvelope>(clip->getGainPoints());
                 pc.sourceTrack    = track;
                 pc.clipStart      = clip->getStartPosition();
                 pc.clipEnd        = clip->getEndPosition();
@@ -157,8 +143,8 @@ private:
     void crossfadeOverlaps()
     {
         auto& clips = snap->clips;
-        if (! eng.appSettings.autoCrossfade || clips.size() < 2) return;
-        std::sort(clips.begin(), clips.end(), [](const PlaybackClip& a, const PlaybackClip& b)
+        if (! song.settings.autoCrossfade || clips.size() < 2) return;
+        std::sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b)
                   { return a.trackIdx != b.trackIdx ? a.trackIdx < b.trackIdx : a.clipStart < b.clipStart; });
 
         for (size_t i = 0; i + 1 < clips.size(); ++i)
@@ -172,7 +158,7 @@ private:
             const double durA = a.clipEnd - a.clipStart, durB = b.clipEnd - b.clipStart;
             const double length = juce::jmax(0.001, juce::jmin(overlap, durA * 0.5, durB * 0.5));
             double fadeOut = length, fadeIn = length;
-            if (eng.appSettings.zeroCrossingFade)
+            if (song.settings.zeroCrossingFade)
             {
                 fadeOut += ZeroCrossing::distance(a.reader.get(), a.fileOffset + durA - length, true);
                 fadeIn  += ZeroCrossing::distance(b.reader.get(), b.fileOffset + length, false);
@@ -189,7 +175,7 @@ private:
         std::unordered_map<const AudioClip*, size_t> indexOf;
         for (size_t i = 0; i < clips.size(); ++i) indexOf[clips[i].sourceClip] = i;
 
-        std::vector<PlaybackClip> extra;   // 2 つ目以降の区間
+        std::vector<Clip> extra;   // 2 つ目以降の区間
         for (int ti = 0; ti < numTracks; ++ti)
         {
             auto* lane = playLane(*tm.getTrack(ti));
@@ -209,12 +195,12 @@ private:
                 const auto it = indexOf.find(lane->clips[i].get());
                 if (it == indexOf.end()) continue;
                 auto& first = clips[it->second];
-                const PlaybackClip whole = first;
+                const Clip whole = first;
                 const auto parts = ClipCover::visibleSegments(bounds, i);
                 if (parts.empty()) first.clipEnd = whole.clipStart;
                 for (size_t k = 0; k < parts.size(); ++k)
                 {
-                    PlaybackClip pc = whole;
+                    Clip pc = whole;
                     pc.skippedLeft  = parts[k].start - whole.clipStart;
                     pc.skippedRight = whole.clipEnd - parts[k].end;
                     pc.clipStart    = parts[k].start;
@@ -258,13 +244,13 @@ private:
     // 使ったものだけを次回のために残し、もう使わないファイルは閉じる
     void keepUsedReaders()
     {
-        eng.readerPool.clear();
-        eng.voicePool.clear();
+        own.readers.clear();
+        own.voices.clear();
         for (auto& pc : snap->clips)
         {
             const auto key = poolKey(pc.trackIdx, pc.file);
-            eng.readerPool.emplace(key, pc.reader);
-            if (pc.voice) eng.voicePool.emplace(key, pc.voice);
+            own.readers.emplace(key, pc.reader);
+            if (pc.voice) own.voices.emplace(key, pc.voice);
         }
     }
 
@@ -277,7 +263,7 @@ private:
         {
             auto* t = tm.getTrack(ti);
             if (! t->isMidiTrack()) continue;
-            MidiPlayback mp;
+            Midi mp;
             mp.trackIdx = ti;
             mp.track    = t;
             for (int i = 0; i < t->getMidiClipCount(); ++i)
@@ -291,7 +277,7 @@ private:
     // 内蔵シンセ。鳴っている音を止めないよう、同じトラックが前に使っていたものを持ち越す
     void assignSynths()
     {
-        const bool sameDevice = eng.snapshotPreparedSr == rate && eng.snapshotPreparedBlock == block;
+        const bool sameDevice = own.lastRate == rate && own.lastBlock == block;
         snap->synths.resize((size_t) numTracks);
         for (auto& mp : snap->midi)
         {
@@ -303,11 +289,11 @@ private:
             synth->setWaveform(mp.track->getSynthWaveform());
         }
     }
-    std::shared_ptr<InternalSynth> synthBefore(MidiPlayback& mp) const
+    std::shared_ptr<InternalSynth> synthBefore(Midi& mp) const
     {
         // トラックで探す (番号は並べ替えや途中への追加でずれる)。clearPlayback の直後は一覧が空なので番号で引く
         const auto& old = previous->midi;
-        const auto it = std::find_if(old.begin(), old.end(), [&](const MidiPlayback& m) { return m.track == mp.track; });
+        const auto it = std::find_if(old.begin(), old.end(), [&](const Midi& m) { return m.track == mp.track; });
         const int idx = it != old.end() ? it->trackIdx : old.empty() ? mp.trackIdx : -1;
         if (idx < 0 || idx >= (int) previous->synths.size() || previous->synths[(size_t) idx] == nullptr) return nullptr;
         // 鳴っている音の移調も引き継ぐ (でないと、移調を変えた時に前の高さのまま鳴り続ける)
@@ -324,11 +310,11 @@ private:
     }
     void prepareChains()
     {
-        prepareChain(*eng.masterChain);
+        prepareChain(song.master);
         for (int ti = 0; ti < numTracks; ++ti)
         {
             auto& chain = tm.getTrack(ti)->getPluginChain();
-            eng.wireChainLatencyCallback(chain);
+            song.onChain(chain);
             prepareChain(chain);
         }
     }
@@ -388,30 +374,34 @@ private:
         snap->trackDelays.resize((size_t) numTracks);
         for (int ti = 0; ti < numTracks; ++ti)
         {
-            auto& d = snap->trackDelays[(size_t) ti];
-            d.delaySamples = tm.getTrack(ti)->isFolderTrack() ? 0 : slowest - latency[(size_t) ti];
-            d.buf.setSize(2, juce::jmax(1, slowest + block), false, true, true);
-            d.writePos = 0;
+            const int delay = tm.getTrack(ti)->isFolderTrack() ? 0 : slowest - latency[(size_t) ti];
+            snap->trackDelays[(size_t) ti].prepare(delay, juce::jmax(1, slowest + block));
         }
 
-        // 再生全体の遅れ (録音の位置補正・クリック・再生バーの表示が同じ値を使う)
-        const int total = slowest + eng.masterChain->getTotalLatencySamples();
-        eng.playbackLatencySamples.store(total);
-        if (snap->clickTrack != nullptr)
-        {
-            auto& d = snap->clickDelay;
-            d.delaySamples = juce::jmax(0, total - snap->clickTrack->getPluginChain().getTotalLatencySamples());
-            d.buf.setSize(2, d.delaySamples + juce::jmax(1, block), false, true, true);
-        }
+        // 録音の位置補正・クリック・再生バーの表示が同じ値を使う
+        snap->totalLatency = slowest + song.master.getTotalLatencySamples();
+        if (snap->clickTrack == nullptr) return;
+        const int delay = juce::jmax(0, snap->totalLatency - snap->clickTrack->getPluginChain().getTotalLatencySamples());
+        snap->clickDelay.prepare(delay, delay + juce::jmax(1, block));
     }
 };
 
-void AudioEngine::preparePlayback(TrackManager& tm)
+PlaybackBuilder::PlaybackBuilder(juce::AudioFormatManager& f) : formats(f) { streaming.startThread(); }
+PlaybackBuilder::~PlaybackBuilder() { shutDown(); }
+
+std::shared_ptr<PlaybackSnapshot> PlaybackBuilder::build(const Song& song) { return Build(*this, song).run(); }
+
+void PlaybackBuilder::keepUntilUnused(std::vector<std::unique_ptr<AudioClip>>&& clips)
 {
-    lastTrackManager = &tm;
-    playbackDirty.store(false);
-    meterTrackCount.store(juce::jmin(tm.getTrackCount(), kMaxTracksMeters));
-    // 前のスナップショットが指すクリップはまだ生きているので、手放すのを待たなくてよい
-    // (待つのは、クリップやトラックを消す前に呼ぶ clearPlayback だけ)
-    publishSnapshot(PlaybackPreparation(*this, tm).run());
+    for (auto& c : clips)
+        if (c) removedClips.push_back(std::move(c));
+}
+
+// 預かったクリップもここで手放す。クリップの波形は TrackManager のものを使っているので、それより先に消す
+void PlaybackBuilder::shutDown()
+{
+    removedClips.clear();
+    readers.clear();
+    voices.clear();   // 先読みの片付けは、スレッドが動いている間に行う
+    streaming.stopThread(2000);
 }

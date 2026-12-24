@@ -323,7 +323,7 @@ public:
             expectEquals(ring->getSourceSampleRate(), kSR, "ring source rate = engine device rate");
 
             // 停止中 + 入力モニタ ON: 出力 = ドライ返し (mono 入力 ch0 → L/R センター)
-            engine.setInputMonitoringActive(true);
+            engine.getMonitor().setActive(true);
 
             const int block = 512;   // FakeDevice の block
             std::vector<float> inL((size_t) block, 0.25f), inR((size_t) block, 0.0f);

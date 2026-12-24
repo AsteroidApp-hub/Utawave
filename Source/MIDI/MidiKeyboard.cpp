@@ -9,7 +9,7 @@ bool MidiKeyboard::open(const juce::String& deviceName)
     if (input != nullptr)
     {
         input.reset();
-        for (int ch = 1; ch <= 16; ++ch) engine.pushLiveMidi(juce::MidiMessage::allNotesOff(ch));   // 離した知らせはもう来ない
+        for (int ch = 1; ch <= 16; ++ch) engine.getLiveMidi().push(juce::MidiMessage::allNotesOff(ch));   // 離した知らせはもう来ない
     }
     if (deviceName.isNotEmpty())
         for (const auto& d : juce::MidiInput::getAvailableDevices())
@@ -45,7 +45,7 @@ void MidiKeyboard::shutDown()
 void MidiKeyboard::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m)
 {
     if (m.isActiveSense() || m.isMidiClock() || m.isMidiStart() || m.isMidiStop() || m.isMidiContinue()) return;
-    engine.pushLiveMidi(m);
+    engine.getLiveMidi().push(m);
     capture(m);
     if (! m.isNoteOnOrOff() || ! stepInput.load()) return;
     juce::MessageManager::callAsync([weak = std::weak_ptr<MidiKeyboard*>(self), m]
@@ -59,7 +59,7 @@ void MidiKeyboard::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiM
 void MidiKeyboard::capture(const juce::MidiMessage& m)
 {
     if (! recording.load()) return;
-    const double heard = engine.getCurrentPositionSeconds() - engine.getOutputLatencySecs() - engine.getPlaybackLatencySecs();
+    const double heard = engine.getCurrentPositionSeconds() - engine.getLatency().getOutputSecs() - engine.getLatency().getPlaybackSecs();
     const juce::ScopedLock sl(lock);
     constexpr size_t kMost = 200000;
     if (recorded.size() < kMost) recorded.push_back(m.withTimeStamp(heard));

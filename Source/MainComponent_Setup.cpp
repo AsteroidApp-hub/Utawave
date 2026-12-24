@@ -374,7 +374,7 @@ void MainComponent::connectToolbar()
     toolbar.onMetronomeToggle = [this](bool on)
     {
         if (auto* t = trackManager.getClickTrack()) trackEditor.change(t, [t, on] { t->setMuted(! on); });
-        else                                        audioEngine.setMetronomeEnabled(on);
+        else                                        audioEngine.getMetronome().setEnabled(on);
     };
 }
 
@@ -430,10 +430,10 @@ void MainComponent::connectTrackHeader()
 
     // 音の機器とメーター
     panel.onGetNumInputChannels = [this] { return audioEngine.getNumInputChannels(); };
-    panel.onGetTrackOutPeakL    = [this](int track) { return audioEngine.getTrackOutputPeakL(track); };
-    panel.onGetTrackOutPeakR    = [this](int track) { return audioEngine.getTrackOutputPeakR(track); };
-    panel.onGetTrackOutVUL      = [this](int track) { return audioEngine.getTrackOutputVUL(track); };
-    panel.onGetTrackOutVUR      = [this](int track) { return audioEngine.getTrackOutputVUR(track); };
+    panel.onGetTrackOutPeakL    = [this](int track) { return audioEngine.getMeters().getTrackPeakL(track); };
+    panel.onGetTrackOutPeakR    = [this](int track) { return audioEngine.getMeters().getTrackPeakR(track); };
+    panel.onGetTrackOutVUL      = [this](int track) { return audioEngine.getMeters().getTrackVUL(track); };
+    panel.onGetTrackOutVUR      = [this](int track) { return audioEngine.getMeters().getTrackVUR(track); };
 
     // INS のプラグイン
     panel.onPluginAddRequest       = [this](int track, int slot)     { choosePluginFor(track, slot); };
@@ -498,7 +498,7 @@ void MainComponent::connectMasterPanel()
 {
     auto& panel = masterPanel;
     panel.setPluginChain(&audioEngine.getMasterChain());
-    panel.onResetPeakHold     = [this] { audioEngine.resetPeakHold(); };
+    panel.onResetPeakHold     = [this] { audioEngine.getMeters().resetPeakHold(); };
     panel.onMasterGainChanged = [this](double gain)
     {
         audioEngine.setMasterGain((float) gain);
@@ -616,14 +616,14 @@ void MainComponent::connectAra()
 void MainComponent::startAudioAndMidi()
 {
     toolbar.setBpm(music.getBpm());
-    audioEngine.setMetronomeBpm(music.getBpm());
+    audioEngine.getMetronome().setBpm(music.getBpm());
     toolbar.setTimePosition(0.0, 1, 1);
     statusBar.setBitDepth(appSettings.projectBitDepth);
 
     audioEngine.initialise();
 
     // 録音レイテンシ補正の設定 (アプリ全体設定) をエンジンへ反映
-    audioEngine.setRecordingLatencyComp(appPrefs.recLatencyAutoComp,
+    audioEngine.getLatency().setPreference(appPrefs.recLatencyAutoComp,
                                         appPrefs.recLatencyManualMs);
     // ディスクストリーミング (再生の音声読み込みを先読みスレッドへ分離) の ON/OFF を反映
     audioEngine.setDiskStreamingEnabled(appPrefs.diskStreaming);

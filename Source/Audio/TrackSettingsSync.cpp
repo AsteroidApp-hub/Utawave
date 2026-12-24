@@ -17,9 +17,9 @@ void TrackSettingsSync::inputMonitor(AudioEngine& engine, const TrackManager& tr
         if (main == nullptr) main = t;
         reverb = juce::jmax(reverb, t->getReverbSend());
     }
-    engine.setInputMonitoringActive(main != nullptr);
+    engine.getMonitor().setActive(main != nullptr);
     engine.setAnyTrackRecArmed(armed);
-    engine.setMonitorReverbSend(Track::reverbSendGain(reverb));   // 再生と同じ効き方にする
+    engine.getMonitor().setReverbSend(Track::reverbSendGain(reverb));   // 再生と同じ効き方にする
     if (main == nullptr) { engine.setMonitorChain(nullptr, 0, false, 0.0f, 0.0f); return; }
     engine.setMonitorChain(throughInserts ? &main->getPluginChain() : nullptr,
                            main->getInputChannel(), main->isStereo(), main->getPan(), main->getVolume());
@@ -29,11 +29,11 @@ bool TrackSettingsSync::click(AudioEngine& engine, const TrackManager& tracks)
 {
     const auto* t = tracks.getClickTrack();
     if (t == nullptr) return false;
-    engine.setMetronomeVolume(juce::Decibels::decibelsToGain(t->getVolume()) * 0.5f);
-    engine.setMetronomePan(t->getPan());
-    engine.setMetronomeEnabled(! t->isMuted());
-    engine.setMetronomeSound(t->getClickSound());
-    engine.setMetronomeAccent(t->isClickAccent());
-    engine.setMetronomeRateMul(t->getClickRate() == 1 ? 0.5f : t->getClickRate() == 2 ? 2.0f : 1.0f);
+    auto& metronome = engine.getMetronome();
+    metronome.followFader(t->getVolume(), t->isMuted());
+    metronome.setPan(t->getPan());
+    metronome.setSound(t->getClickSound());
+    metronome.setAccent(t->isClickAccent());
+    metronome.setRateMul(t->getClickRate() == 1 ? 0.5f : t->getClickRate() == 2 ? 2.0f : 1.0f);
     return true;
 }

@@ -74,7 +74,7 @@ private:
         RandomSong::SizedDevice device(rate, block);
         AudioEngine engine;
         const double comp = r.nextInt(3) == 0 ? 0.0 : (double) (r.nextInt(120) - 40);   // ms
-        engine.setRecordingLatencyComp(false, comp);
+        engine.getLatency().setPreference(false, comp);
         RecordingManager mgr(engine, tm, fmt);
         mgr.getAudioFolder = [folder] { return folder; };
         mgr.setBitDepth(r.nextBool() ? 24 : 32);

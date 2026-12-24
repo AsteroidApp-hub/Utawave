@@ -139,17 +139,17 @@ private:
         Scene s; s.start();
         LiveRecordingBuffer first, second;
         first.reset(); second.reset();
-        s.engine.setRecordingTargets({ { nullptr, &first, 0, false } });
+        s.engine.getRecordingFeed().setTargets({ { nullptr, &first, 0, false } });
 
         HoldAt hold("audio.grabbed");
         std::thread audio([&] { block(s.engine); });
         expect(hold.waitUntilReached());
-        s.engine.setRetrospectiveLiveBuffer(&second);    // R: 波形の表示先だけを替える (待たない)
+        s.engine.getRecordingFeed().setRetrospectiveLiveBuffer(&second);    // R: 波形の表示先だけを替える (待たない)
         std::thread later([&] { juce::Thread::sleep(60); hold.release(); });
-        s.engine.setRecordingTarget(nullptr);            // 停止: ここから戻ったらファイルを閉じてよい
+        s.engine.getRecordingFeed().setTargets({});            // 停止: ここから戻ったらファイルを閉じてよい
         expect(hold.released.load(), "came back while the sound was still writing");
         audio.join(); later.join();
-        s.engine.setRetrospectiveTarget(nullptr);
+        s.engine.getRecordingFeed().setRetrospective({});
 
         // モニターの返しに使う INS も、音量などを変えた直後に消されることがある
         s.engine.setMonitorChain(nullptr, 0, false, 0.0f, 0.0f);

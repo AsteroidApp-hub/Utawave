@@ -103,9 +103,9 @@ void MainComponent::syncInputMonitor()
 void MainComponent::syncClickTrack()
 {
     if (! TrackSettingsSync::click(audioEngine, trackManager)) return;
-    toolbar.setMetronomeActive(audioEngine.isMetronomeEnabled());
-    metronomeDialog.show({ audioEngine.getMetronomeVolume(), audioEngine.getMetronomePan(),
-                           audioEngine.getMetronomeSound(), audioEngine.getMetronomeAccent() });
+    toolbar.setMetronomeActive(audioEngine.getMetronome().isEnabled());
+    metronomeDialog.show({ audioEngine.getMetronome().getVolume(), audioEngine.getMetronome().getPan(),
+                           audioEngine.getMetronome().getSound(), audioEngine.getMetronome().getAccent() });
 }
 
 // ── クリップ ────────────────────────────────────────────────────────
@@ -165,8 +165,8 @@ void MainComponent::musicChanged(const MusicState& now)
     toolbar.setBpm(music.getBpm());
     timelineView.setBpm(music.getBpm());
     timelineView.setMarkers(now.markers);
-    audioEngine.setMetronomeBpm(music.getBpm());
-    audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
+    audioEngine.getMetronome().setBpm(music.getBpm());
+    audioEngine.getMetronome().setBeatsPerBar(appSettings.meterNumerator);
     shareSettings();
     if (! transport.isPlaying()) showTime(transport.getPosition());   // 止まっていても、同じ秒の小節番号が変わる
     markProjectDirty();
@@ -206,8 +206,8 @@ void MainComponent::showLoadedSong(const ProjectSession::View& view)
 {
     // 再生
     transport.loaded();
-    audioEngine.setMetronomeBpm(music.getBpm());
-    audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
+    audioEngine.getMetronome().setBpm(music.getBpm());
+    audioEngine.getMetronome().setBeatsPerBar(appSettings.meterNumerator);
     audioEngine.setAppSettings(appSettings);
     audioEngine.setMasterGain(juce::Decibels::decibelsToGain(appSettings.masterGainDb, -100.0f));
 

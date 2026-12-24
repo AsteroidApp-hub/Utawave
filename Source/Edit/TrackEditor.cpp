@@ -64,10 +64,10 @@ void TrackEditor::addClick()
 {
     auto* t = tracks.addClickTrack();
     if (t == nullptr) return;   // 1 つだけ
-    t->setClickSound(engine.getMetronomeSound());
-    t->setClickAccent(engine.getMetronomeAccent());
+    t->setClickSound(engine.getMetronome().getSound());
+    t->setClickAccent(engine.getMetronome().getAccent());
     t->setVolume(-7.0f);
-    t->setPan(engine.getMetronomePan());
+    t->setPan(engine.getMetronome().getPan());
     finishAdding(t);
 }
 

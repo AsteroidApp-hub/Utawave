@@ -107,7 +107,7 @@ struct Scene
         World::get() = {};
         StreamMirrorOutput::deviceTypeForTests() = [] { return std::make_unique<MirrorDeviceType>(); };
         setRate(rate);
-        engine.setInputMonitoringActive(true);
+        engine.getMonitor().setActive(true);
         mirror.onLost = [this] { ++lost; }; mirror.onResumed = [this] { ++resumed; };
     }
     ~Scene()

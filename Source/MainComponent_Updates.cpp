@@ -65,7 +65,7 @@ void MainComponent::showLevels()
 {
     const auto tracks = trackManager.getTracks();
     const bool active = transport.isRunning()
-                     || audioEngine.getLiveMidiTargetTrack() >= 0 || audioEngine.hasAppCaptureVoices()
+                     || audioEngine.getLiveMidi().getTarget() >= 0 || ! audioEngine.getAppAudio().isEmpty()
                      || std::any_of(tracks.begin(), tracks.end(), [](const Track* t) { return t->isRecArmed() || t->isInputMonitor(); });
     idleMeterTicks = active ? 0 : idleMeterTicks + 1;
     constexpr int kFallTicks = 60;
@@ -73,10 +73,10 @@ void MainComponent::showLevels()
 
     const bool out   = idleMeterTicks == kFallTicks;
     const auto shown = [out](float db) { return out ? -96.0f : db; };
-    masterPanel.setLevels(shown(audioEngine.getPeakL()), shown(audioEngine.getPeakR()), shown(audioEngine.getVUL()), shown(audioEngine.getVUR()),
-                          audioEngine.getPeakHoldL(), audioEngine.getPeakHoldR());
-    trackHeaderPanel.updateInputLevels([this, shown](int ch) { return shown(audioEngine.getInputPeak(ch)); },
-                                       [this, shown](int ch) { return shown(audioEngine.getInputVU(ch)); });
+    masterPanel.setLevels(shown(audioEngine.getMeters().getPeakL()), shown(audioEngine.getMeters().getPeakR()), shown(audioEngine.getMeters().getVUL()), shown(audioEngine.getMeters().getVUR()),
+                          audioEngine.getMeters().getPeakHoldL(), audioEngine.getMeters().getPeakHoldR());
+    trackHeaderPanel.updateInputLevels([this, shown](int ch) { return shown(audioEngine.getMeters().getInputPeak(ch)); },
+                                       [this, shown](int ch) { return shown(audioEngine.getMeters().getInputVU(ch)); });
 }
 
 // 再生バーを動かすキー (; / テンキー + で進む、- / テンキー - で戻る)。動かさない時は 0
@@ -119,7 +119,7 @@ void MainComponent::updateLiveMidiTarget()
 {
     midiKeyboard.setStepInputWanted(pianoRolls.findStepInput() != nullptr);
     const int index = midiKeyboard.isConnected() ? trackManager.indexOf(trackForKeyboard()) : -1;
-    audioEngine.setLiveMidiTargetTrack(index);
+    audioEngine.getLiveMidi().setTarget(index);
     // 止まっている間に足したトラックは、まだ音源が用意されていない (用意済みなら何もしない)。
     // 書き出しなどの間は触らない (同じプラグインを、2 つのスレッドから使うことになる)
     if (index >= 0 && ! isModalTaskBusy()) audioEngine.ensureLiveMidiTargetPrepared(trackManager, index);
