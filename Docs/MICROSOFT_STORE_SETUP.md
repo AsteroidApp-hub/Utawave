@@ -64,7 +64,7 @@ Utawave の中で動く VST にもこれが及び、
 
 ## 2. 毎回: パッケージを作る
 
-1. `CMakeLists.txt` のバージョン (2 か所) を上げる。Store には**前回より大きいバージョン**しか出せない。
+1. `CMakeLists.txt` の `project(Utawave VERSION …)` を上げる。Store には**前回より大きいバージョン**しか出せない。
    4 桁目は Store の予約なので `1.2.0` → `1.2.0.0` のように自動で 0 が付く。
 2. Actions → **Store Package (Windows MSIX)** → Run workflow。
 3. できたもの:

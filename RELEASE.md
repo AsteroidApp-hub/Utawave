@@ -168,7 +168,7 @@ CI やトークンは不要で、push すると Cloudflare Pages が自動デプ
    - `version.json`（**リポジトリ直下**）の `"version"` を今回の版に更新
      → 旧バージョンのアプリの起動画面に「アップデートがあります」が出るようになる（`UpdateChecker`）
    - 各言語の `changelog.html` に新しいリリースブロックを追加（日本語で書いてから 4 言語へ訳す。
-     機能名・設定の場所はアプリの翻訳 (`Source/Localisation.cpp`) の表記に合わせる。他社製品名・
+     機能名・設定の場所はアプリの翻訳 (`Source/Translations/`) の表記に合わせる。他社製品名・
      ライブラリ名は出さない）
    - 各言語の `download.html` の版表示 (`<strong id="dl-version">`) とリンクの版、容量の表記
      (`.zip · 約◯MB`)。容量が変わっていれば各言語の `index.html` の「ダウンロードは約◯MB…展開後も…」も

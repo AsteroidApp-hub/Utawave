@@ -1,0 +1,66 @@
+# Utawave の翻訳 (日本語。JUCE の標準の画面に出る英語だけ)。
+#   "画面に出す日本語" = "訳"
+# 左側は、プログラムの tr(u8"...") の中の日本語と一字一句同じにする (改行 \n と末尾の空白も)。
+# 新しい文言は en / zh-Hans / zh-Hant / ko の 4 つすべてに足す (LocalisationTests が抜けを見つける)。
+# 行の先頭の「"」以外 (この行のような説明) は読み飛ばされる。
+
+language: Japanese
+countries: jp
+
+# ── PluginListComponent ──
+"Clear list" = "リストをクリア"
+"Remove all XFMTX plug-ins" = "XFMTX プラグインを全て削除"
+"Remove selected plug-in from list" = "選択したプラグインをリストから削除"
+"Remove any plug-ins whose files no longer exist" = "存在しないファイルのプラグインを削除"
+"Show folder containing selected plug-in" = "選択したプラグインのフォルダを開く"
+"Show folder containing plug-in" = "プラグインのフォルダを開く"
+"Scan for new or updated XFMTX plug-ins" = "新規/更新の XFMTX プラグインをスキャン"
+"Remove plug-in from list" = "プラグインをリストから削除"
+"Options..." = "オプション..."
+"Deactivated after failing to initialise correctly" = "初期化失敗のため無効化"
+"Select folders to scan..." = "スキャンするフォルダを選択..."
+"Scan" = "スキャン"
+"Cancel" = "キャンセル"
+"OK" = "OK"
+"Plugin Scanning" = "プラグインスキャン"
+"If you choose to scan folders that contain non-plugin files, " = "プラグイン以外のファイルを含むフォルダをスキャンすると、"
+"then scanning may take a long time, and can cause crashes when attempting to load unsuitable files." = "時間がかかったり、不適切なファイルの読込時にクラッシュする恐れがあります。"
+"Are you sure you want to scan the folder \"XYZ\"?" = "フォルダ \"XYZ\" を本当にスキャンしますか？"
+"Testing" = "検証中"
+"Scanning for plug-ins..." = "プラグインをスキャン中..."
+"Searching for all possible plug-in files..." = "プラグインファイルを探索中..."
+"The following files encountered fatal errors during validation" = "以下のファイルは検証中に致命的なエラーが発生しました"
+"The following files appeared to be plugin files, but failed to load correctly" = "以下のファイルはプラグインに見えますが、正しく読込めませんでした"
+"Scan complete" = "スキャン完了"
+# テーブルヘッダ
+"Name" = "名前"
+"Format" = "フォーマット"
+"Category" = "カテゴリ"
+"Manufacturer" = "メーカー"
+"Description" = "説明"
+
+# ── AudioDeviceSelectorComponent ──
+"Output" = "出力"
+"Input" = "入力"
+"Device:" = "デバイス:"
+"Sample rate:" = "サンプルレート:"
+"Audio buffer size:" = "バッファサイズ:"
+"Active output channels:" = "出力チャンネル:"
+"Active input channels:" = "入力チャンネル:"
+"Show this device's control panel" = "このデバイスのコントロールパネルを開く"
+"Opens the device's own control panel" = "デバイスのコントロールパネルを開きます"
+"Test" = "テスト"
+"Plays a test tone, to check the output channel" = "出力チャンネルの確認用にテスト音を再生します"
+"No MIDI inputs available" = "使用可能な MIDI 入力がありません"
+"Active MIDI inputs:" = "アクティブな MIDI 入力:"
+"MIDI Output:" = "MIDI 出力:"
+"<< none >>" = "<< なし >>"
+
+# ── オーディオデバイスの起動エラー (AudioDeviceSelectorComponent / WASAPI) ──
+"Error when trying to open audio device!" = "オーディオデバイスを開けませんでした"
+"Couldn't open the input device!" = "入力デバイスを開けませんでした"
+"Couldn't open the output device!" = "出力デバイスを開けませんでした"
+"Couldn't start the input device!" = "入力デバイスを開始できませんでした"
+"Couldn't start the output device!" = "出力デバイスを開始できませんでした"
+"Couldn't open the output device (buffer size mismatch)" = "出力デバイスを開けませんでした（バッファサイズが一致しません）"
+"The input and output devices don't share a common sample rate!" = "入力デバイスと出力デバイスで共通のサンプルレートがありません"

@@ -14,9 +14,6 @@ namespace Localisation
     //  - 簡体/繁体/韓国: アプリの日本語キー + JUCE 標準英語キーを各言語へ翻訳
     void install(Language lang);
 
-    // 後方互換 (= install(Language::Japanese))
-    void installJapanese();
-
     // アプリ全体の言語設定の永続化 (~/Library/Utawave/language.txt)
     Language getSavedLanguage();
     void     saveLanguage(Language lang);
