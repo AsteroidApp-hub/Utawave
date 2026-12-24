@@ -16,10 +16,10 @@ public:
     {
         launch(title, from, wildcard, Browser::openMode | Browser::canSelectFiles | (several ? Browser::canSelectMultipleItems : 0), std::move(fn));
     }
-    void save(const juce::String& title, const juce::File& from, const juce::String& wildcard, std::function<void(const juce::File&)> fn)
+    void save(const juce::String& title, const juce::File& from, const juce::String& wildcard, std::function<void(const juce::File&)> picked)
     {
         launch(title, from, wildcard, Browser::saveMode | Browser::canSelectFiles | Browser::warnAboutOverwriting,
-               [fn = std::move(fn)](const juce::Array<juce::File>& files) { fn(files.isEmpty() ? juce::File() : files[0]); });
+               [picked = std::move(picked)](const juce::Array<juce::File>& files) { picked(files.isEmpty() ? juce::File() : files[0]); });
     }
 
     std::unique_ptr<juce::FileChooser> chooser;   // 開いている画面

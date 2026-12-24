@@ -450,7 +450,7 @@ int StartupComponent::getNumRows()
 }
 
 void StartupComponent::paintListBoxItem(int rowNumber, juce::Graphics& g,
-                                        int width, int height, bool rowIsSelected)
+                                        int width, int /*height*/, bool rowIsSelected)
 {
     if (rowNumber < 0 || rowNumber >= recents.size()) return;
     auto& f = recents.getReference(rowNumber);
