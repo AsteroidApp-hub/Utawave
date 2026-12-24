@@ -370,8 +370,8 @@ private:
             App a; open(a); expect(loaded(a)); Fakes::get().preparedElsewhere = 0;
             for (int i = 0; i < 3; ++i)
             {
-                juce::AudioBuffer<float> out; bool started = false; auto r = ProgressJob::Result::done;
-                answering({ { "Exporting", "Cancel", [&] { waitFor([&] { return started; }); } } }, [&]
+                juce::AudioBuffer<float> out; std::atomic<bool> started { false }; auto r = ProgressJob::Result::done;
+                answering({ { "Exporting", "Cancel", [&] { waitFor([&] { return started.load(); }); } } }, [&]
                 {
                     r = ProgressJob::run("Exporting", [&](ProgressJob& job)
                     { a.engine().renderOfflineRange(0.0, 600.0, out, [&](double p) { started = true; job.progress(p); }, {}, false, true, [&] { return job.cancelled(); }); return true; });
