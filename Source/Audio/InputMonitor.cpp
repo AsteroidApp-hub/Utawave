@@ -7,6 +7,7 @@
 void InputMonitor::prepare(double sampleRate, int blockSize)
 {
     for (auto* b : { &reverbBuf, &chainBuf }) b->setSize(2, blockSize, false, true, true);
+    preparedSize = blockSize;
     EngineParts::prepareReverb(reverb, sampleRate);
 }
 
@@ -27,8 +28,9 @@ void InputMonitor::mix(const Source& from, bool enabled, const float* const* in,
     const int chR = from.stereo ? juce::jlimit(0, numIn - 1, from.inputCh + 1) : chL;
     const float* src[2] = { in[chL], in[chR] };
 
-    // 入力そのものは録音に使うので、写しを INS に通す
-    if (from.chain != nullptr && from.chain->getActivePluginCountAtomic() > 0 && chainBuf.getNumSamples() >= numSamples)
+    // 入力そのものは録音に使うので、写しを INS に通す。長さは用意した大きさと比べる (chainBuf の今の長さは、
+    // ループの折り返しで短いブロックが来た後は短いまま)
+    if (from.chain != nullptr && from.chain->getActivePluginCountAtomic() > 0 && numSamples <= preparedSize)
     {
         chainBuf.setSize(2, numSamples, false, false, true);
         copyOrClear(chainBuf, src, numSamples, 1.0f);

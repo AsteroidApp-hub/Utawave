@@ -2443,6 +2443,14 @@ struct AudioEngineRealtimeTests : public juce::UnitTest
             s.engine.setMonitorChain(&t->getPluginChain(), t->getInputChannel(), t->isStereo(), t->getPan(), t->getVolume());
             const float peak = runWithInput(s.engine, 4, 0.25f);
             expect(std::abs(peak - 0.5f) < 0.01f, "INS (gain x2) is applied to the monitor return (~0.5)");
+
+            // ループの折り返しではブロックが途中で分かれる。その後も INS を通し続ける
+            s.engine.setLoopRange(0.0, (kBlock * 3 + 100) / kSR, true);
+            s.engine.setPosition(0.0);
+            s.engine.play();
+            bool always = true;
+            for (int i = 0; i < 20; ++i) always = always && std::abs(runWithInput(s.engine, 1, 0.25f) - 0.5f) < 0.01f;
+            expect(always, "the INS stays on the monitor return after the loop wraps");
         }
 
         // ── (3) 逃げ道: プラグインがあっても setMonitorChain(nullptr) ならドライに戻る ──

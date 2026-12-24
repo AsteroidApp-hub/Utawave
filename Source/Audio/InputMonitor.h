@@ -44,5 +44,6 @@ private:
     juce::Reverb                  reverb;              // ここから下は音のスレッドだけ
     bool                          reverbDirty { false };
     juce::AudioBuffer<float>      reverbBuf, chainBuf;
+    int                           preparedSize { 0 };
     juce::MidiBuffer              noMidi;
 };
