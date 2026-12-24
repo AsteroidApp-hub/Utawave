@@ -86,7 +86,7 @@ jobs:
 
   macos-tsan:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100   # 画面を通したテストが、スレッドの検査付きでは 40 分ほどかかる
     env:
       TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/cmake/tsan-suppressions.txt
       UTAWAVE_RENDER_OUT: ${{ github.workspace }}/render-out
