@@ -82,14 +82,12 @@ constexpr int kDialogTimeoutMs = 40000;
 
 void pump(int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }
 
+// パソコンが混んで長く止まっていた時に、確かめる前に時間切れにしないよう、時間が過ぎた後も何回かは見る
 template <typename Fn> bool waitFor(Fn fn, int ms = 8000)
 {
     const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms;
-    while (! fn())
-    {
-        if (juce::Time::getMillisecondCounter() > end) return false;
-        pump(10);
-    }
+    for (int looksLeft = 25; ! fn(); pump(10))
+        if (juce::Time::getMillisecondCounter() > end && --looksLeft < 0) return false;
     return true;
 }
 
