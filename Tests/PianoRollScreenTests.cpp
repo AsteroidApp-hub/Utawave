@@ -53,6 +53,7 @@ private:
             loaded();
             ed->onPreviewNote = [this](int n, float, bool on) { heard.emplace_back(n, on); };
         }
+        ~Song() { ed.reset(); }   // 鳴っている音を止める知らせが届くので、heard より先に消す
         RollNote note(int pitch, int nth = 0) const
         {
             for (auto& n : notes()) if (n.pitch == pitch && nth-- == 0) return n;

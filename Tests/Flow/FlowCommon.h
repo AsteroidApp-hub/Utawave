@@ -395,7 +395,9 @@ public:
     {
         while (! quit)
         {
-            juce::MessageManager::callAsync([alive = std::weak_ptr<int>(token), this] { if (! alive.expired()) look(); });
+            // 前に頼んだ分が済むまで次を頼まない (パソコンが混んでいる時に溜まり続けると、アプリの処理の順番が回ってこなくなる)
+            if (! asked.exchange(true))
+                juce::MessageManager::callAsync([alive = std::weak_ptr<int>(token), this] { if (! alive.expired()) { asked = false; look(); } });
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }) {}
@@ -405,10 +407,23 @@ public:
     bool finished() const { return planned.empty() && depth == 0 && currentDialog() == nullptr; }
     juce::StringArray takeProblems() { return std::exchange(problems, {}); }
     void forgetPlanned() { planned.clear(); }
+    // 待っても終わらなかった時に、何が起きていたか
+    juce::String describe() const
+    {
+        juce::String s(" (left " + juce::String(planned.size()) + ", looked " + juce::String(looked) + ", depth " + juce::String(depth)
+                       + ", notice open " + juce::String((int) Notice::detail::open()) + " waiting " + juce::String(Notice::detail::waiting().size()) + "; modal:");
+        auto& modals = *juce::ModalComponentManager::getInstance();
+        for (int i = 0; i < modals.getNumModalComponents(); ++i)
+            if (auto* c = modals.getModalComponent(i))
+                s << " [" << typeid(*c).name() << " \"" << c->getName() << "\"" << (c == handled.getComponent() ? " answered" : "")
+                  << (c->isShowing() ? "" : " hidden") << "]";
+        return s + ")";
+    }
 
 private:
     void look()
     {
+        ++looked;
         auto* d = currentDialog();
         if (d == nullptr || d == handled.getComponent()) return;
         // 進み具合の窓は処理が終わると自分で閉じる。答えの予定がある時 (途中でキャンセルする) だけ触る
@@ -438,8 +453,9 @@ private:
     std::vector<Answer>  planned;
     juce::StringArray    problems;
     juce::Component::SafePointer<juce::AlertWindow> handled;
+    int                  looked { 0 };
     int                  depth { 0 };   // beforePressing の最中に重なって出た画面も見る
-    std::atomic<bool>    quit { false };
+    std::atomic<bool>    quit { false }, asked { false };
     std::thread          poster;
 };
 
@@ -583,8 +599,9 @@ protected:
             dialogs->expect({ juce::String::fromUTF8(r.title), juce::String::fromUTF8(r.button), r.beforePressing });
         action();
         const bool done = waitFor([this] { return dialogs->finished(); }, kDialogTimeoutMs);
+        const auto stuck = done ? juce::String() : dialogs->describe();
         if (! done) dialogs->forgetPlanned();
-        expect(done, "the expected dialog did not appear");
+        expect(done, "the expected dialog did not appear" + stuck);
         expectNoDialog("after answering");
     }
     void expectNoDialog(const juce::String& when)
