@@ -153,6 +153,7 @@ Keys everySetting(App& app, const juce::File& scratch)
     if (auto xml = juce::parseXML(scratch))
         if (auto* e = xml->getChildByName("Settings")) addAttributes(k, *e, "song.");
     if (auto xml = juce::parseXML(AppPreferences::getStoreFile())) addAttributes(k, *xml, "app.");
+    k.erase("app.araRecheckDone");   // 利用者の設定ではなく、起動の少し後に裏で付く印 (途中で変わってよい)
     k["app.language"] = Localisation::displayName(Localisation::getSavedLanguage());
     return k;
 }
@@ -575,9 +576,18 @@ private:
         for (auto& k : changed) expect(k.startsWith("app.uiScale"), "nothing else changed: " + k);   // 上のリセットで自動へ戻る
     }
 
+    // 同時に動く別のテストの鍵盤と混ざらないように、自分の番号を付ける
+    static juce::String keyboardName()
+    {
+       #if JUCE_MAC
+        return "Flow Keyboard " + juce::String((int) getpid());
+       #else
+        return "Flow Keyboard";
+       #endif
+    }
     static bool keyboardListed()
     {
-        for (auto& d : juce::MidiInput::getAvailableDevices()) if (d.name == "Flow Keyboard") return true;
+        for (auto& d : juce::MidiInput::getAvailableDevices()) if (d.name == keyboardName()) return true;
         return false;
     }
 
@@ -589,7 +599,11 @@ private:
         MIDIClientRef client = 0;
         MIDIEndpointRef keyboard = 0;
         if (MIDIClientCreate(CFSTR("Flow"), nullptr, nullptr, &client) == noErr)
-            MIDISourceCreate(client, CFSTR("Flow Keyboard"), &keyboard);
+        {
+            auto* name = keyboardName().toCFString();
+            MIDISourceCreate(client, name, &keyboard);
+            CFRelease(name);
+        }
         const juce::ScopeGuard unplug { [&] { if (client != 0) MIDIClientDispose(client); } };
         waitFor([] { return keyboardListed(); }, 2000);
        #endif
@@ -607,11 +621,11 @@ private:
         expect(AppPreferences::load().midiInputEnabled && dev->isEnabled());
         expect(opened() == (dev->getNumItems() == 1), "opens by itself only when there is exactly one keyboard");
         int index = -1;
-        for (int i = 0; i < dev->getNumItems(); ++i) if (dev->getItemText(i) == "Flow Keyboard") index = i;
+        for (int i = 0; i < dev->getNumItems(); ++i) if (dev->getItemText(i) == keyboardName()) index = i;
         if (index >= 0)
         {
             dev->setSelectedItemIndex(index, juce::sendNotificationSync);
-            expectEquals(AppPreferences::load().midiInputDevice, juce::String("Flow Keyboard"));
+            expectEquals(AppPreferences::load().midiInputDevice, keyboardName());
             expect(opened(), "the chosen keyboard is open");
         }
         else logMessage("no virtual MIDI keyboard on this machine");
