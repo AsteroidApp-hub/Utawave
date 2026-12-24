@@ -41,7 +41,7 @@ struct FlowPoke : FlowTest
             p.wavs.push_back(root.getChildFile("src" + juce::String(i) + ".wav"));
             if (! p.wavs.back().existsAsFile()) writeTone(p.wavs.back(), 1.0 + i * 0.9, 220.0 * (i + 1));
         }
-        for (int i = 0; i < 2; ++i) FLOW_GET(app.mc, importAudioFilesAtDrop)({ p.wavs[(size_t) i] }, 0.5 * i, -1);
+        for (int i = 0; i < 2; ++i) app.importer().dropAudio({ p.wavs[(size_t) i] }, 0.5 * i, -1);
         app.headers().onAddMidiTrack();
         app.arm(app.addTrack());
 
@@ -63,7 +63,7 @@ struct FlowPoke : FlowTest
         p.closeModals();
         dialogs->takeProblems();   // 触った結果の案内 (書き出す物が無い等) は出てよい
 
-        auto state = [&] { FLOW_GET(app.mc, saveProjectTo)(f, false); return songState(f); };
+        auto state = [&] { app.session().saveTo(f, false); return songState(f); };
         const auto end = state();
         int n = 0;
         while (app.undo().canUndo() && n < 2000) { app.pressUndo(); ++n; }

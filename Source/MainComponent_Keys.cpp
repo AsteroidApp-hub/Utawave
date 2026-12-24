@@ -31,8 +31,7 @@ struct MainComponent::PressedKey
 
 bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
 {
-    // 書き出し中は全ショートカットを無視する。Undo でトラックが破棄されると書き出し側の
-    // bouncedChains (生ポインタ) が解放済み PluginChain を触る UAF になる
+    // 書き出しなどの間は何もしない (Undo でトラックが消えると、書き出しのスレッドが使っているものまで消える)
     if (isModalTaskBusy()) return true;
 
     const PressedKey k(key);
@@ -56,7 +55,7 @@ bool MainComponent::handleGlobalKey(int unicode, int mods)
     const int  key      = (unicode >= 'A' && unicode <= 'Z') ? unicode + ('a' - 'A') : unicode;
     const bool plain    = mods == 0;
     const bool dragging = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
-    const bool inPlugin = isPluginEditorWindowActive();
+    const bool inPlugin = pluginWindows.isActive();
     const bool inDialog = juce::Component::getNumCurrentlyModalComponents() > 0;
 
     // 後で行う。その時にこの画面が残っているか確かめる (曲を閉じた直後のキー)
@@ -67,22 +66,22 @@ bool MainComponent::handleGlobalKey(int unicode, int mods)
         return true;
     };
     // ドラッグ中に録音を止めると、録音の上書きで掴んでいるクリップが消えることがある
-    const bool holdRecording = isRecording && dragging;
+    const bool holdRecording = transport.isRecording() && dragging;
 
-    if (key == ' ')          return holdRecording || later([](auto& m) { m.togglePlay(); });
-    if (key == 's' && plain) return holdRecording || later([](auto& m) { m.stopTransport(); });
+    if (key == ' ')          return holdRecording || later([](auto& m) { m.transport.toggle(); });
+    if (key == 's' && plain) return holdRecording || later([](auto& m) { m.transport.stop(); });
     // Cmd+S / Cmd+Shift+S は、普段は keyPressed が受け取る。プラグインの画面では届かないので、ここで受け取る
     if (key == 's' && inPlugin)
     {
         constexpr int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
-        if (mods == cmd)           return later([](auto& m) { if (! m.isModalTaskBusy()) m.saveProject(); });
-        if (mods == (cmd | shift)) return later([](auto& m) { if (! m.isModalTaskBusy()) m.saveProjectAs(); });
+        if (mods == cmd)           return later([](auto& m) { if (! m.isModalTaskBusy()) m.session.save(); });
+        if (mods == (cmd | shift)) return later([](auto& m) { if (! m.isModalTaskBusy()) m.session.saveAs(); });
     }
     // プラグインの画面では効かせない (名前などの入力欄で R を打つと録音が始まるため・ユーザー決定 2026-12)
     if (key == 'r' && plain && ! inPlugin && ! inDialog)
-        return dragging || later([](auto& m) { m.toggleRecord(); });
-    if (key == 'q' && plain && ! inDialog && isRecording)
-        return dragging || later([](auto& m) { m.retakeRecording(); });
+        return dragging || later([](auto& m) { m.recording.toggle(); });
+    if (key == 'q' && plain && ! inDialog && transport.isRecording())
+        return dragging || later([](auto& m) { m.recording.retake(); });
     return false;
 }
 
@@ -91,7 +90,7 @@ bool MainComponent::keyUndoRedo(const PressedKey& k, bool dragging)
 {
     const bool z = k.cmd && k.is('z'), y = k.cmd && ! k.shift && k.is('y');
     if (! z && ! y) return false;
-    if (isRecording) return true;   // 録音中のレーンを作り直すと、録音を止めた時に壊れる
+    if (transport.isRecording()) return true;   // 録音中のレーンを作り直すと、録音を止めた時に壊れる
     // ドラッグ中 (クリップ移動/リサイズ等) はタイムラインが掴んだクリップの生ポインタを持つ。
     // その最中に巻き戻すと掴んだクリップが破棄され、続くドラッグ/離した時の記録が解放済みを触る
     if (dragging) return true;
@@ -105,7 +104,7 @@ bool MainComponent::keyUndoRedo(const PressedKey& k, bool dragging)
 
 bool MainComponent::keyAllowedWhileDragging(const PressedKey& k) const
 {
-    return ! isRecording   // 録音中の停止はクリップの上書き (トリム) で掴んだクリップを消しうる
+    return ! transport.isRecording()   // 録音中の停止はクリップの上書き (トリム) で掴んだクリップを消しうる
         && k.plain()
         && (k.code == juce::KeyPress::spaceKey || k.is('s') || k.code == juce::KeyPress::escapeKey);
 }
@@ -122,11 +121,11 @@ bool MainComponent::keyFilesAndWindows(const PressedKey& k)
     // textCharacter が 0 にされる macOS では textCharacter の判定は Windows/Linux 用の保険。
     if (k.code == '/' || k.code == '?' || k.text == '/' || k.text == '?') { showShortcutsDialog(); return true; }
 
-    if (k.is('e')) { showExportDialog(); return true; }
-    if (k.is('s')) { if (k.shift) saveProjectAs(); else saveProject(); return true; }
+    if (k.is('e')) { exporter.openDialog(); return true; }
+    if (k.is('s')) { if (k.shift) session.saveAs(); else session.save(); return true; }
     if (k.shift) return false;
-    if (k.is('o')) { confirmCloseIfDirty([this] { openProject(); }); return true; }
-    if (k.is('i')) { showImportDialog(); return true; }
+    if (k.is('o')) { confirmCloseIfDirty([this] { session.openWithPicker(); }); return true; }
+    if (k.is('i')) { importer.choose(SongImporter::Kind::Audio); return true; }
     return false;
 }
 
@@ -142,19 +141,23 @@ bool MainComponent::keyTransport(const PressedKey& k)
         return true;
     }
     // Cmd+Shift+R = 遡及録音を確定（再生中バックグラウンド録音を採用）
-    if (k.cmd && k.shift && k.is('r')) { commitRetrospective(); return true; }
+    if (k.cmd && k.shift && k.is('r'))
+    {
+        if (recording.commitRetrospective()) timelineView.clearSelectionsAfterExternalEdit();
+        return true;
+    }
 
-    if (k.exactly(juce::KeyPress::spaceKey)) { togglePlay();    return true; }
-    if (k.exactly('s'))                      { stopTransport(); return true; }
-    if (k.exactly('r'))                      { toggleRecord();  return true; }
+    if (k.exactly(juce::KeyPress::spaceKey)) { transport.toggle(); return true; }
+    if (k.exactly('s'))                      { transport.stop();   return true; }
+    if (k.exactly('r'))                      { recording.toggle(); return true; }
     // Q = リテイク: 録音中のみ、今のテイクを破棄して R 押下位置から録り直す。
     // 録音中でなければ消費しない (Q で通常の録音開始はさせない)
-    if (k.exactly('q') && isRecording)       { retakeRecording(); return true; }
+    if (k.exactly('q') && transport.isRecording()) { recording.retake(); return true; }
 
     if (k.exactly(juce::KeyPress::returnKey) || k.exactly('0')
         || k.exactly(juce::KeyPress::numberPad0) || k.exactly(juce::KeyPress::homeKey))
     {
-        rewindToStart();
+        transport.rewind();
         return true;
     }
     return false;
@@ -166,7 +169,7 @@ bool MainComponent::keyRangeAndLoop(const PressedKey& k)
     // Shift+Enter = 0 〜 現在の再生位置 を範囲選択 (ルーラー範囲 / ループとは独立)
     if (k.shift && ! k.cmd && k.code == juce::KeyPress::returnKey)
     {
-        timelineView.setSelectionRange(0.0, juce::jmax(0.001, playPosition), true);
+        timelineView.setSelectionRange(0.0, juce::jmax(0.001, transport.getPosition()), true);
         return true;
     }
     // P = 範囲選択 / 選択クリップ(波形)の範囲を「ルーラー範囲(ループ)」に設定
@@ -174,13 +177,13 @@ bool MainComponent::keyRangeAndLoop(const PressedKey& k)
     {
         double s = 0.0, e = 0.0;
         if (timelineView.getRangeForRulerFromSelection(s, e) && e > s)
-            setLoop(s, e, loopActive);
+            transport.setLoop(s, e, transport.getLoop().active);
         return true;
     }
     // L = ループ再生 ON/OFF をトグル (LOOP ボタンと同じ動作)
     if (k.is('l') && ! k.press.getModifiers().isAnyModifierKeyDown())
     {
-        setLooping(! loopActive);
+        transport.setLooping(! transport.getLoop().active);
         return true;
     }
     return false;
@@ -266,7 +269,7 @@ bool MainComponent::keySelectedTrack(const PressedKey& k)
                 return true;   // 録音アーム対象外
             // MIDI トラックは MIDI キーボード接続中のみアーム可 (R ボタンの表示条件と一致。
             // 未接続では入力手段が無いのでボタンも出ない = Shift+R も無効)
-            if (t->isMidiTrack() && midiKeyboardInput == nullptr)
+            if (t->isMidiTrack() && ! midiKeyboard.isConnected())
                 return true;
             t->setRecArmed(!t->isRecArmed());
             trackHeaderPanel.refresh();
@@ -288,10 +291,10 @@ bool MainComponent::keySelectedTrack(const PressedKey& k)
             // ボタン経由と同じく Undo 対応にする (applyTrackEditUndoable が
             // refresh / onTrackChanged / invalidatePlayback まで担う)。キー経由だけ
             // 非対応だと、後続の full-snapshot Undo と状態が食い違う。
-            applyTrackEditUndoable(t, [t] { t->setSoloed(!t->isSoloed()); });
+            trackEditor.change(t, [t] { t->setSoloed(!t->isSoloed()); });
             return true;
         }
-        if (k.is('m')) { applyTrackEditUndoable(t, [t] { t->setMuted(!t->isMuted()); }); return true; }
+        if (k.is('m')) { trackEditor.change(t, [t] { t->setMuted(!t->isMuted()); }); return true; }
         if (k.is('i'))
         {
             if (! t->isAudioTrack())
@@ -375,7 +378,7 @@ bool MainComponent::keyMovePlayhead(const PressedKey& k)
         double t = cur;
         if (k.shift)   // 次 / 前のマーカーへ
         {
-            if (n ? timelineView.jumpToNextMarker(cur, t) : timelineView.jumpToPrevMarker(cur, t)) seekTo(t);
+            if (n ? timelineView.jumpToNextMarker(cur, t) : timelineView.jumpToPrevMarker(cur, t)) transport.seek(t);
             return true;
         }
         // 1 小節 進む / 戻る。ルーラーが描く小節線 (barAtTime / barStartSecs = テンポ/拍子の変化も反映) へ揃える
@@ -385,7 +388,7 @@ bool MainComponent::keyMovePlayhead(const PressedKey& k)
         if (n)                                t = ruler.barStartSecs(bar + 1);
         else if (std::abs(cur - start) < 1e-3) t = ruler.barStartSecs(juce::jmax(1, bar - 1));   // 小節頭にいる → 前の小節
         else                                  t = start;                                        // 小節の途中 → 今の小節の頭
-        seekTo(t);
+        transport.seek(t);
         return true;
     }
 

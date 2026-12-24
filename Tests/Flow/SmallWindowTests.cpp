@@ -17,7 +17,6 @@ namespace peek
     FLOW_EXPOSE(statusBar,          StatusBar MainComponent::*)
     FLOW_EXPOSE(pluginManager,      PluginManager MainComponent::*)
     FLOW_EXPOSE(menuItemSelected,   void (MainComponent::*)(int, int))
-    FLOW_EXPOSE(importMidiFromFile, void (MainComponent::*)(const juce::File&, double))
 }
 
 class SmallWindowTests : public FlowTest
@@ -457,7 +456,7 @@ private:
         const auto state = [&] { a.saveTo(file); return songState(file); };
         const auto before = state(); const double bpm0 = a.settings().initialBpm;
         MidiImportDialog* d = nullptr;
-        const auto open = [&](double at = -1.0) { FLOW_GET(a.mc, importMidiFromFile)(song, at); settle(); d = findInWindows<MidiImportDialog>(); expect(d != nullptr, "opens"); return d != nullptr; };
+        const auto open = [&](double at = -1.0) { a.importer().openMidi(song, at); settle(); d = findInWindows<MidiImportDialog>(); expect(d != nullptr, "opens"); return d != nullptr; };
         const auto button = [&](const char* b) { press(*d, b); expect(findInWindows<MidiImportDialog>() == nullptr, "closes"); };
         const auto boxes = [&] { std::vector<juce::ToggleButton*> v; for (auto* b : allParts<juce::ToggleButton>(*d)) if (b->getButtonText().isEmpty()) v.push_back(b); return v; };   // トラックの行
         const auto set = [&](const char* text, bool on) { findButton(*d, text)->setToggleState(on, juce::sendNotificationSync); };
@@ -511,7 +510,7 @@ private:
         beginTest("midi import: a broken file");
         const auto bad = root.getChildFile("bad.mid"); bad.replaceWithText("this is not midi");
         const int n = a.tracks().getTrackCount();
-        answering({ { u8"読み込み失敗", "OK" } }, [&] { FLOW_GET(a.mc, importMidiFromFile)(bad, -1.0); });
+        answering({ { u8"読み込み失敗", "OK" } }, [&] { a.importer().openMidi(bad, -1.0); });
         expectEquals(a.tracks().getTrackCount(), n);
     }
 };

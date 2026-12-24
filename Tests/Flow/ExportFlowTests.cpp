@@ -383,7 +383,7 @@ struct ExportFlow : FlowTest
         if (range == 1)
         {
             from = quarter(0, 8); to = from + quarter(1, 12);
-            FLOW_GET(a.mc, loopStartSecs) = from; FLOW_GET(a.mc, loopEndSecs) = to;
+            a.loop().start = from; a.loop().end = to;
         }
         auto* d = openDialog(a);
         expect(d != nullptr); if (d == nullptr) return;

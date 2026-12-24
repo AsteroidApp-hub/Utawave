@@ -128,29 +128,37 @@ set(UTAWAVE_PANEL_SOURCES
     Source/UI/TrackHeaderView_Interaction.cpp
 )
 
+# 開いている曲を扱う部品 (再生・録音・編集・曲のファイル・取り込み・書き出し)。メイン画面がつなぐ
+set(UTAWAVE_SONG_SOURCES
+    Source/Audio/SongSampleRate.cpp
+    Source/Audio/TrackSettingsSync.cpp
+    Source/Audio/Transport.cpp
+    Source/Edit/InsertEditor.cpp
+    Source/Edit/MusicEditor.cpp
+    Source/Edit/TrackEditor.cpp
+    Source/Export/SongExporter.cpp
+    Source/MIDI/MidiImportDialog.cpp
+    Source/MIDI/MidiKeyboard.cpp
+    Source/Project/PluginRestorer.cpp
+    Source/Project/ProjectFolders.cpp
+    Source/Project/ProjectSession.cpp
+    Source/Project/SongAudioFiles.cpp
+    Source/Project/SongImporter.cpp
+    Source/Recording/RecordingSession.cpp
+    Source/Tracks/WaveformLoading.cpp
+)
+
 # アプリ本体だけ (画面を通したテスト UtawaveFlowTests は、Main.cpp 以外をすべて使う)
 set(UTAWAVE_MAIN_SOURCES
     Source/Main.cpp
     Source/MainComponent.cpp
-    Source/MainComponent_AudioFiles.cpp
     Source/MainComponent_Commands.cpp
-    Source/MainComponent_Export.cpp
-    Source/MainComponent_Import.cpp
     Source/MainComponent_Keys.cpp
-    Source/MainComponent_MidiKeyboard.cpp
-    Source/MainComponent_PianoRoll.cpp
-    Source/MainComponent_PluginRestore.cpp
-    Source/MainComponent_Plugins.cpp
     Source/MainComponent_Preferences.cpp
-    Source/MainComponent_Project.cpp
-    Source/MainComponent_Recording.cpp
-    Source/MainComponent_SampleRate.cpp
     Source/MainComponent_Setup.cpp
-    Source/MainComponent_TempoDialogs.cpp
-    Source/MainComponent_Tracks.cpp
-    Source/MainComponent_Transport.cpp
+    Source/MainComponent_Updates.cpp
+    Source/MainComponent_Windows.cpp
     Source/Audio/AppTrackCaptures.cpp
-    Source/MIDI/MidiImportDialog.cpp
     $<$<PLATFORM_ID:Darwin>:Source/Mac/AppNap.mm>
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Source/Mac/AppNap_stub.cpp>
     $<$<PLATFORM_ID:Darwin>:Source/Mac/GlobalKeyMonitor.mm>
@@ -158,15 +166,20 @@ set(UTAWAVE_MAIN_SOURCES
     Source/UI/AdPanel.cpp
     Source/UI/FloatingWindows.cpp
     Source/UI/HelpGuide.cpp
+    Source/UI/LyricsPad.cpp
+    Source/UI/PianoRollWindows.cpp
     Source/UI/PluginManagerDialog.cpp
+    Source/UI/PluginWindows.cpp
     Source/UI/PreferencesView.cpp
     Source/UI/ShortcutsWindow.cpp
     Source/UI/StartupComponent.cpp
     Source/UI/StatusBar.cpp
+    Source/UI/TempoDialogs.cpp
 )
 
 set(UTAWAVE_APP_SOURCES
-    ${UTAWAVE_CORE_SOURCES} ${UTAWAVE_TIMELINE_SOURCES} ${UTAWAVE_PANEL_SOURCES} ${UTAWAVE_MAIN_SOURCES})
+    ${UTAWAVE_CORE_SOURCES} ${UTAWAVE_TIMELINE_SOURCES} ${UTAWAVE_PANEL_SOURCES}
+    ${UTAWAVE_SONG_SOURCES} ${UTAWAVE_MAIN_SOURCES})
 
 # ── 翻訳 ── 文字のファイルのまま直し、アプリに埋め込む (使うのは Source/Localisation.cpp)
 set(_translations ja en zh-Hans zh-Hant ko)

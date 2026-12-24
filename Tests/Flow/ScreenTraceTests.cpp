@@ -72,7 +72,7 @@ private:
             p.wavs.push_back(root.getChildFile("src" + juce::String(i) + ".wav"));
             if (! p.wavs.back().existsAsFile()) writeTone(p.wavs.back(), 1.0 + i * 0.9, 220.0 * (i + 1));
         }
-        for (int i = 0; i < 2; ++i) FLOW_GET(app.mc, importAudioFilesAtDrop)({ p.wavs[(size_t) i] }, 0.5 * i, -1);
+        for (int i = 0; i < 2; ++i) app.importer().dropAudio({ p.wavs[(size_t) i] }, 0.5 * i, -1);
         app.headers().onAddMidiTrack();
         app.addTrack();
 
@@ -128,7 +128,7 @@ private:
     }
     static juce::String songStateNow(App& app, const juce::File& f)
     {
-        FLOW_GET(app.mc, saveProjectTo)(f, false);
+        app.session().saveTo(f, false);
         return songState(f);
     }
 };

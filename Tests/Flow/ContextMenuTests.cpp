@@ -14,7 +14,6 @@
 namespace peek
 {
     FLOW_EXPOSE(masterPanel,        MasterPanel MainComponent::*)
-    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(const std::vector<int>&, int))
     FLOW_EXPOSE(getMenuForIndex,    juce::PopupMenu (MainComponent::*)(int, const juce::String&))
     FLOW_EXPOSE(menuItemSelected,   void (MainComponent::*)(int, int))
 
@@ -76,7 +75,7 @@ private:
         a.headers().onAddFolderTrack();
         a.addTrack();
         a.headers().onAddMidiTrack();
-        FLOW_GET(a.mc, moveTracksToFolder)({ Child }, Folder);
+        a.trackEditor().moveToFolder({ Child }, Folder);
         for (int i = 0; i < 2; ++i)
         {
             auto* c = track(Midi)->addMidiClip(4.0 * i, 2.0);
@@ -656,9 +655,9 @@ private:
         edits("delete a tempo", [&] { open(3.0, 22); }, { jp(u8"このテンポ変更を削除") }, [&] { expect(s.bpmChanges.size() == 1 && s.bpmChanges[0].bpm == 90.0); });
         const double bar3 = ruler.barStartSecs(3);
         edits("delete a meter", [&] { open(bar3, 36); }, { jp(u8"この拍子変更を削除") }, [&] { expect(s.meterChanges.empty()); });
-        ruler.onSetLoopRange(1.0, 3.0); expect(FLOW_GET(a.mc, loopEndSecs) > FLOW_GET(a.mc, loopStartSecs), "a range");
-        open(7.0, 50); Menu::choose({ clearLoop }); expect(FLOW_GET(a.mc, loopEndSecs) <= FLOW_GET(a.mc, loopStartSecs), "no range");
-        expect(! FLOW_GET(a.mc, loopActive), "and no loop");
+        ruler.onSetLoopRange(1.0, 3.0); expect(a.loop().end > a.loop().start, "a range");
+        open(7.0, 50); Menu::choose({ clearLoop }); expect(a.loop().end <= a.loop().start, "no range");
+        expect(! a.loop().active, "and no loop");
 
         beginTest("ruler menu: while recording the tempo stays");
         a.arm(track(Vocal)); a.pressRecord(); expect(waitFor([&] { return a.recording(); }));

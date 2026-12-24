@@ -13,13 +13,9 @@
 namespace peek
 {
     FLOW_EXPOSE(pluginManager,                PluginManager MainComponent::*)
-    FLOW_EXPOSE(pendingPluginRestores,        std::vector<ProjectManager::DeferredPlugin> MainComponent::*)
-    FLOW_EXPOSE(chainRestoreQuiet,            int MainComponent::*)
-    FLOW_EXPOSE(handlePluginDropAcrossTracks, void (MainComponent::*)(int, int, int, int, bool))
-    FLOW_EXPOSE(deleteTracks,                 void (MainComponent::*)(const std::vector<int>&))
+    FLOW_EXPOSE(dropPlugin,                   void (MainComponent::*)(int, int, int, int, bool))
     struct dialogTextTag { using type = juce::String juce::AlertWindow::*; friend type access(dialogTextTag); };
     template struct Expose<dialogTextTag, &juce::AlertWindow::text>;
-    FLOW_EXPOSE(duplicateTrack,               void (MainComponent::*)(int, bool))
 }
 
 namespace
@@ -149,7 +145,7 @@ private:
         auto p = std::make_unique<FakePlugin>(describe(name)); p->state = state;
         chain(a, t).insertPluginAt(slot, std::move(p)); if (off) chain(a, t).setBypassed(slot, true);
     }
-    static size_t waiting(App& a) { return FLOW_GET(a.mc, pendingPluginRestores).size(); }
+    static size_t waiting(App& a) { return (size_t) a.restorer().numWaiting(); }
     // 今挿さっているもの: 位置=名前:設定 (音を通していないものは !、読み込めず預かっているものは ?)
     static juce::String now(App& a)
     {
@@ -215,7 +211,7 @@ private:
             App a; Fakes::get().made.clear(); open(a, file);
             expectEquals((int) waiting(a), 5, "the song is there first"); expect(Fakes::get().made.isEmpty() && a.tracks().getTrackCount() == 3);
             expect(loaded(a)); expectEquals(now(a), song); expectEquals(Fakes::get().made.size(), 5, "each once");
-            expect(! a.dirty(), "opening is not a change"); expectEquals(FLOW_GET(a.mc, chainRestoreQuiet), 0);
+            expect(! a.dirty(), "opening is not a change"); expect(! a.restorer().isRestoring());
             a.headers().onTrackChanged(); expect(a.dirty(), "later changes count again");
         }
 
@@ -224,9 +220,9 @@ private:
         const auto copy = projectPath("Copy");
         for (auto& s : { Step { "save", [&](App& a) { a.saveTo(copy); expectEquals(inFile(copy), song); } },
                          Step { "autosave", [&](App& a) { a.headers().onTrackChanged(); a.autoSave(); expectEquals(inFile(file), song); } },
-                         Step { "delete and undo", [&](App& a) { FLOW_GET(a.mc, deleteTracks)({ 0 }); a.pressUndo(); } },
-                         Step { "swap and undo", [&](App& a) { FLOW_GET(a.mc, handlePluginDropAcrossTracks)(0, 0, 2, 7, false); a.pressUndo(); } },
-                         Step { "duplicate and undo", [&](App& a) { FLOW_GET(a.mc, duplicateTrack)(0, false);
+                         Step { "delete and undo", [&](App& a) { a.trackEditor().remove({ 0 }); a.pressUndo(); } },
+                         Step { "swap and undo", [&](App& a) { FLOW_GET(a.mc, dropPlugin)(0, 0, 2, 7, false); a.pressUndo(); } },
+                         Step { "duplicate and undo", [&](App& a) { a.trackEditor().duplicate(0, false);
                                     expectEquals(now(a), song.replaceFirstOccurrenceOf(" |  | ", " | 0=Alpha:one 3=Beta:two! 4=Alpha: |  | ")); a.pressUndo(); } } })
             for (int wait : { 0, 1, 3 })   // 1 つも / 1 つ / 3 つ入ったところで
             {
@@ -257,7 +253,7 @@ private:
             { n = 0; Fakes::get().whileCreating = [&, act](const juce::String&) { if (n++ == at) { Fakes::get().whileCreating = {}; pump(150); act(); pump(50); } }; };
             during([&] { a.saveTo(copy); });
             expect(loaded(a)); expectEquals(now(a), song); expectEquals(inFile(copy), song, "saved while plugin " + juce::String(at) + " starts");
-            open(a, file); during([&] { FLOW_GET(a.mc, deleteTracks)({ 0 }); a.pressUndo(); });
+            open(a, file); during([&] { a.trackEditor().remove({ 0 }); a.pressUndo(); });
             expect(loaded(a)); expectEquals(now(a).removeCharacters("?"), song, "a track deleted and brought back meanwhile"); a.saveTo(copy); expectEquals(inFile(copy), song);
             open(a, file); during([&] { open(a, other); });
             expect(loaded(a)); pump(100); expectEquals(now(a), second, "another song opened meanwhile");
@@ -303,13 +299,13 @@ private:
         {
             App a; answering({ { kNotice, "OK" } }, [&] { open(a); loaded(a); });
             Fakes::get().broken.add("Good");
-            FLOW_GET(a.mc, duplicateTrack)(1, false); settle();
+            a.trackEditor().duplicate(1, false); settle();
             expectEquals(now(a), kept.replace("Later:l?", "Later:l") + " | 0=Gone:x? 1=Good:g2?", "a duplicated track keeps the settings");
             a.pressUndo(); settle(); const auto before = now(a);
             for (auto* name : { "Good", "Throw" })
             {
                 put(a, 1, 4, name, "z");
-                answering({ { u8"プラグインのコピーに失敗", "OK" } }, [&] { FLOW_GET(a.mc, handlePluginDropAcrossTracks)(1, 4, 0, 7, true); });
+                answering({ { u8"プラグインのコピーに失敗", "OK" } }, [&] { FLOW_GET(a.mc, dropPlugin)(1, 4, 0, 7, true); });
                 chain(a, 1).removePlugin(4); settle();
             }
             expectEquals(now(a).trimEnd(), before.trimEnd());
@@ -338,7 +334,7 @@ private:
             expectEquals(inFile(file), juce::String("0=Alpha:m | 0=Alpha:first 1=Loud:loud"));
             a.autoSave(); a.saveTo(file); pump(200); expectNoDialog("told once"); expect(! a.dirty());
             expectEquals(inFile(file), juce::String("0=Alpha:m | 0=Alpha:first 1=Loud:loud"));
-            FLOW_GET(a.mc, duplicateTrack)(0, false); settle(); pump(150);
+            a.trackEditor().duplicate(0, false); settle(); pump(150);
             Fakes::get().saveThrows.clear();
             expect(now(a).endsWith("| 0=Alpha:first 1=Loud:loud | 0=Alpha:first 1=Loud:loud"), now(a));
         }
@@ -537,8 +533,8 @@ private:
                 const auto act = [&](int what)
                 {
                     if (what == 0) { a.saveTo(copy); expectEquals(inFile(copy), song[f], "saved in the middle"); }
-                    if (what == 1) { FLOW_GET(a.mc, deleteTracks)({ 0 }); a.pressUndo(); }
-                    if (what == 2) { FLOW_GET(a.mc, duplicateTrack)(0, false); a.pressUndo(); }
+                    if (what == 1) { a.trackEditor().remove({ 0 }); a.pressUndo(); }
+                    if (what == 2) { a.trackEditor().duplicate(0, false); a.pressUndo(); }
                     if (what == 3) { a.seek(1.0); a.pressPlay(); pump(40); a.pressStop(); }
                 };
                 int left = 1 + r.nextInt(7); const int nested = r.nextInt(5), direct = r.nextInt(5), wait = r.nextInt(150);

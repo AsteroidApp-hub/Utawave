@@ -15,19 +15,8 @@
 
 namespace peek
 {
-    FLOW_EXPOSE(midiKeyboardInput,    std::unique_ptr<juce::MidiInput> MainComponent::*)
-    FLOW_EXPOSE(stepInputWanted,      std::atomic<bool> MainComponent::*)
-    FLOW_EXPOSE(applyMidiInputFromPrefs, void (MainComponent::*)(bool))
+    FLOW_EXPOSE(applyMidiKeyboard,    void (MainComponent::*)(bool))
     FLOW_EXPOSE(openPianoRollFor,     void (MainComponent::*)(MidiClip*, Track*))
-    FLOW_EXPOSE(addMidiTrack,         void (MainComponent::*)())
-
-    // キーボードから届いた MIDI を受ける所 (型の名前も非公開なので、型を書かずに取り出す)
-    juce::MidiInputCallback* (*keyboardOf)(MainComponent&) = nullptr;
-    template <auto Member> struct FindKeyboard
-    {
-        static inline const bool found = (keyboardOf = [](MainComponent& mc) -> juce::MidiInputCallback* { return &(mc.*Member); }, true);
-    };
-    template struct FindKeyboard<&MainComponent::midiKeyboardCallback>;
 }
 
 namespace
@@ -94,13 +83,13 @@ struct KeyboardFlow : FlowTest
     // キーボードから届いたのと同じ所へ、MIDI のスレッドと同じく別のスレッドから渡す
     static void play(App& a, const juce::MidiMessage& m)
     {
-        std::thread([&] { peek::keyboardOf(a.mc)->handleIncomingMidiMessage(nullptr, m); }).join();
+        std::thread([&] { ((juce::MidiInputCallback&) a.keyboard()).handleIncomingMidiMessage(nullptr, m); }).join();
     }
     static juce::MidiMessage on(int note, float vel = 0.8f)  { return juce::MidiMessage::noteOn(1, note, vel); }
     static juce::MidiMessage off(int note)                   { return juce::MidiMessage::noteOff(1, note); }
     static Track* addMidi(App& a)
     {
-        FLOW_GET(a.mc, addMidiTrack)(); pump(20);
+        a.trackEditor().addMidi(); pump(20);
         return a.tracks().getTrack(a.tracks().getTrackCount() - 1);
     }
 
@@ -109,9 +98,9 @@ struct KeyboardFlow : FlowTest
     {
         if (! keys.plugged() || ! waitFor([&] { return keys.listed(); }, 4000)) { logMessage("no virtual MIDI keyboard on this machine"); return false; }
         a.prefs().midiInputEnabled = true; a.prefs().midiInputDevice = keys.name;
-        FLOW_GET(a.mc, applyMidiInputFromPrefs)(true);
-        expect(FLOW_GET(a.mc, midiKeyboardInput) != nullptr, "the chosen keyboard is opened");
-        return FLOW_GET(a.mc, midiKeyboardInput) != nullptr;
+        FLOW_GET(a.mc, applyMidiKeyboard)(true);
+        expect(a.keyboard().isConnected(), "the chosen keyboard is opened");
+        return a.keyboard().isConnected();
     }
 
     // ── つないで弾く ──
@@ -122,7 +111,7 @@ struct KeyboardFlow : FlowTest
         VirtualKeyboard keys;
         App a; create(a, projectPath("Play"));
         if (! connect(a, keys)) return;
-        auto connected = [&] { return FLOW_GET(a.mc, midiKeyboardInput) != nullptr; };
+        auto connected = [&] { return a.keyboard().isConnected(); };
         auto& dev = FlowDevice::get();
         auto sounds = [&] { dev.takeOutputPeak(); return waitFor([&] { return dev.takeOutputPeak() > 0.005f; }, 2000); };
         auto quiet  = [&] { return waitFor([&] { dev.takeOutputPeak(); pump(60); return dev.takeOutputPeak() < 1.0e-5f; }, 4000); };
@@ -154,7 +143,7 @@ struct KeyboardFlow : FlowTest
 
         beginTest("keyboard: turning it off while a key is held stops the sound");
         keys.send(on(60)); expect(sounds());
-        a.prefs().midiInputEnabled = false; FLOW_GET(a.mc, applyMidiInputFromPrefs)(true);
+        a.prefs().midiInputEnabled = false; FLOW_GET(a.mc, applyMidiKeyboard)(true);
         expect(! connected() && quiet());
        #endif
     }
@@ -269,7 +258,7 @@ struct KeyboardFlow : FlowTest
 
         beginTest("keyboard recording: a key held over the loop end does not hang");
         a.arm(two, false); a.seek(40.0);
-        FLOW_GET(a.mc, loopStartSecs) = 40.0; FLOW_GET(a.mc, loopEndSecs) = 40.6; FLOW_GET(a.mc, loopActive) = true;
+        a.loop().start = 40.0; a.loop().end = 40.6; a.loop().active = true;
         a.engine().setLoopRange(40.0, 40.6, true);
         a.pressRecord(); a.waitForPosition(40.45); play(a, on(45));
         waitFor([&] { return a.pos() < 40.3; }); play(a, off(45)); a.waitForPosition(40.35); play(a, on(47)); pump(50); play(a, off(47));
@@ -339,7 +328,7 @@ struct KeyboardFlow : FlowTest
 
         beginTest("step input: each key goes one step further, keys together make a chord");
         ed->getToolbar().step.setToggleState(true, juce::sendNotificationSync);
-        waitFor([&] { return FLOW_GET(a.mc, stepInputWanted).load(); });   // 1 秒に 20 回の処理が「渡してよい」に切り替える
+        waitFor([&] { return a.keyboard().isStepInputWanted(); });   // 1 秒に 20 回の処理が「渡してよい」に切り替える
         const double step = 0.5;                    // 1/4 音符・120 BPM
         ed->setTiming(a.settings());
         const double startStep = ed->getScene().step.position();

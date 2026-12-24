@@ -15,10 +15,7 @@
 namespace peek
 {
     FLOW_EXPOSE(pluginManager,           PluginManager MainComponent::*)
-    FLOW_EXPOSE(pendingPluginRestores,   std::vector<ProjectManager::DeferredPlugin> MainComponent::*)
-    FLOW_EXPOSE(makeChainResolver,       std::function<PluginChain*()> (MainComponent::*)(Track*))
     FLOW_EXPOSE(openPluginEditor,        void (MainComponent::*)(int, int))
-    FLOW_EXPOSE(togglePluginBypassUndoable, void (MainComponent::*)(int, int))
 }
 
 class RealPluginTests : public FlowTest
@@ -107,7 +104,7 @@ private:
         auto made = pm.createInstance(desc, kSr, 512, error);
         if (made == nullptr) { say("create", "NOT CREATED " + error); expect(true); return; }   // 認証切れなど。アプリは動き続けている
         a.undo().beginNewTransaction();
-        a.undo().perform(new EditActions::PluginSlotAction(FLOW_GET(a.mc, makeChainResolver)(a.tracks().getTrack(0)), 0, std::move(made), [] {}, [](juce::AudioPluginInstance*) {}));
+        a.undo().perform(new EditActions::PluginSlotAction(a.inserts().chainOf(a.tracks().getTrack(0)), 0, std::move(made), [] {}, [](juce::AudioPluginInstance*) {}));
         auto* p = chain(a, 0).getPlugin(0);
         check(p != nullptr, "create", juce::String(juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms, " + juce::String(p != nullptr ? p->getParameters().size() : 0)
               + " parameters, latency " + juce::String(p != nullptr ? p->getLatencySamples() : 0));
@@ -160,7 +157,7 @@ private:
         say("open", "start");
         t0 = juce::Time::getMillisecondCounterHiRes();
         check(a.mc.openExistingProject(file), "open", {});
-        waitFor([&] { return FLOW_GET(a.mc, pendingPluginRestores).empty(); }, 30000);
+        waitFor([&] { return a.restorer().numWaiting() == 0; }, 30000);
         pump(300);
         p = chain(a, 0).getPlugin(0);
         check(p != nullptr, "opened again", juce::String(juce::Time::getMillisecondCounterHiRes() - t0, 0) + " ms");
@@ -176,8 +173,8 @@ private:
         const auto after = render(a, "export again");
         say("same sound", "peak " + juce::String(before.getMagnitude(0, before.getNumSamples()), 3) + " / " + juce::String(after.getMagnitude(0, after.getNumSamples()), 3));
         say("edit", "start");
-        FLOW_GET(a.mc, togglePluginBypassUndoable)(0, 0); pump(60);
-        FLOW_GET(a.mc, togglePluginBypassUndoable)(0, 0); pump(60);
+        a.inserts().toggleBypass(a.inserts().chainAt(0), 0); pump(60);
+        a.inserts().toggleBypass(a.inserts().chainAt(0), 0); pump(60);
         a.headers().onTrackDuplicateRequest(0, false); pump(100);
         check(a.tracks().getTrackCount() == 2 && chain(a, 1).getPlugin(0) != nullptr, "duplicate", {});
         a.headers().onTracksDeleteRequest({ 0 }); pump(60);

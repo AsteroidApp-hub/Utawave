@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// テンポ・拍子・マーカーの変更 (Undo できる) と、小さな設定画面 (メトロノーム / BPM / 拍子)
-
-#include "MainComponent.h"
-#include "Localisation.h"
-#include "UI/OpenDialog.h"
-#include <algorithm>
+#include "TempoDialogs.h"
+#include "OpenDialog.h"
+#include "../AppSettings.h"
+#include "../Edit/MusicEditor.h"
+#include "../Localisation.h"
 
 namespace
 {
@@ -134,13 +133,13 @@ public:
     }
 };
 
-class BpmDlg : public InsertDialog
+class BpmDialog : public InsertDialog
 {
 public:
     juce::Label  timeLabel, bpmLabel;
     juce::Slider bpmSlider;
     std::function<void(double)> onInsert;  // bpm
-    BpmDlg(double t0, double bpm0, bool atSongStart)
+    BpmDialog(double t0, double bpm0, bool atSongStart)
     {
         int mins = (int)t0 / 60;
         double s = t0 - mins * 60;
@@ -170,14 +169,14 @@ public:
     }
 };
 
-class MeterDlg : public InsertDialog
+class MeterDialog : public InsertDialog
 {
 public:
     juce::Label  barLabel, numLabel, denLabel;
     juce::Slider barSlider;
     juce::ComboBox numCombo, denCombo;
     std::function<void(int, int, int)> onInsert;  // bar, num, den
-    MeterDlg(int curBar, int n0, int d0)
+    MeterDialog(int curBar, int n0, int d0)
     {
         addLabel(barLabel, tr(u8"小節"));
         addLabel(numLabel, tr(u8"分子"));
@@ -224,182 +223,46 @@ public:
 
 }
 
-// メトロノーム設定: 音量・パン・音色・アクセント
-void MainComponent::showMetronomeSettings()
+// ── メトロノーム ────────────────────────────────────────────────────
+
+void MetronomeDialog::open(const Click& now)
 {
-    auto* dlg = new MetronomeSettings(
-        audioEngine.getMetronomeVolume(),
-        audioEngine.getMetronomePan(),
-        audioEngine.getMetronomeSound(),
-        audioEngine.getMetronomeAccent());
-
-    // CLICK トラックがあれば、ダイアログの変更はトラック側に書き戻して両者を一致させる
-    // (トラックのフェーダー (dB) / パン / 音色 / ACC の UI も追従する)。トラックが無い時は
-    // 従来どおりエンジンへ直接反映する (CLICK ボタンだけでメトロノームを使うケース)。
-    auto apply = [this](auto toTrack, auto toEngine)
-    {
-        if (auto* ct = trackManager.getClickTrack())
-        {
-            toTrack(*ct);
-            syncClickTrackToEngine();      // エンジン + CLICK ボタン + ダイアログ pull (冪等)
-            trackHeaderPanel.refresh();    // フェーダー UI を追従
-            markProjectDirty();
-        }
-        else toEngine();
-    };
-    dlg->onVol = [this, apply](float v)
-    {
-        // 線形ボリューム v → トラックの dB (フェーダーと同じスケール: trackDb = gainToDecibels(v*2))
-        apply([v](Track& t) { t.setVolume(juce::Decibels::gainToDecibels(juce::jmax(1.0e-4f, v) * 2.0f, -60.0f)); },
-              [this, v] { audioEngine.setMetronomeVolume(v); });
-    };
-    dlg->onPan = [this, apply](float p)
-    {
-        apply([p](Track& t) { t.setPan(p); }, [this, p] { audioEngine.setMetronomePan(p); });
-    };
-    dlg->onSound = [this, apply](int sound)
-    {
-        apply([sound](Track& t) { t.setClickSound(sound); }, [this, sound] { audioEngine.setMetronomeSound(sound); });
-    };
-    dlg->onAccent = [this, apply](bool on)
-    {
-        apply([on](Track& t) { t.setClickAccent(on); }, [this, on] { audioEngine.setMetronomeAccent(on); });
-    };
-
-    // CLICK トラックのフェーダー等 → ダイアログへの追従経路を登録 (閉じれば SafePointer が no-op 化)
-    metronomeDlgPull = [safe = juce::Component::SafePointer<MetronomeSettings>(dlg)]
-                       (float v, float p, int s, bool a)
-    {
-        if (auto* d = safe.getComponent()) d->pullValues(v, p, s, a);
-    };
-
-    openDialog(dlg, tr(u8"メトロノーム設定"));
+    auto* page = new MetronomeSettings(now.volume, now.pan, now.sound, now.accent);
+    page->onVol    = [this](float v) { onVolume(v); };
+    page->onPan    = [this](float p) { onPan(p); };
+    page->onSound  = [this](int s)   { onSound(s); };
+    page->onAccent = [this](bool on) { onAccent(on); };
+    shown = page;
+    openDialog(page, tr(u8"メトロノーム設定"));
 }
 
-// ルーラーの Tempo 行から開く BPM の設定
-void MainComponent::showTempoDialog(double clickedTime)
+void MetronomeDialog::show(const Click& now)
 {
-    if (isRecording) { showTempoLockedMessage(); return; }
-    // 既存の BPM 変更点があれば編集、なければ新規挿入
-    double curBpm = appSettings.bpmAtTime(clickedTime);
-    // 厳密一致でなくても近傍の既存変更（±1ms）を編集対象に
-    for (auto& bc : appSettings.bpmChanges)
-        if (std::abs(bc.timeSec - clickedTime) < 0.001) { curBpm = bc.bpm; break; }
-
-    const bool atSongStart = clickedTime < 0.001;
-    auto* dlg = new BpmDlg(clickedTime, curBpm, atSongStart);
-
-    dlg->onInsert = [this, clickedTime, atSongStart](double newBpm)
-    {
-        if (isRecording) { showTempoLockedMessage(); return; }
-        if (! (newBpm > 0.0)) return;
-        if (atSongStart) { setSongBpm(newBpm); return; }
-        editMusic([=](MusicState& music)
-        {
-            auto& list = music.bpmChanges;
-            const auto same = std::find_if(list.begin(), list.end(), [=](const BpmChange& c) { return std::abs(c.timeSec - clickedTime) < 0.001; });
-            if (same != list.end()) same->bpm = newBpm;
-            else                    list.push_back({ clickedTime, newBpm });
-        });
-    };
-    openDialog(dlg, tr(u8"BPM の設定"));
+    if (auto* page = dynamic_cast<MetronomeSettings*>(shown.getComponent())) page->pullValues(now.volume, now.pan, now.sound, now.accent);
 }
 
-// ルーラーの Meter 行から開く拍子の設定
-void MainComponent::showMeterDialog(int clickedBar)
-{
-    if (isRecording) { showTempoLockedMessage(); return; }
-    // 拍子設定: クリックした小節 + 分子/分母 + 挿入
-    int curN = appSettings.meterNumerator, curD = appSettings.meterDenominator;
-    // 既にこの小節に変更が入っていれば、その拍子を初期値に
-    for (auto& mc : appSettings.meterChanges)
-        if (mc.barIndex == clickedBar - 1) { curN = mc.numerator; curD = mc.denominator; break; }
+// ── テンポと拍子 ────────────────────────────────────────────────────
 
-    auto* dlg = new MeterDlg(clickedBar, curN, curD);
-    dlg->onInsert = [this](int bar, int n, int d)
-    {
-        if (isRecording) { showTempoLockedMessage(); return; }
-        if (n < 1 || d < 1) return;
-        editMusic([=](MusicState& music)
-        {
-            const int index = bar - 1;
-            if (index <= 0) { music.meterNumerator = n; music.meterDenominator = d; return; }   // 曲の頭
-            auto& list = music.meterChanges;
-            const auto same = std::find_if(list.begin(), list.end(), [=](const MeterChange& c) { return c.barIndex == index; });
-            if (same != list.end()) *same = { index, n, d };
-            else                    list.push_back({ index, n, d });
-        });
-    };
-    openDialog(dlg, tr(u8"拍子の設定"));
+void TempoDialogs::openBpm(MusicEditor& music, const AppSettings& settings, double at)
+{
+    if (music.refuseWhileRecording()) return;
+    double bpm = settings.bpmAtTime(at);
+    for (auto& c : settings.bpmChanges)   // すぐ近くに変化点があれば、それを直す
+        if (std::abs(c.timeSec - at) < 0.001) { bpm = c.bpm; break; }
+
+    auto* page = new BpmDialog(at, bpm, /*atSongStart*/ at < 0.001);
+    page->onInsert = [&music, at](double newBpm) { music.setBpmAt(at, newBpm); };
+    openDialog(page, tr(u8"BPM の設定"));
 }
 
-// ── 変更と Undo ─────────────────────────────────────────────────────
-
-MusicState MainComponent::captureMusicState() const
+void TempoDialogs::openMeter(MusicEditor& music, const AppSettings& settings, int bar)
 {
-    return MusicState::of(appSettings, timelineView.getMarkers());
-}
+    if (music.refuseWhileRecording()) return;
+    int numerator = settings.meterNumerator, denominator = settings.meterDenominator;
+    for (auto& m : settings.meterChanges)   // この小節に変化点があれば、それを直す
+        if (m.barIndex == bar - 1) { numerator = m.numerator; denominator = m.denominator; break; }
 
-void MainComponent::applyMusicState(const MusicState& music)
-{
-    music.writeTo(appSettings);
-    bpm = music.initialBpm;
-    toolbar.setBpm(bpm);
-    timelineView.setBpm(bpm);
-    timelineView.setMarkers(music.markers);
-    timelineView.setAppSettings(appSettings);
-    audioEngine.setMetronomeBpm(bpm);
-    audioEngine.setMetronomeBeatsPerBar(appSettings.meterNumerator);
-    audioEngine.setAppSettings(appSettings);
-    if (! isPlaying) showTime(playPosition);   // 止まっていても、同じ秒の小節番号が変わる
-    markProjectDirty();
-    timelineView.repaint();   // refresh() だと、追加したばかりのマーカーの名前の入力欄が閉じることがある
-}
-
-void MainComponent::pushMusicUndo(const MusicState& before, const MusicState& after, bool newTransaction)
-{
-    if (before == after) return;
-    if (newTransaction) undoManager.beginNewTransaction();
-    undoManager.perform(new EditActions::SnapshotAction<MusicState>(before, after, [this](const MusicState& music) { applyMusicState(music); }));
-}
-
-void MainComponent::pushMusicUndo(const MusicState& before)
-{
-    pushMusicUndo(before, captureMusicState());
-}
-
-// ルーラーでのドラッグ・削除など。ルーラーの側で反映は済んでいる (曲の頭のテンポと拍子は変わらない)
-void MainComponent::pushMusicUndoFromLists(const TimelineRuler::EditLists& before, const TimelineRuler::EditLists& after)
-{
-    const auto with = [music = captureMusicState()](const TimelineRuler::EditLists& lists)
-    {
-        auto changed = music;
-        changed.bpmChanges   = lists.bpmChanges;
-        changed.meterChanges = lists.meterChanges;
-        changed.markers      = lists.markers;
-        return changed;
-    };
-    pushMusicUndo(with(before), with(after));
-}
-
-void MainComponent::editMusic(const std::function<void(MusicState&)>& change)
-{
-    const auto before = captureMusicState();
-    auto after = before;
-    change(after);
-    std::sort(after.bpmChanges.begin(), after.bpmChanges.end(), [](const BpmChange& a, const BpmChange& b) { return a.timeSec < b.timeSec; });
-    std::sort(after.meterChanges.begin(), after.meterChanges.end(), [](const MeterChange& a, const MeterChange& b) { return a.barIndex < b.barIndex; });
-    pushMusicUndo(before, after);
-}
-
-// 曲の頭のテンポ (ツールバーの数字 / タップ / テンポの検出)
-void MainComponent::setSongBpm(double newBpm)
-{
-    if (isRecording)
-    {
-        toolbar.setBpm(bpm);   // 入力した数字を元へ戻す
-        showTempoLockedMessage();
-        return;
-    }
-    editMusic([newBpm](MusicState& music) { music.initialBpm = newBpm; });
+    auto* page = new MeterDialog(bar, numerator, denominator);
+    page->onInsert = [&music](int chosenBar, int n, int d) { music.setMeterAt(chosenBar, n, d); };
+    openDialog(page, tr(u8"拍子の設定"));
 }

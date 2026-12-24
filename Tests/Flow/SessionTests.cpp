@@ -17,9 +17,6 @@
 
 namespace peek
 {
-    FLOW_EXPOSE(importAudioFilesAtDrop, void (MainComponent::*)(const juce::Array<juce::File>&, double, int))
-    FLOW_EXPOSE(moveTracksToFolder,     void (MainComponent::*)(const std::vector<int>&, int))
-    FLOW_EXPOSE(makeChainResolver,      std::function<PluginChain*()> (MainComponent::*)(Track*))
     FLOW_EXPOSE(openPianoRollFor,       void (MainComponent::*)(MidiClip*, Track*))
     FLOW_EXPOSE(masterPanel,            MasterPanel MainComponent::*)
 
@@ -49,7 +46,7 @@ struct Session
 
     juce::String state()
     {
-        FLOW_GET(app.mc, saveProjectTo)(file, false);
+        app.session().saveTo(file, false);
         return songState(file);
     }
 
@@ -118,7 +115,7 @@ struct Session
         track = p.first; return p.second;
     }
 
-    EditActions::ChainResolver chainOf(Track* t) { return FLOW_GET(app.mc, makeChainResolver)(t); }
+    EditActions::ChainResolver chainOf(Track* t) { return app.inserts().chainOf(t); }
 
     // 1 つ操作する。返り値 = 行ったことの説明 (何もしなければ空)
     juce::String step()
@@ -136,7 +133,7 @@ struct Session
                 const juce::Array<juce::File> f { wavs[(size_t) r.nextInt((int) wavs.size())] };
                 const int ti = chance(0.5) ? anyTrack() : -1;
                 const double at = rnd(0.0, 6.0);
-                FLOW_GET(app.mc, importAudioFilesAtDrop)(f, at, ti < 0 ? n : ti);
+                app.importer().dropAudio(f, at, ti < 0 ? n : ti);
                 return "import at " + juce::String(at, 3) + " track " + num(ti);
             }
             case 2: { if (n > 7) return {}; const bool st = chance(0.5); app.addTrack(st); return "add track"; }
@@ -145,7 +142,7 @@ struct Session
             case 5: if (tm().getClickTrack() != nullptr) return {}; h.onAddClickTrack(); return "add click";
             case 6: { if (n > 7) return {}; const int t = anyTrack(); const bool takes = chance(0.5); h.onTrackDuplicateRequest(t, takes); return "duplicate " + num(t); }
             case 7: { std::vector<int> v { anyTrack() }; if (chance(0.4)) v.push_back(anyTrack()); h.onTracksDeleteRequest(v); return "delete tracks " + num(v[0]) + " " + num(v.back()); }
-            case 8: { std::vector<int> v { anyTrack(), anyTrack() }; const int to = chance(0.3) ? -1 : anyTrack(); FLOW_GET(app.mc, moveTracksToFolder)(v, to); return "to folder " + num(v[0]) + " " + num(v[1]) + " -> " + num(to); }
+            case 8: { std::vector<int> v { anyTrack(), anyTrack() }; const int to = chance(0.3) ? -1 : anyTrack(); app.trackEditor().moveToFolder(v, to); return "to folder " + num(v[0]) + " " + num(v[1]) + " -> " + num(to); }
             case 9: case 10:
             {
                 std::vector<int> v { anyTrack() }; if (chance(0.4)) v.push_back(anyTrack());

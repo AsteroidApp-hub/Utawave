@@ -11,9 +11,7 @@
 
 namespace peek
 {
-    FLOW_EXPOSE(fileChooser,        std::unique_ptr<juce::FileChooser> MainComponent::*)
     FLOW_EXPOSE(selectedTrackIndex, int MainComponent::*)
-    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(const std::vector<int>&, int))
 }
 
 class KeyMatrixTests : public FlowTest
@@ -89,7 +87,7 @@ private:
         auto* guide = a.addTrack();
         guide->addClipToLane0(tone(3), 0.0, 2.0); guide->addClipToLane0(tone(0), 2.0, 2.0)->setFileOffset(1.0);
         a.headers().onAddFolderTrack(); a.addTrack(); a.headers().onAddMidiTrack();
-        FLOW_GET(a.mc, moveTracksToFolder)({ 3 }, 2);
+        a.trackEditor().moveToFolder({ 3 }, 2);
         a.tracks().getTrack(4)->addMidiClip(0.0, 2.0);
         a.tracks().getTrack(2)->setFolderOpen(false);
         a.headers().refresh();
@@ -104,7 +102,7 @@ private:
         if (a.dirty()) a.saveTo(file.getSiblingFile("Changed.uta"));   // 「保存しますか」を出さない
         expect(a.mc.openExistingProject(file));
         a.undo().clearUndoHistory();
-        FLOW_GET(a.mc, loopStartSecs) = 0.0; FLOW_GET(a.mc, loopEndSecs) = 0.0; FLOW_GET(a.mc, loopActive) = false;
+        a.loop().start = 0.0; a.loop().end = 0.0; a.loop().active = false;
         a.toolbar().onSnapModeSelected(3);   // 1/4
         tv.clearSelectionsAfterExternalEdit(); tv.setSelectionRange(0.0, 0.0, false); tv.setHorizontalZoom(60.0);
         a.headers().setSelectedTrack(scene == Nothing ? -1 : 0); FLOW_GET(a.mc, selectedTrackIndex) = scene == Nothing ? -1 : 0;
@@ -130,7 +128,7 @@ private:
         juce::StringArray v;
         const auto num = [](double x) { return juce::String(x, 4); };
         const bool wasDirty = a.dirty();
-        a.saveTo(copy); FLOW_GET(a.mc, currentProjectFile) = file; FLOW_GET(a.mc, projectDirty) = wasDirty;
+        a.saveTo(copy); a.folders().setFile(file); a.session().*access(peek::dirtyTag{}) = wasDirty;
         v.add("song: " + juce::String::toHexString(songState(copy).hashCode64()));
         juce::String arm, height, tracks, rows;
         for (int i = 0; i < a.tracks().getTrackCount(); ++i)
@@ -145,7 +143,7 @@ private:
         v.add("selection: " + juce::String((int) tv.hasSelectedClip()) + (tv.hasSelectedMidiClip() ? "m" : "") + (tv.hasSelectedCrossfade() ? "x" : ""));
         v.add("range: " + num(tv.getSelectionStart()) + " " + num(tv.getSelectionEnd()) + " " + rows);
         v.add("position: " + num(a.pos()));
-        v.add("loop: " + num(FLOW_GET(a.mc, loopStartSecs)) + " " + num(FLOW_GET(a.mc, loopEndSecs)) + " " + juce::String((int) FLOW_GET(a.mc, loopActive)));
+        v.add("loop: " + num(a.loop().start) + " " + num(a.loop().end) + " " + juce::String((int) a.loop().active));
         v.add("grid: " + juce::String((int) a.settings().snapMode));
         v.add("view: " + num(tv.getHorizontalZoom()) + " " + num(tv.getScrollX()) + " " + juce::String(tv.getScrollY()));
         v.add("click: " + juce::String((int) a.toolbar().isMetronomeActive()));
@@ -179,7 +177,7 @@ private:
             if (w->isCurrentlyModal(false)) w->exitModalState(0); else w->closeButtonPressed();
             waitFor([&] { return alive == nullptr; });
         }
-        expect(FLOW_GET(a.mc, fileChooser) == nullptr, "a file picker was opened"); FLOW_GET(a.mc, fileChooser).reset();
+        expect(a.fileChooser() == nullptr, "a file picker was opened"); a.fileChooser().reset();
         juce::String detail;
         if (! recorded)   // 録音は毎回違う中身になる
         {

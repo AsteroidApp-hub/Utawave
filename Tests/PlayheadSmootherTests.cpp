@@ -4,7 +4,7 @@
 // 再生バーを滑らかに動かす計算。エンジンの位置は 1 ブロックごとに飛び飛びに進むものとして、
 // 60Hz の画面でバーがどう動くかを確かめる
 #include <JuceHeader.h>
-#include "../Source/UI/PlayheadSmoother.h"
+#include "../Source/Audio/PlayheadSmoother.h"
 
 namespace
 {

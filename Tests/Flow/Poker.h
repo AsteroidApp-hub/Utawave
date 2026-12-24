@@ -13,7 +13,6 @@
 
 namespace peek
 {
-    FLOW_EXPOSE(importAudioFilesAtDrop, void (MainComponent::*)(const juce::Array<juce::File>&, double, int))
 }
 
 namespace
@@ -214,7 +213,7 @@ struct Poker
             if (kind == 0)      app.headers().onAddMidiTrack();
             else if (kind == 1) app.headers().onAddFolderTrack();
             else if (kind == 2) app.arm(app.addTrack(chance(0.5)));
-            else FLOW_GET(app.mc, importAudioFilesAtDrop)({ wavs[(size_t) r.nextInt((int) wavs.size())] }, rnd(0.0, 5.0), r.nextInt(8));
+            else app.importer().dropAudio({ wavs[(size_t) r.nextInt((int) wavs.size())] }, rnd(0.0, 5.0), r.nextInt(8));
         }
         else if (pick < 0.94)
         {
@@ -229,7 +228,7 @@ struct Poker
         {
             note("open again");
             if (app.recording()) app.pressStop();
-            FLOW_GET(app.mc, saveProjectTo)(file, false);
+            app.session().saveTo(file, false);
             app.mc.openExistingProject(file);
         }
     }

@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// MainComponent のメニュー・コマンドターゲット・キーボードショートカット実装。
-// MainComponent.cpp が肥大化したため分割。クラス本体は MainComponent.h で宣言されている。
+// メニューと、プラグインの画面が前にある時にも効くコマンド (再生・録音・保存など)
 
 #include "MainComponent.h"
 #include "Localisation.h"
-#include "UI/AboutDialog.h"
-#include "UI/AudioSettingsPage.h"
 #include "UI/HelpGuide.h"
-#include "UI/OpenDialog.h"
-#include "UI/ShortcutsWindow.h"
 
 // ── メニューバー ──────────────────────────────────────────────────────
 juce::StringArray MainComponent::getMenuBarNames()
@@ -45,7 +40,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex, const juce
             juce::PopupMenu::Item item;
             item.itemID    = 11;
             item.text      = tr(u8"プロジェクトフォルダを開く");
-            item.isEnabled = currentProjectFile.existsAsFile();
+            item.isEnabled = folders.isSaved();
             m.addItem(item);
         }
         m.addSeparator();
@@ -68,7 +63,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int topLevelMenuIndex, const juce
             juce::PopupMenu::Item item;
             item.itemID    = 12;
             item.text      = tr(u8"使われていない音声ファイルを整理...");
-            item.isEnabled = ! isRecording;
+            item.isEnabled = ! transport.isRecording();
             m.addItem(item);
         }
         m.addSeparator();
@@ -93,31 +88,31 @@ void MainComponent::menuItemSelected(int menuItemID, int /*topLevelMenuIndex*/)
 {
     // 書き出し中はメニュー操作を無視する。macOS のメインメニューショートカット (Cmd+O 等) は
     // モーダル中も発火し得るため、「開く/閉じる」でのプロジェクト差し替え → トラック破棄 →
-    // 書き出しスレッドの UAF を塞ぐ (MainComponent.h の exportInProgress 参照)
+    // 書き出しスレッドの UAF を塞ぐ
     if (isModalTaskBusy() || isAnyModalOpen()) return;
     switch (menuItemID)
     {
         case 1: confirmCloseIfDirty([this] { if (onNewProject)   onNewProject(); });   break;
-        case 2: confirmCloseIfDirty([this] { openProject(); });                       break;
-        case 3: saveProject();       break;
-        case 4: saveProjectAs();     break;
+        case 2: confirmCloseIfDirty([this] { session.openWithPicker(); });                       break;
+        case 3: session.save();       break;
+        case 4: session.saveAs();     break;
         case 5: confirmCloseIfDirty([this] { if (onCloseProject) onCloseProject(); }); break;
-        case 6: showExportDialog(); break;
+        case 6: exporter.openDialog(); break;
         case 7: showPluginManager(); break;
-        case 8: showImportMidiDialog(); break;
-        case 9: showImportDialog(); break;
-        case 10: showMidiExportDialog(); break;
+        case 8: importer.choose(SongImporter::Kind::Midi); break;
+        case 9: importer.choose(SongImporter::Kind::Audio); break;
+        case 10: exporter.chooseMidiFile(); break;
         case 11:  // プロジェクトの保存先フォルダを開く。メニューの非活性化と同じ条件 (保存済み) で
                   // ガードし、未保存時に内部の untitled/temp フォルダを開かないようにする。
-            if (currentProjectFile.existsAsFile())
-                if (auto dir = getProjectFolder(); dir.isDirectory())
+            if (folders.isSaved())
+                if (auto dir = folders.folder(); dir.isDirectory())
                     dir.startAsProcess();
             break;
-        case 12: cleanUpUnusedAudio(); break;
+        case 12: if (! transport.isRecording()) audioFiles.offerToCleanUp(); break;
         case 100: showAboutDialog(); break;
         case 101: showShortcutsDialog(); break;
         case 102: HelpGuide::open(); break;
-        case 200: openLyricsWindow(); break;
+        case 200: lyricsPad.open(); break;
         case 103: juce::URL(tr(u8"https://donate.stripe.com/8x29ATdTI6g07vo49S38404")).launchInDefaultBrowser(); break;
         default: break;
     }
@@ -168,46 +163,21 @@ void MainComponent::getCommandInfo(juce::CommandID commandID, juce::ApplicationC
 
 bool MainComponent::perform(const InvocationInfo& info)
 {
-    // 書き出し中は transport / ファイル操作を無視する (MainComponent.h の exportInProgress 参照)
+    // 書き出し中は transport / ファイル操作を無視する
     if (isModalTaskBusy()) return true;
     switch (info.commandID)
     {
-        case cmdPlayPause: togglePlay();        return true;
-        case cmdStop:      stopTransport();     return true;
+        case cmdPlayPause: transport.toggle();        return true;
+        case cmdStop:      transport.stop();     return true;
         case cmdRecord:
             // プラグインの画面で R を押しても録音しない (文字入力欄で打った R で録音が始まらないように)
-            if (info.invocationMethod == InvocationInfo::fromKeyPress && isPluginEditorWindowActive())
+            if (info.invocationMethod == InvocationInfo::fromKeyPress && pluginWindows.isActive())
                 return false;
-            toggleRecord();
+            recording.toggle();
             return true;
-        case cmdExport:    showExportDialog();  return true;
-        case cmdSave:      saveProject();       return true;
-        case cmdOpen:      confirmCloseIfDirty([this] { openProject(); }); return true;
+        case cmdExport:    exporter.openDialog();  return true;
+        case cmdSave:      session.save();       return true;
+        case cmdOpen:      confirmCloseIfDirty([this] { session.openWithPicker(); }); return true;
         default: return false;
     }
-}
-
-// ── メニューから開く窓 ──────────────────────────────────────────────
-
-void MainComponent::showAboutDialog() { openDialog(new AboutDialog(), tr(u8"Utawave について"), juce::Colour(0xff2a2c30)); }
-
-// 開いていれば閉じる
-void MainComponent::showShortcutsDialog()
-{
-    if (shortcutsWindow != nullptr) { shortcutsWindow.reset(); return; }
-    auto window = std::make_unique<ShortcutsWindow>();
-    window->onClose = [this] { shortcutsWindow.reset(); };
-    shortcutsWindow = std::move(window);
-}
-
-void MainComponent::showAudioSettings()
-{
-    auto* page = new AudioSettingsPage(audioEngine.getDeviceManager(), [safe = juce::Component::SafePointer<MainComponent>(this)]
-    {
-        if (safe == nullptr || safe->shuttingDown) return;
-        // 機器を替えた結果、曲や音声ファイルのレートと合わなくなっていることがある
-        safe->applyProjectSampleRateToDevice();
-        safe->checkAudioSampleRateMismatch();
-    });
-    audioSettingsWindow = openDialog(page, "Audio Settings", AppColours::panelBg, true);
 }

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// 曲の Audio フォルダの管理: 別の場所にある音声を集める / 使われていないファイルを片付ける
+#include "SongAudioFiles.h"
+#include "CopyIntoFolder.h"
+#include "ProjectFolders.h"
+#include "ProjectManager.h"
+#include "UnusedAudioFiles.h"
+#include "../Audio/AudioEngine.h"
+#include "../Audio/KeyChange.h"
+#include "../Localisation.h"
+#include "../UI/Notice.h"
 
-#include "MainComponent.h"
-#include "Audio/KeyChange.h"
-#include "UI/Notice.h"
-#include "Localisation.h"
-#include "Project/CopyIntoFolder.h"
-#include "Project/UnusedAudioFiles.h"
+// ── 集める ──────────────────────────────────────────────────────────
 
-// クリップの音声が folder の外にあるか
-bool MainComponent::usesAudioOutside(const juce::File& folder)
+bool SongAudioFiles::anyOutside(const juce::File& audioFolder)
 {
-    const auto isOutside = [&](const juce::File& f) { return f.existsAsFile() && ! f.isAChildOf(folder); };
+    const auto isOutside = [&](const juce::File& f) { return f.existsAsFile() && ! f.isAChildOf(audioFolder); };
     bool found = false;
-    trackManager.forEachAudioClip([&](AudioClip& c)
+    tracks.forEachAudioClip([&](AudioClip& c)
     {
         const auto& stretch = c.getStretch();
         found = isOutside(c.getFile()) || (stretch.isActive() && isOutside(stretch.source));
@@ -24,15 +26,13 @@ bool MainComponent::usesAudioOutside(const juce::File& folder)
     return found;
 }
 
-juce::StringArray MainComponent::migrateAudioToProjectFolder(const juce::File& newProjectFile)
+juce::StringArray SongAudioFiles::bringNextTo(const juce::File& song)
 {
-    const auto folder = newProjectFile.getParentDirectory();
-    folder.getChildFile("Cache").createDirectory();
-    if (isPlaying) stopTransport();
-    audioEngine.clearPlayback();   // 再生が開いているファイルを閉じる
+    song.getSiblingFile("Cache").createDirectory();
+    engine.clearPlayback();   // 再生が開いているファイルを閉じる
 
-    CopyIntoFolder audio(folder.getChildFile("Audio"));
-    trackManager.forEachAudioClip([&](AudioClip& clip)
+    CopyIntoFolder audio(song.getSiblingFile("Audio"));
+    tracks.forEachAudioClip([&](AudioClip& clip)
     {
         const auto src = clip.getFile();
         audio.bring(KeyChange::originOf(src).file);   // キー変更の元の音も運ぶ (新しいフォルダでも「元の音程」に戻せるように)
@@ -48,34 +48,34 @@ juce::StringArray MainComponent::migrateAudioToProjectFolder(const juce::File& n
     return audio.getFailed();
 }
 
+// ── 片付ける ────────────────────────────────────────────────────────
+
 // 残すファイル = どこかで使われているもの
-juce::Array<juce::File> MainComponent::audioFilesInUse()
+juce::Array<juce::File> SongAudioFiles::inUse()
 {
     // クリップが使うファイル (全トラック・全レーン = テイクも) とタイムストレッチの元ファイル
     juce::Array<juce::File> files;
-    trackManager.forEachAudioClip([&](AudioClip& c)
+    tracks.forEachAudioClip([&](AudioClip& c)
     {
         files.add(c.getFile());
         if (c.getStretch().source != juce::File()) files.add(c.getStretch().source);
         return true;
     });
-    // コピーしたままのクリップ (元のクリップを消した後でも貼り付けられる)
-    files.addArray(timelineView.getClipboardFiles());
+    files.addArray(filesOnClipboard());   // 元のクリップを消した後でも貼り付けられる
     // 同じフォルダに保存された曲 (別名で保存で同じフォルダに複数の曲を置くと Audio/ を共有する)。
     // 開いている曲の保存済みファイルも含める (クリップを消して保存せずに整理すると、保存せずに閉じた時に
     // 保存済みの曲が使う音声が無くなるため。消したクリップの音声は、保存してから整理すると対象になる)
-    for (const auto& song : getProjectFolder().findChildFiles(juce::File::findFiles, false, ProjectManager::openWildcard()))
+    for (const auto& song : folders.folder().findChildFiles(juce::File::findFiles, false, ProjectManager::openWildcard()))
         files.addArray(ProjectManager::referencedAudioFiles(song));
     return files;
 }
 
 static juce::String megabytes(juce::int64 bytes) { return juce::String((double) bytes / (1024.0 * 1024.0), 1) + " MB"; }
 
-void MainComponent::cleanUpUnusedAudio()
+void SongAudioFiles::offerToCleanUp()
 {
-    if (isRecording || isModalTaskBusy()) return;
     const auto title  = tr(u8"使われていない音声ファイルを整理");
-    const auto unused = UnusedAudioFiles::find(getProjectAudioFolder().findChildFiles(juce::File::findFiles, false), audioFilesInUse());
+    const auto unused = UnusedAudioFiles::find(folders.audio().findChildFiles(juce::File::findFiles, false), inUse());
     if (unused.isEmpty())
     {
         Notice::info(title, tr(u8"使われていない音声ファイルはありません。"));
@@ -91,19 +91,17 @@ void MainComponent::cleanUpUnusedAudio()
                     + "\n\n" + Notice::list(names) + "\n\n"
                     + tr(u8"ゴミ箱へ移します (必要ならゴミ箱から戻せます)。\n元に戻す (Undo) の履歴は消えます。"),
                 tr(u8"ゴミ箱へ移す"),
-                [safe = juce::Component::SafePointer<MainComponent>(this), unused]
-                { if (safe != nullptr) safe->moveToTrash(unused); });
+                [safe = juce::WeakReference<SongAudioFiles>(this), unused] { if (safe != nullptr) safe->moveToTrash(unused); });
 }
 
-void MainComponent::moveToTrash(const juce::Array<juce::File>& files)
+void SongAudioFiles::moveToTrash(const juce::Array<juce::File>& files)
 {
-    if (isRecording || isModalTaskBusy()) return;
-    if (isPlaying) stopTransport();
+    if (! prepareToChange()) return;
     // 消したクリップ (Undo の履歴が持つ) を先に手放し、再生が開いているファイルも閉じる。
     // 再生の作り直しで、もう使わないファイルの読み込みも捨てる
-    audioEngine.clearPlayback();
-    undoManager.clearUndoHistory();
-    audioEngine.preparePlayback(trackManager);
+    engine.clearPlayback();
+    undo.clearUndoHistory();
+    engine.preparePlayback(tracks);
 
     int moved = 0, failed = 0;
     juce::int64 bytes = 0;

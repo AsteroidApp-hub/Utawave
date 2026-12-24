@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// 機器と音声ファイルのサンプリングレートを合わせる。
-// 再生/書き出しは音声ファイルを機器のレートでそのまま読むため、レートが違うと音程が変わり
-// ブロックごとの不連続 (バリバリ音) が出る。機器を音声に合わせられなかった時 (機器の設定が
-// 変わった・別の機器に替えた等) に警告し、変換はユーザーが選んだ時だけ行う
-
-#include "MainComponent.h"
-#include "Audio/KeyChange.h"
-#include "Audio/SampleRateCheck.h"
-#include "UI/Notice.h"
-#include "UI/ProgressJob.h"
-#include "Localisation.h"
+#include "SongSampleRate.h"
+#include "AudioEngine.h"
+#include "AudioFileImporter.h"
+#include "KeyChange.h"
+#include "SampleRateCheck.h"
+#include "../AppSettings.h"
+#include "../Localisation.h"
+#include "../Tracks/TrackManager.h"
+#include "../UI/Notice.h"
+#include "../UI/ProgressJob.h"
 
 namespace
 {
@@ -108,84 +107,87 @@ private:
 };
 }
 
-void MainComponent::applyProjectSampleRateToDevice()
+// ── 調べる ──────────────────────────────────────────────────────────
+
+double SongSampleRate::getDeviceRate() const
 {
-    auto& dm = audioEngine.getDeviceManager();
-    auto setup = dm.getAudioDeviceSetup();
-    // 録音/取り込み済みの音声があれば、そのレートを優先して機器へ要求する。保存されている
-    // projectSampleRate は、過去に機器が別レートで動いていた時に下で機器側へ書き換えられて
-    // いることがあり、それを信じると機器が音声と違うレートへ切り替わってしまう
-    const double audioSr = SampleRateCheck::dominantRate(scanProjectAudioRates());
-    const double targetSr = audioSr > 0.0 ? audioSr : appSettings.projectSampleRate;
-
-    // プロジェクト SR をデバイスへ要求する (既に一致していれば触らない)。デバイスを再設定すると
-    // 一瞬途切れるため、不要な設定変更は避ける。失敗しても続行 — 下でデバイスが実際に動いている
-    // SR を projectSampleRate に採用する。
-    if (targetSr > 0.0 && std::abs(setup.sampleRate - targetSr) >= 0.5)
-    {
-        setup.sampleRate = targetSr;
-        dm.setAudioDeviceSetup(setup, true);
-    }
-
-    // 【肝】プロジェクト SR を「デバイスが実際に動いている SR」に確定する。Windows (WASAPI 共有
-    // モード等) では要求 SR を出せず別 SR のままになることがあるが、その場合でも
-    // projectSampleRate == 実デバイス SR に揃えることで、録音 (デバイス SR) とインポート
-    // (projectSampleRate へリサンプル) の不一致 = 音切れ/再生速度ずれを構造的に防ぐ。
-    double actualSr = dm.getAudioDeviceSetup().sampleRate;
-    if (auto* dev = dm.getCurrentAudioDevice())
-        if (dev->getCurrentSampleRate() > 0.0) actualSr = dev->getCurrentSampleRate();
-
-    if (actualSr > 0.0 && std::abs(actualSr - appSettings.projectSampleRate) >= 0.5)
-    {
-        appSettings.projectSampleRate = actualSr;
-        audioEngine.setAppSettings(appSettings);
-    }
+    if (auto* device = engine.getDeviceManager().getCurrentAudioDevice())
+        if (const double rate = device->getCurrentSampleRate(); rate > 0.0) return rate;
+    return settings.projectSampleRate;
 }
 
-std::vector<double> MainComponent::scanProjectAudioRates(std::map<juce::String, double>* fileRatesOut)
+std::vector<double> SongSampleRate::getMismatchedRates(double deviceRate)
 {
-    // ステータスバー表示のため毎秒呼ばれるので、存在するファイルのレートは fileRateCache に覚える
-    // (存在しないファイルは覚えない = 後から Audio/ に戻されたら次の照合で拾う)
-    std::map<juce::String, double> cache;
+    return SampleRateCheck::mismatchedRates(ratesOfClips(), deviceRate);
+}
+
+// クリップごとのレート (ファイルが無い / 読めないものは 0)
+std::vector<double> SongSampleRate::ratesOfClips(FileRates* files)
+{
+    const auto rateOf = [this](const juce::File& f)
+    {
+        const auto path = f.getFullPathName();
+        if (const auto known = knownRates.find(path); known != knownRates.end()) return known->second;
+        if (! f.existsAsFile()) return 0.0;   // 覚えない (後から Audio フォルダに戻された時に拾えるように)
+        const std::unique_ptr<juce::AudioFormatReader> reader { tracks.getFormatManager().createReaderFor(f) };
+        return knownRates[path] = reader != nullptr ? juce::jmax(0.0, reader->sampleRate) : 0.0;   // 読めない形式も覚えて、毎秒開き直さない
+    };
+    FileRates found;
     std::vector<double> rates;
-    auto& fmt = trackManager.getFormatManager();
-    trackManager.forEachAudioClip([&](AudioClip& c)
+    tracks.forEachAudioClip([&](AudioClip& c)
     {
         const auto path = c.getFile().getFullPathName();
-        auto it = cache.find(path);
-        if (it == cache.end())
-        {
-            double sr = 0.0;
-            if (auto known = fileRateCache.find(path); known != fileRateCache.end())
-                sr = known->second;
-            else if (c.getFile().existsAsFile())
-            {
-                if (std::unique_ptr<juce::AudioFormatReader> r { fmt.createReaderFor(c.getFile()) })
-                    sr = juce::jmax(0.0, r->sampleRate);
-                fileRateCache[path] = sr;   // 読めない形式も 0 で覚えて毎秒開き直さない
-            }
-            it = cache.emplace(path, sr).first;
-        }
+        auto it = found.find(path);
+        if (it == found.end()) it = found.emplace(path, rateOf(c.getFile())).first;
         rates.push_back(it->second);
         return true;
     });
-    if (fileRatesOut) *fileRatesOut = std::move(cache);
+    if (files != nullptr) *files = std::move(found);
     return rates;
 }
 
-void MainComponent::checkAudioSampleRateMismatch()
-{
-    if (srMismatchPromptOpen) return;
-    const double deviceSr = appSettings.projectSampleRate;   // applyProjectSampleRateToDevice で実機器レートに確定済み
-    if (deviceSr <= 0.0) return;
-    if (srMismatchDismissedFor > 0.0 && ! SampleRateCheck::differs(srMismatchDismissedFor, deviceSr)) return;
+// ── 機器を合わせる ──────────────────────────────────────────────────
 
-    const auto rates = scanProjectAudioRates();
+void SongSampleRate::matchDeviceToSong()
+{
+    auto& devices = engine.getDeviceManager();
+    auto setup = devices.getAudioDeviceSetup();
+    // 音声ファイルがあれば、そのレートを頼む。曲に保存されているレートは、以前に機器が別のレートで
+    // 動いていた時のものに変わっていることがある (下で機器に合わせるため)
+    const double inFiles = SampleRateCheck::dominantRate(ratesOfClips());
+    const double wanted  = inFiles > 0.0 ? inFiles : settings.projectSampleRate;
+    if (wanted > 0.0 && SampleRateCheck::differs(setup.sampleRate, wanted))   // 合っていれば触らない (設定し直すと一瞬途切れる)
+    {
+        setup.sampleRate = wanted;
+        devices.setAudioDeviceSetup(setup, true);
+    }
+
+    // 頼んだレートで動けない機器もある (Windows の共有モードなど)。その時は曲のレートを機器に合わせる。
+    // 録音 (機器のレート) と取り込み (曲のレートに変換) が食い違うと、音切れや速さのずれになるため
+    double actual = devices.getAudioDeviceSetup().sampleRate;
+    if (auto* device = devices.getCurrentAudioDevice(); device != nullptr && device->getCurrentSampleRate() > 0.0) actual = device->getCurrentSampleRate();
+    if (actual > 0.0 && SampleRateCheck::differs(actual, settings.projectSampleRate))
+    {
+        settings.projectSampleRate = actual;
+        engine.setAppSettings(settings);
+    }
+}
+
+// ── 合わなかった時の案内 ────────────────────────────────────────────
+
+void SongSampleRate::warnIfMismatched()
+{
+    if (asking) return;
+    const double deviceRate = settings.projectSampleRate;   // matchDeviceToSong で、実際に動いているレートになっている
+    if (deviceRate <= 0.0) return;
+    if (leftAsIsAt > 0.0 && ! SampleRateCheck::differs(leftAsIsAt, deviceRate)) return;
+
+    const auto rates = ratesOfClips();
     juce::StringArray fileRates;
-    for (double r : SampleRateCheck::mismatchedRates(rates, deviceSr)) fileRates.add(hz(r));
+    for (double r : SampleRateCheck::mismatchedRates(rates, deviceRate)) fileRates.add(hz(r));
     if (fileRates.isEmpty()) return;
 
-    const auto fix = deviceFix(audioEngine.getDeviceManager());
+    const auto fix = deviceFix(engine.getDeviceManager());
     const auto text = (tr(u8"このプロジェクトの音声ファイル ({FILE}) と、オーディオ機器の設定 ({DEV}) のサンプリングレートが一致していません。"
                           u8"このまま再生・書き出しすると、音程が変わり「バリバリ」というノイズが出ます。\n\n")
                        + fix.steps
@@ -193,82 +195,71 @@ void MainComponent::checkAudioSampleRateMismatch()
                             u8"元のファイルは削除されず、取り消し (Undo) もできます。"))
                           .replace("{FILE}", fileRates.joinIntoString(", "))
                           .replace("{TARGET}", hz(SampleRateCheck::dominantRate(rates)))   // 機器を合わせる先
-                          .replace("{DEV}", hz(deviceSr));
+                          .replace("{DEV}", hz(deviceRate));
 
     // 待っている間に曲や機器が変わることがあるので、選ばれた時に照合し直す
-    const juce::Component::SafePointer<MainComponent> safe(this);
+    const juce::WeakReference<SongSampleRate> safe(this);
     const auto openSettings = [safe, ownPanel = fix.ownPanel]
     {
         if (safe == nullptr) return;
-        safe->srMismatchPromptOpen = false;
-        if (! ownPanel) { safe->openOsSoundSettings(); return; }
+        safe->asking = false;
+        if (! ownPanel) { openSystemSoundSettings(); return; }
         // ASIO は設定画面を閉じた時にはレートが変わっていることが多いので、その場で照合し直す
-        if (auto* dev = safe->audioEngine.getDeviceManager().getCurrentAudioDevice()) dev->showControlPanel();
+        if (auto* device = safe->engine.getDeviceManager().getCurrentAudioDevice()) device->showControlPanel();
         if (safe == nullptr) return;
-        safe->applyProjectSampleRateToDevice();
-        safe->checkAudioSampleRateMismatch();
+        safe->matchDeviceToSong();
+        safe->warnIfMismatched();
     };
-    const auto leaveAsIs = [safe, deviceSr]
+    const auto leaveAsIs = [safe, deviceRate]
     {
         if (safe == nullptr) return;
-        safe->srMismatchPromptOpen   = false;
-        safe->srMismatchDismissedFor = deviceSr;
+        safe->asking     = false;
+        safe->leftAsIsAt = deviceRate;
     };
-    const auto convert = [safe, deviceSr, leaveAsIs]
+    const auto convert = [safe, deviceRate, leaveAsIs]
     {
         if (safe == nullptr) return;
-        if (SampleRateCheck::differs(deviceSr, safe->appSettings.projectSampleRate)) { leaveAsIs(); return; }
-        safe->srMismatchPromptOpen = false;
-        safe->convertProjectAudioToSampleRate(deviceSr);
+        if (SampleRateCheck::differs(deviceRate, safe->settings.projectSampleRate)) { leaveAsIs(); return; }
+        safe->asking = false;
+        safe->convertTo(deviceRate);
     };
 
     std::vector<Notice::Choice> choices;
     if (fix.openLabel.isNotEmpty()) choices.push_back({ fix.openLabel, openSettings });
-    choices.push_back({ tr(u8"{DEV} に変換").replace("{DEV}", hz(deviceSr)), convert });
+    choices.push_back({ tr(u8"{DEV} に変換").replace("{DEV}", hz(deviceRate)), convert });
     choices.push_back({ tr(u8"変換しない"), leaveAsIs });
     const int last = (int) choices.size() - 1;
-    srMismatchPromptOpen = true;
+    asking = true;
     Notice::choose(Notice::Icon::WarningIcon, tr(u8"サンプリングレートが一致していません"), text, std::move(choices), last);
 }
 
-void MainComponent::updateSampleRateStatus()
-{
-    double deviceSr = 0.0;
-    if (auto* dev = audioEngine.getDeviceManager().getCurrentAudioDevice())
-        deviceSr = dev->getCurrentSampleRate();
-    if (deviceSr <= 0.0) deviceSr = appSettings.projectSampleRate;
-    statusBar.setSampleRates(deviceSr, SampleRateCheck::mismatchedRates(scanProjectAudioRates(), deviceSr));
-}
-
-void MainComponent::openOsSoundSettings()
+void SongSampleRate::openSystemSoundSettings()
 {
    #if JUCE_WINDOWS
-    // 「再生」「録音」タブから既定の形式 (サンプリングレート) を変えられる従来のサウンド画面
+    // 「再生」「録音」タブから既定の形式 (サンプリングレート) を変えられる、従来のサウンドの画面
     juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
         .getChildFile("control.exe").startAsProcess("mmsys.cpl");
    #elif JUCE_MAC
     for (auto path : { "/System/Applications/Utilities/Audio MIDI Setup.app",
                        "/Applications/Utilities/Audio MIDI Setup.app" })
-    {
-        juce::File app(path);
-        if (app.exists()) { app.startAsProcess(); return; }
-    }
+        if (const juce::File app(path); app.exists()) { app.startAsProcess(); return; }
    #endif
 }
 
-void MainComponent::convertProjectAudioToSampleRate(double targetSr)
-{
-    if (targetSr <= 0.0 || isRecording) return;
-    if (isPlaying) stopTransport();
+// ── 音声ファイルを変換する ──────────────────────────────────────────
 
-    std::map<juce::String, double> fileRates;
-    scanProjectAudioRates(&fileRates);
-    ConversionPlan plan(trackManager.getFormatManager(), targetSr);
-    plan.addClipFiles(fileRates);
+void SongSampleRate::convertTo(double rate)
+{
+    if (rate <= 0.0 || ! prepareToConvert()) return;
+
+    FileRates files;
+    ratesOfClips(&files);
+    ConversionPlan plan(tracks.getFormatManager(), rate);
+    plan.addClipFiles(files);
     if (plan.getItems().empty()) return;
-    trackManager.forEachAudioClip([&](AudioClip& c)
+    tracks.forEachAudioClip([&](AudioClip& c)
     {
-        if (const auto& st = c.getStretch(); st.isActive()) plan.addSource(st.source);
+        if (const auto& stretch = c.getStretch(); stretch.isActive()) plan.addSource(stretch.source);
         return true;
     });
 
@@ -277,15 +268,15 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
     juce::StringArray failed;
     const auto convertOne = [&](const ConversionPlan::Item& item, const std::function<bool(double)>& progress)
     {
-        const auto r = fileImporter.importFile(item.file, targetSr, appSettings.resampleOutputBits, progress);
+        const auto r = importer.importFile(item.file, rate, settings.resampleOutputBits, progress);
         if (r.cancelled) return true;
         if (! r.success || ! r.wasResampled || ! r.file.existsAsFile()) return false;
 
-        auto name = item.file.getFileNameWithoutExtension() + "_" + juce::String((int) std::llround(targetSr)) + "Hz.wav";
+        auto name = item.file.getFileNameWithoutExtension() + "_" + juce::String((int) std::llround(rate)) + "Hz.wav";
         // キー変更したファイルは、変換後の元の音の名前に「_pitch±N」を付ける
         if (const auto o = converted.find(item.original.getFullPathName()); o != converted.end())
             name = KeyChange::fileFor(o->second, KeyChange::originOf(item.file).semitones).getFileName();
-        auto dest = getProjectAudioFolder().getChildFile(juce::File::createLegalFileName(name));
+        auto dest = audioFolder().getChildFile(juce::File::createLegalFileName(name));
         if (dest.existsAsFile()) dest = dest.getNonexistentSibling();
         if (! r.file.moveFileTo(dest) && ! (r.file.copyFileTo(dest) && r.file.deleteFile())) return false;
         converted[item.file.getFullPathName()] = dest;
@@ -306,16 +297,12 @@ void MainComponent::convertProjectAudioToSampleRate(double targetSr)
     });
     if (result == ProgressJob::Result::cancelled)
     {
-        // 途中まで作ったファイルは使わずに片付け、プロジェクトは変えない
-        for (auto& [path, f] : converted) f.deleteFile();
+        for (auto& [path, f] : converted) f.deleteFile();   // 途中まで作ったファイルは使わない。曲は変えない
         return;
     }
 
-    const int changed = timelineView.replaceClipFilesUndoable(converted, tr(u8"サンプリングレートを変換"));
-    audioEngine.invalidatePlayback();
-    scheduleWaveformRefresh();
-    if (changed > 0)
-        statusBar.setMessage(tr(u8"音声を {DEV} に変換しました (元のファイルは残っています)").replace("{DEV}", hz(targetSr)), 6000);
+    if (replaceFiles(converted) > 0 && onStatus)
+        onStatus(tr(u8"音声を {DEV} に変換しました (元のファイルは残っています)").replace("{DEV}", hz(rate)), 6000);
     if (! failed.isEmpty())
         Notice::warn(tr(u8"変換できなかったファイル"), tr(u8"以下のファイルは変換できませんでした。\n\n") + Notice::list(failed));
 }

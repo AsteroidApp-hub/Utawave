@@ -40,17 +40,20 @@ namespace peek
     FLOW_EXPOSE(toolbar,            TransportBar MainComponent::*)
     FLOW_EXPOSE(trackHeaderPanel,   TrackHeaderPanel MainComponent::*)
     FLOW_EXPOSE(timelineView,       TimelineView MainComponent::*)
-    FLOW_EXPOSE(projectDirty,       bool MainComponent::*)
-    FLOW_EXPOSE(isRecording,        bool MainComponent::*)
-    FLOW_EXPOSE(isPlaying,          bool MainComponent::*)
-    FLOW_EXPOSE(loopStartSecs,      double MainComponent::*)
-    FLOW_EXPOSE(loopEndSecs,        double MainComponent::*)
-    FLOW_EXPOSE(loopActive,         bool MainComponent::*)
-    FLOW_EXPOSE(currentProjectFile, juce::File MainComponent::*)
-    FLOW_EXPOSE(untitledProjectDir, juce::File MainComponent::*)
-    FLOW_EXPOSE(performAutoSave,    void (MainComponent::*)())
-    FLOW_EXPOSE(seekTo,             void (MainComponent::*)(double))
-    FLOW_EXPOSE(saveProjectTo,      bool (MainComponent::*)(const juce::File&, bool))
+    FLOW_EXPOSE(folders,            ProjectFolders MainComponent::*)
+    FLOW_EXPOSE(transport,          Transport MainComponent::*)
+    FLOW_EXPOSE(session,            ProjectSession MainComponent::*)
+    FLOW_EXPOSE(inserts,            InsertEditor MainComponent::*)
+    FLOW_EXPOSE(trackEditor,        TrackEditor MainComponent::*)
+    FLOW_EXPOSE(importer,           SongImporter MainComponent::*)
+    FLOW_EXPOSE(exporter,           SongExporter MainComponent::*)
+    FLOW_EXPOSE(restorer,           PluginRestorer MainComponent::*)
+    FLOW_EXPOSE(midiKeyboard,       MidiKeyboard MainComponent::*)
+    FLOW_EXPOSE(filePicker,         FilePicker MainComponent::*)
+    struct loopTag  { using type = Transport::Loop Transport::*; friend type access(loopTag); };
+    struct dirtyTag { using type = bool ProjectSession::*;       friend type access(dirtyTag); };
+    template struct Expose<loopTag,  &Transport::loop>;
+    template struct Expose<dirtyTag, &ProjectSession::dirty>;
 
     using Target = juce::Component::SafePointer<juce::Component>;
     struct mouseDownTag { using type = void (*)(Target, juce::MouseInputSource, const juce::detail::PointerState&, juce::Time); friend type access(mouseDownTag); };
@@ -124,16 +127,27 @@ struct App
     TransportBar&      toolbar()  { return FLOW_GET(mc, toolbar); }
     TrackHeaderPanel&  headers()  { return FLOW_GET(mc, trackHeaderPanel); }
     TimelineView&      timeline() { return FLOW_GET(mc, timelineView); }
-    bool dirty()     { return FLOW_GET(mc, projectDirty); }
-    bool recording() { return FLOW_GET(mc, isRecording); }
-    bool playing()   { return FLOW_GET(mc, isPlaying); }
-    juce::File projectFile() { return FLOW_GET(mc, currentProjectFile); }
-    juce::File untitledDir() { return FLOW_GET(mc, untitledProjectDir); }
+    ProjectFolders&    folders()  { return FLOW_GET(mc, folders); }
+    Transport&         transport() { return FLOW_GET(mc, transport); }
+    Transport::Loop&   loop()     { return transport().*access(peek::loopTag{}); }   // 画面や再生へ知らせずに、値だけを変えられる
+    ProjectSession&    session()  { return FLOW_GET(mc, session); }
+    InsertEditor&      inserts()  { return FLOW_GET(mc, inserts); }
+    TrackEditor&       trackEditor() { return FLOW_GET(mc, trackEditor); }
+    SongImporter&      importer() { return FLOW_GET(mc, importer); }
+    SongExporter&      exporter() { return FLOW_GET(mc, exporter); }
+    PluginRestorer&    restorer() { return FLOW_GET(mc, restorer); }
+    MidiKeyboard&      keyboard() { return FLOW_GET(mc, midiKeyboard); }
+    std::unique_ptr<juce::FileChooser>& fileChooser() { return FLOW_GET(mc, filePicker).chooser; }   // ファイルを選ぶ画面
+    bool dirty()     { return session().isDirty(); }
+    bool recording() { return transport().isRecording(); }
+    bool playing()   { return transport().isPlaying(); }
+    juce::File projectFile() { return folders().file(); }
+    juce::File untitledDir() { return folders().untitledFolder(); }
     double pos()     { return engine().getCurrentPositionSeconds(); }
 
-    void autoSave()                    { FLOW_GET(mc, performAutoSave)(); }
-    void seek(double sec)              { FLOW_GET(mc, seekTo)(sec); }
-    bool saveTo(const juce::File& f)   { return FLOW_GET(mc, saveProjectTo)(f, true); }
+    void autoSave()                    { session().autoSave(); }
+    void seek(double sec)              { transport().seek(sec); }
+    bool saveTo(const juce::File& f)   { return session().saveTo(f); }
 
     // ── 利用者の操作 ──
     void press(int key, int mods = 0, juce::juce_wchar text = 0) { mc.keyPressed(juce::KeyPress(key, mods, text)); }

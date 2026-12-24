@@ -13,9 +13,7 @@ namespace peek
 {
     FLOW_EXPOSE(shortcutsWindow,    std::unique_ptr<juce::DialogWindow> MainComponent::*)
     FLOW_EXPOSE(handleGlobalKey,    bool (MainComponent::*)(int, int))
-    FLOW_EXPOSE(fileChooser,        std::unique_ptr<juce::FileChooser> MainComponent::*)
     FLOW_EXPOSE(selectedTrackIndex, int MainComponent::*)
-    FLOW_EXPOSE(moveTracksToFolder, void (MainComponent::*)(const std::vector<int>&, int))
 }
 
 namespace
@@ -105,7 +103,7 @@ private:
         a.headers().onAddFolderTrack();
         a.addTrack();
         a.headers().onAddMidiTrack();
-        FLOW_GET(a.mc, moveTracksToFolder)({ Child }, Folder);
+        a.trackEditor().moveToFolder({ Child }, Folder);
         track(Midi)->addMidiClip(0.0, 2.0);
         track(Folder)->setFolderOpen(false);
         a.headers().refresh();
@@ -187,12 +185,12 @@ private:
 
         beginTest("P, L: the selection becomes the loop range, loop on / off");
         press('l', 0, 'l');
-        expect(! FLOW_GET(a.mc, loopActive), "no range, no loop");
+        expect(! a.loop().active, "no range, no loop");
         a.timeline().setSelectionRange(1.5, 3.5, true);
         press('p', 0, 'p');
-        near(FLOW_GET(a.mc, loopStartSecs), 1.5, "loop start"); near(FLOW_GET(a.mc, loopEndSecs), 3.5, "loop end");
-        press('l', 0, 'l'); expect(FLOW_GET(a.mc, loopActive));
-        press('l', 0, 'l'); expect(! FLOW_GET(a.mc, loopActive));
+        near(a.loop().start, 1.5, "loop start"); near(a.loop().end, 3.5, "loop end");
+        press('l', 0, 'l'); expect(a.loop().active);
+        press('l', 0, 'l'); expect(! a.loop().active);
 
         beginTest("option+C: the click");
         const bool was = a.toolbar().isMetronomeActive();
@@ -232,8 +230,8 @@ private:
         a.seek(4.0);
         press('r', 0, 'r'); expect(a.recording()); a.waitForPosition(4.2);
         press('p', 0, 'p'); press('l', 0, 'l');
-        near(FLOW_GET(a.mc, loopStartSecs), 1.5, "loop start"); near(FLOW_GET(a.mc, loopEndSecs), 3.5, "loop end");
-        expect(! FLOW_GET(a.mc, loopActive));
+        near(a.loop().start, 1.5, "loop start"); near(a.loop().end, 3.5, "loop end");
+        expect(! a.loop().active);
         press('r', 0, 'r'); expect(! a.recording());
     }
 
@@ -462,7 +460,7 @@ private:
         for (auto& k : allKeys())
             if (opensFilePicker(k))
             {
-                auto& chooser = FLOW_GET(a.mc, fileChooser);
+                auto& chooser = a.fileChooser();
                 chooser.reset();
                 press(k.code, k.mods);
                 expect(chooser != nullptr, juce::String("no file picker: ") + juce::String::fromUTF8(k.name));
@@ -472,7 +470,7 @@ private:
         beginTest("cmd+O with unsaved changes asks first");
         a.headers().onTrackChanged();
         answering({ { u8"変更を保存しますか?", u8"キャンセル" } }, [&] { press('o', kCmd); });
-        expect(FLOW_GET(a.mc, fileChooser) == nullptr && a.dirty(), "cancelled");
+        expect(a.fileChooser() == nullptr && a.dirty(), "cancelled");
        #endif
     }
 

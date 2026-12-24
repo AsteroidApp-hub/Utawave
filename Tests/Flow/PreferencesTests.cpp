@@ -30,7 +30,6 @@ namespace peek
 
     PREF_EXPOSE(MainComponent, masterPanel,       MasterPanel MainComponent::*)
     PREF_EXPOSE(MainComponent, tooltipWindow,     std::unique_ptr<juce::TooltipWindow> MainComponent::*)
-    PREF_EXPOSE(MainComponent, midiKeyboardInput, std::unique_ptr<juce::MidiInput> MainComponent::*)
     PREF_EXPOSE(MainComponent, streamMirror,      StreamMirrorOutput MainComponent::*)
     PREF_EXPOSE(MainComponent, openPianoRollFor,  void (MainComponent::*)(MidiClip*, Track*))
     PREF_EXPOSE(MasterPanel,   vuReferenceLevel,   float MasterPanel::*)
@@ -38,12 +37,6 @@ namespace peek
     PREF_EXPOSE(TrackHeaderPanel, loudnessTargetLufs, float TrackHeaderPanel::*)
     PREF_EXPOSE(TrackHeaderPanel, headerViews,        std::vector<std::unique_ptr<TrackHeaderView>> TrackHeaderPanel::*)
     PREF_EXPOSE(TrackHeaderView,  panSlider,          juce::Slider TrackHeaderView::*)
-
-    // 自動保存のタイマー (型の名前も非公開なので、juce::Timer として受け取る)
-    struct AutoSaveTag { friend juce::Timer* timerOf(AutoSaveTag, MainComponent&); };
-    template <typename Tag, auto Member>
-    struct ExposeTimer { friend juce::Timer* timerOf(Tag, MainComponent& mc) { return (mc.*Member).get(); } };
-    template struct ExposeTimer<AutoSaveTag, &MainComponent::autoSaveTimer>;
 }
 #define PREF_GET(object, Class, name) ((object).*access(peek::Class##name##Tag{}))
 
@@ -261,7 +254,7 @@ private:
             { u8"入力モニター中", "app.monitorThroughInserts", nullptr, [](App& a, bool on) { const float p = monitorPeak(a); return on ? p > 0.4f : p > 0.005f && p < 0.05f; } },
             { u8"ディスクストリーミング", "app.diskStreaming", nullptr, [](App& a, bool on) { return a.engine().isDiskStreamingEnabled() != on; } },
             { u8"オーディオをマルチコア", "app.multicoreAudio", nullptr, [](App& a, bool on) { return a.engine().isMulticoreAudioEnabled() != on; } },
-            { u8"自動保存", "song.autoSaveIntervalMinutes", u8"15 分", [](App& a, bool on) { return timerOf(peek::AutoSaveTag{}, a.mc)->getTimerInterval() == (on ? 15 : 5) * 60000; } },
+            { u8"自動保存", "song.autoSaveIntervalMinutes", u8"15 分", [](App& a, bool on) { return a.session().getAutoSaveInterval() == (on ? 15 : 5) * 60000; } },
             { u8"バックアップを残す数", "song.maxBackups", u8"50 個", nullptr },
             { u8"VU メータ基準レベル", "song.vuReferenceLevel", "-14 dBFS", [](App& a, bool on) { const double want = on ? -14.0 : -18.0;
                 return near(PREF_GET(a.headers(), TrackHeaderPanel, vuReferenceLevel), want) && near(PREF_GET(PREF_GET(a.mc, MainComponent, masterPanel), MasterPanel, vuReferenceLevel), want); } },
@@ -600,7 +593,7 @@ private:
         const juce::ScopeGuard unplug { [&] { if (client != 0) MIDIClientDispose(client); } };
         waitFor([] { return keyboardListed(); }, 2000);
        #endif
-        auto opened = [&] { return PREF_GET(app.mc, MainComponent, midiKeyboardInput) != nullptr; };
+        auto opened = [&] { return app.keyboard().isConnected(); };
         const auto was = everySetting(app, scratch);
         PrefsWindow w(app);
         auto* on  = w.control(u(u8"MIDIキーボードを使用"));

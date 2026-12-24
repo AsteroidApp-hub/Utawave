@@ -16,7 +16,6 @@ namespace peek
 {
     FLOW_EXPOSE(pluginManager, PluginManager MainComponent::*)
     FLOW_EXPOSE(araHost,       AraHost MainComponent::*)
-    FLOW_EXPOSE(exportInProgress, bool MainComponent::*)
 }
 
 class AraFlowTests : public FlowTest
@@ -127,7 +126,7 @@ private:
             juce::AudioBuffer<float> b;
             app->engine().preparePlayback(app->tracks());
             // アプリの書き出しと同じく、別のスレッドで行い、画面のスレッドは動かしておく
-            const juce::ScopedValueSetter<bool> exporting(FLOW_GET(app->mc, exportInProgress), true);
+            const ModalTaskGuard exporting;
             std::atomic<bool> done { false };
             std::thread worker([&] { app->engine().renderOfflineRange(0.0, kSongEnd, b, {}, { t }); done = true; });
             const bool ended = waitFor([&] { return done.load(); }, 60000);

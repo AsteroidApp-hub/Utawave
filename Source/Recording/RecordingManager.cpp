@@ -105,7 +105,7 @@ bool RecordingManager::startRecording(double recStartSec, double playFromSec, bo
     for (int i = 0; i < trackManager.getTrackCount(); ++i)
     {
         auto* track = trackManager.getTrack(i);
-        if (! track->isRecArmed() || track->isMidiTrack()) continue;   // MIDI は MainComponent::beginMidiCapture が録る
+        if (! track->isRecArmed() || track->isMidiTrack()) continue;   // MIDI は RecordingSession が録る
         if (punchFromRetro && track == retroTrack) continue;
 
         auto opened = openRecordingFile(*track, track->getName(), recWriteFailed);

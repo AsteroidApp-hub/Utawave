@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// MainComponent の環境設定ダイアログ (showPreferences) と、配信ミラー / MIDI 入力の設定の反映。
+// 環境設定
 
 #include "MainComponent.h"
 #include "UI/Notice.h"
@@ -148,7 +148,7 @@ private:
                    &AppSettings::zoomToMousePosition, updateTimeline());
         songToggle(tr(u8"クロスフェードをゼロクロス点でつなぐ"), &AppSettings::zeroCrossingFade, updateTimeline());
         appToggle(tr(u8"MIDI 編集の再生バーがビュー外へ出たら自動でページ送りする"), &AppPreferences::midiPagingEnabled,
-                  [this] { mc.applyMidiPagingToOpenEditors(); });
+                  [this] { mc.pianoRolls.forEach([this](PianoRollEditor& e, MidiClip&) { e.setPagingEnabled(mc.appPrefs.midiPagingEnabled); }); });
         appToggle(tr(u8"ボタンの上にマウスを乗せたとき説明 (ツールチップ) を表示する"), &AppPreferences::showTooltips,
                   [this] { mc.applyTooltipVisibility(); });
         appToggle(tr(u8"波形の下側の角をドラッグしてタイムストレッチできるようにする"), &AppPreferences::enableTimeStretch,
@@ -179,10 +179,10 @@ private:
                   [this] { mc.timelineView.setSwipeCompEnabled(mc.appPrefs.swipeComping); },
                   tr(u8"ON の間、テイクリストのクリップはドラッグで動かせません (Lane 0 では従来どおり動かせます)"));
         appToggle(tr(u8"テイクリストで採用中の部分を強調表示する"), &AppPreferences::highlightUsedTakes,
-                  [this] { mc.applyUsedTakeHighlightFromPrefs(); },
+                  [this] { mc.timelineView.setHighlightUsedTakes(mc.appPrefs.highlightUsedTakes); },
                   tr(u8"メインのレーンで使われている部分を緑の枠で示します"));
         appToggle(tr(u8"入力モニター中、トラックの INS (インサート FX) を返し音にも通す"), &AppPreferences::monitorThroughInserts,
-                  [this] { mc.syncInputMonitorStateToEngine(); });
+                  [this] { mc.syncInputMonitor(); });
         appToggle(tr(u8"ディスクストリーミングを使う (再生の読み込みを先読みして音切れを防ぐ)"), &AppPreferences::diskStreaming,
                   [this] { mc.audioEngine.setDiskStreamingEnabled(mc.appPrefs.diskStreaming); });
         appToggle(tr(u8"オーディオをマルチコアで処理する (多トラック/重いプラグインで軽くなる)"), &AppPreferences::multicoreAudio,
@@ -201,7 +201,7 @@ private:
         mirror.deviceTitle = tr(u8"ミラーの出力先デバイス (メインと同じデバイスを選ぶと二重に聞こえます)");
         mirror.devices     = mirrorCandidates();
         addAppDeviceSwitch(std::move(mirror), &AppPreferences::streamMirrorEnabled, &AppPreferences::streamMirrorDevice,
-                           [this] { mc.applyStreamMirrorFromPrefs(/*showErrors*/ true); });
+                           [this] { mc.applyStreamMirror(/*showErrors*/ true); });
 
         // 対応している環境 (Windows) だけに出す。OFF でも既にあるアプリケーショントラックは動く
         if (AppAudioCapture::releaseUnlocked && AppAudioCapture::isSupported())
@@ -241,7 +241,7 @@ private:
         keyboard.pickOnlyDevice = true;
         for (const auto& d : juce::MidiInput::getAvailableDevices()) keyboard.devices.add(d.name);
         addAppDeviceSwitch(std::move(keyboard), &AppPreferences::midiInputEnabled, &AppPreferences::midiInputDevice,
-                           [this] { mc.applyMidiInputFromPrefs(/*showErrors*/ true); });
+                           [this] { mc.applyMidiKeyboard(/*showErrors*/ true); });
     }
 
     void addAppDeviceSwitch(DeviceSwitch spec, bool AppPreferences::* on, juce::String AppPreferences::* device, Action apply)
@@ -263,7 +263,7 @@ private:
                   { { tr(u8"無効"), 0 }, { tr(u8"5 分"), 5 }, { tr(u8"10 分"), 10 }, { tr(u8"15 分"), 15 },
                     { tr(u8"20 分"), 20 }, { tr(u8"25 分"), 25 }, { tr(u8"30 分"), 30 } },
                   [this] { const int m = mc.appSettings.autoSaveIntervalMinutes; return m <= 0 ? 0 : juce::jmax(5, m); },
-                  songSetter(&AppSettings::autoSaveIntervalMinutes, [this] { mc.restartAutoSaveTimer(); }));
+                  songSetter(&AppSettings::autoSaveIntervalMinutes, [this] { mc.session.restartAutoSave(); }));
         songChoice(tr(u8"バックアップを残す数 (古い世代から自動削除)"),
                    { { tr(u8"5 個"), 5 }, { tr(u8"10 個"), 10 }, { tr(u8"20 個"), 20 },
                      { tr(u8"30 個"), 30 }, { tr(u8"50 個"), 50 }, { tr(u8"100 個"), 100 } },
@@ -306,29 +306,4 @@ private:
 void MainComponent::showPreferences()
 {
     openDialog(new PreferencesPage(*this), tr(u8"環境設定"));
-}
-
-// 配信ミラー出力の開始/停止を appPrefs に同期させる (起動時と環境設定変更時に呼ぶ)。
-// 開始に失敗した場合は設定を OFF に戻さない (デバイスを繋ぎ直して再起動すれば復帰する)
-void MainComponent::applyStreamMirrorFromPrefs(bool showErrors)
-{
-    // 配信中に黙って止まったままにならないように知らせる。作業を止めない所に出す
-    streamMirror.onLost    = [this] { statusBar.setMessage(tr(u8"配信ミラー出力の機器が止まりました。つなぎ直すと自動で再開します"), 15000); };
-    streamMirror.onResumed = [this] { statusBar.setMessage(tr(u8"配信ミラー出力を再開しました"), 5000); };
-
-    // 出力先が未選択の間は開始しない (「既定の出力デバイス」廃止後の未選択状態。エラーにはしない
-    // — 旧設定の「既定」(空) が残っているユーザーも起動時に黙って停止し、設定画面で選び直させる)
-    if (!appPrefs.streamMirrorEnabled || appPrefs.streamMirrorDevice.isEmpty())
-    {
-        streamMirror.stop(audioEngine);
-        return;
-    }
-
-    const juce::String err = streamMirror.start(appPrefs.streamMirrorDevice, audioEngine);
-    if (err.isNotEmpty())
-    {
-        DBG("StreamMirror start failed: " << err);
-        if (showErrors)
-            Notice::warn(tr(u8"配信ミラー出力"), tr(u8"配信ミラー出力を開始できませんでした。") + "\n" + err);
-    }
 }

@@ -544,9 +544,9 @@ struct FlowLoopRecording : FlowTest
         expectNoDialog("after reopening");
         auto* t2 = again.tracks().getTrack(0);
         expectEquals(takeCount(t2), 3);
-        expectWithinAbsoluteError(FLOW_GET(again.mc, loopStartSecs), 0.5, 1.0e-6);
-        expectWithinAbsoluteError(FLOW_GET(again.mc, loopEndSecs), 1.3, 1.0e-6);
-        expect(FLOW_GET(again.mc, loopActive));
+        expectWithinAbsoluteError(again.loop().start, 0.5, 1.0e-6);
+        expectWithinAbsoluteError(again.loop().end, 1.3, 1.0e-6);
+        expect(again.loop().active);
     }
 };
 static FlowLoopRecording flowLoopRecording;

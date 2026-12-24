@@ -28,17 +28,14 @@ extern "C" void  objc_autoreleasePoolPop(void*);
 
 namespace peek
 {
-    FLOW_EXPOSE(importAudioFilesAtDrop,  void (MainComponent::*)(const juce::Array<juce::File>&, double, int))
     FLOW_EXPOSE(openPianoRollFor,        void (MainComponent::*)(MidiClip*, Track*))
-    FLOW_EXPOSE(makeChainResolver,       std::function<PluginChain*()> (MainComponent::*)(Track*))
     FLOW_EXPOSE(openPluginEditor,        void (MainComponent::*)(int, int))
     FLOW_EXPOSE(showPreferences,         void (MainComponent::*)())
-    FLOW_EXPOSE(showExportDialog,        void (MainComponent::*)())
+    FLOW_EXPOSE(lyricsPad,               LyricsPad MainComponent::*)
     FLOW_EXPOSE(showAudioSettings,       void (MainComponent::*)())
     FLOW_EXPOSE(showPluginManager,       void (MainComponent::*)())
     FLOW_EXPOSE(showAboutDialog,         void (MainComponent::*)())
     FLOW_EXPOSE(showShortcutsDialog,     void (MainComponent::*)())
-    FLOW_EXPOSE(toggleLyricsWindow,      void (MainComponent::*)())
 }
 
 namespace
@@ -255,10 +252,10 @@ private:
         actions.push_back({ "play and stop", [this] { app->seek(0.0); app->pressPlay(); pump(150); app->seek(5.0); pump(80); app->pressStop(); pump(40); } });
         actions.push_back({ "loop playback", [this]
         {
-            FLOW_GET(app->mc, loopStartSecs) = 1.0; FLOW_GET(app->mc, loopEndSecs) = 1.2; FLOW_GET(app->mc, loopActive) = true;
+            app->loop().start = 1.0; app->loop().end = 1.2; app->loop().active = true;
             app->engine().setLoopRange(1.0, 1.2, true);
             app->seek(1.0); app->pressPlay(); pump(700); app->pressStop();
-            FLOW_GET(app->mc, loopActive) = false; app->engine().setLoopRange(1.0, 1.2, false);
+            app->loop().active = false; app->engine().setLoopRange(1.0, 1.2, false);
         } });
         actions.push_back({ "edit while playing", [this]
         {
@@ -291,7 +288,7 @@ private:
         }, 12.0 });
         actions.push_back({ "import and undo", [this]
         {
-            FLOW_GET(app->mc, importAudioFilesAtDrop)({ song }, 1.0, app->tracks().getTrackCount());
+            app->importer().dropAudio({ song }, 1.0, app->tracks().getTrackCount());
             waitForWaveforms(); picture(); undoAll();
         }, 60.0 });
         actions.push_back({ "tracks and effects", [this]
@@ -301,7 +298,7 @@ private:
             {
                 static const char* ids[] { "utawave.eq", "utawave.comp", "utawave.deesser", "utawave.gate", "utawave.delay", "utawave.reverb" };
                 app->undo().beginNewTransaction();
-                app->undo().perform(new EditActions::PluginSlotAction(FLOW_GET(app->mc, makeChainResolver)(t), i, BuiltInFactory::create(ids[i]), [] {}, [](juce::AudioPluginInstance*) {}));
+                app->undo().perform(new EditActions::PluginSlotAction(app->inserts().chainOf(t), i, BuiltInFactory::create(ids[i]), [] {}, [](juce::AudioPluginInstance*) {}));
             }
             app->headers().onTrackDuplicateRequest(app->tracks().indexOf(t), false);
             app->pressPlay(); pump(80); app->pressStop(); picture(); undoAll();
@@ -327,12 +324,12 @@ private:
         window("EQ",         [this] { FLOW_GET(app->mc, openPluginEditor)(Vocal, 0); pump(100); });
         window("compressor", [this] { FLOW_GET(app->mc, openPluginEditor)(Vocal, 1); pump(100); });
         window("preferences", [&a] { FLOW_GET(a.mc, showPreferences)(); });
-        window("export",      [&a] { FLOW_GET(a.mc, showExportDialog)(); });
+        window("export",      [&a] { a.exporter().openDialog(); });
         window("audio settings", [&a] { FLOW_GET(a.mc, showAudioSettings)(); });
         window("plugin manager", [&a] { FLOW_GET(a.mc, showPluginManager)(); });
         window("about",       [&a] { FLOW_GET(a.mc, showAboutDialog)(); });
         window("shortcuts",   [&a] { FLOW_GET(a.mc, showShortcutsDialog)(); });
-        window("lyrics",      [&a] { FLOW_GET(a.mc, toggleLyricsWindow)(); });
+        window("lyrics",      [&a] { FLOW_GET(a.mc, lyricsPad).toggle(); });
         actions.push_back({ "a second app window", [this]
         {
             auto* engine = FlowDevice::get().engine.load();

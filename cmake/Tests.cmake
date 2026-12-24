@@ -104,7 +104,7 @@ utawave_console(UtawaveTests
         Tests/WaveformImageBudgetTests.cpp
         $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
         Source/Audio/vocalcore/VocalCore.cpp
-        ${UTAWAVE_CORE_SOURCES} ${UTAWAVE_TIMELINE_SOURCES} ${UTAWAVE_PANEL_SOURCES}
+        ${UTAWAVE_CORE_SOURCES} ${UTAWAVE_TIMELINE_SOURCES} ${UTAWAVE_PANEL_SOURCES} ${UTAWAVE_SONG_SOURCES}
     DEFS
         ${UTAWAVE_ARA_DEFS}
         UTAWAVE_RACE_POINTS=1   # Source/RacePoint.h (配布するアプリには付けない)
