@@ -2,9 +2,10 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "BuiltInEQEditor.h"
+#include "EffectEditor.h"
 #include "../Localisation.h"
-#include "../AppColours.h"
-#include <cmath>
+
+using namespace EffectGraph;
 
 static_assert(SpectrumScope::N == BuiltInEQ::kAnalyzerSize, "SpectrumScope/analyzer size mismatch");
 
@@ -38,13 +39,10 @@ BuiltInEQEditor::BuiltInEQEditor(BuiltInEQ& e)
     };
 
     // プリセット
-    const auto& presets = eq.getPresets();
-    for (int i = 0; i < (int) presets.size(); ++i)
-        presetBox.addItem(tr(presets[(size_t) i].name), 100 + i);
-    presetBox.setTextWhenNothingSelected(tr(u8"プリセット"));
+    EffectEditor::fillPresetBox(presetBox, eq, tr(u8"プリセット"));
     presetBox.onChange = [this]
     {
-        const int idx = presetBox.getSelectedId() - 100;
+        const int idx = presetBox.getSelectedId() - EffectEditor::kFirstPresetId;
         if (idx >= 0) { eq.applyPreset(idx); curveDirty = true; repaint(); }
     };
     addAndMakeVisible(presetBox);
@@ -56,20 +54,16 @@ BuiltInEQEditor::BuiltInEQEditor(BuiltInEQ& e)
     resetBtn.onClick = [this]
     {
         eq.applyPreset(0);   // フラット (preset 0)
-        presetBox.setSelectedId(100, juce::dontSendNotification);
+        presetBox.setSelectedId(EffectEditor::kFirstPresetId, juce::dontSendNotification);
         curveDirty = true;
         repaint();
     };
     addAndMakeVisible(resetBtn);
 
     // SPECTRUM 表示 ON/OFF
-    spectrumBtn.setButtonText(tr(u8"スペクトラム"));
+    EffectEditor::styleToggle(spectrumBtn, tr(u8"スペクトラム"), juce::Colour(0xff2f9e44));
     spectrumBtn.setClickingTogglesState(true);
     spectrumBtn.setToggleState(true, juce::dontSendNotification);
-    spectrumBtn.setColour(juce::TextButton::buttonColourId,   AppColours::buttonBg);
-    spectrumBtn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f9e44));
-    spectrumBtn.setColour(juce::TextButton::textColourOffId,  AppColours::text);
-    spectrumBtn.setColour(juce::TextButton::textColourOnId,   juce::Colours::white);
     spectrumBtn.onClick = [this]
     {
         spectrumOn = spectrumBtn.getToggleState();
@@ -83,13 +77,6 @@ BuiltInEQEditor::BuiltInEQEditor(BuiltInEQ& e)
     startTimerHz(30);
 }
 
-juce::String BuiltInEQEditor::formatFreq(double hz)
-{
-    if (hz >= 10000.0) return juce::String(hz / 1000.0, 0) + " kHz";
-    if (hz >= 1000.0)  return juce::String(hz / 1000.0, 2) + " kHz";
-    return juce::String((int) std::round(hz)) + " Hz";
-}
-
 BuiltInEQEditor::~BuiltInEQEditor()
 {
     stopTimer();   // 破棄中に timerCallback が走らないよう先に止める
@@ -97,18 +84,7 @@ BuiltInEQEditor::~BuiltInEQEditor()
     setLookAndFeel(nullptr);
 }
 
-// ─── 座標変換 ───
-float BuiltInEQEditor::freqToX(double hz) const
-{
-    hz = juce::jlimit((double) kFMin, (double) kFMax, hz);
-    const double t = std::log(hz / kFMin) / std::log((double) kFMax / kFMin);
-    return (float) (graph.getX() + t * graph.getWidth());
-}
-double BuiltInEQEditor::xToFreq(float x) const
-{
-    const double t = juce::jlimit(0.0, 1.0, (double) (x - graph.getX()) / juce::jmax(1, graph.getWidth()));
-    return kFMin * std::pow((double) kFMax / kFMin, t);
-}
+// ─── 音量 ⇔ 画面の位置 ───
 float BuiltInEQEditor::gainToY(double db) const
 {
     const double t = juce::jlimit(0.0, 1.0, (db + kGMax) / (2.0 * kGMax));
@@ -122,20 +98,27 @@ double BuiltInEQEditor::yToGain(float y) const
 
 juce::Point<float> BuiltInEQEditor::nodePos(const Node& nd) const
 {
-    const float x = freqToX(eq.getP(nd.freqParam));
+    const float x = FrequencyAxis::toX(graph.toFloat(), eq.getP(nd.freqParam));
     const float y = gainToY(nd.gainParam >= 0 ? eq.getP(nd.gainParam) : 0.0);
     return { x, y };
 }
 
 int BuiltInEQEditor::hitTestNode(juce::Point<float> p) const
 {
-    int best = -1; float bestD = 18.0f;
-    for (int i = 0; i < (int) nodes.size(); ++i)
-    {
-        const float d = p.getDistanceFrom(nodePos(nodes[(size_t) i]));
-        if (d < bestD) { bestD = d; best = i; }
-    }
-    return best;
+    std::vector<juce::Point<float>> points;
+    for (const auto& nd : nodes) points.push_back(nodePos(nd));
+    return nearestHandle(p, points, 18.0f);
+}
+
+juce::String BuiltInEQEditor::describe(const Node& nd) const
+{
+    const double hz = eq.getP(nd.freqParam);
+    juce::String s = hz >= 10000.0 ? juce::String(hz / 1000.0, 0) + " kHz"
+                   : hz >= 1000.0  ? juce::String(hz / 1000.0, 2) + " kHz"
+                                   : juce::String((int) std::round(hz)) + " Hz";
+    if (nd.gainParam >= 0) s += "   " + juce::String(eq.getP(nd.gainParam), 1) + " dB";
+    if (nd.qParam >= 0)    s += "   Q " + juce::String(eq.getP(nd.qParam), 2);
+    return s;
 }
 
 void BuiltInEQEditor::resized()
@@ -165,7 +148,7 @@ void BuiltInEQEditor::rebuildCurveIfNeeded()
     const int w = juce::jmax(2, graph.getWidth());
     std::vector<double> freqs((size_t) w), db((size_t) w);
     for (int i = 0; i < w; ++i)
-        freqs[(size_t) i] = xToFreq(gf.getX() + (float) i);
+        freqs[(size_t) i] = FrequencyAxis::fromX(gf, gf.getX() + (float) i);
     eq.getMagnitudeResponse(freqs.data(), db.data(), w);
 
     const float y0 = gainToY(0.0);
@@ -186,101 +169,81 @@ void BuiltInEQEditor::paint(juce::Graphics& g)
 {
     g.fillAll(kBg);
     if (graph.isEmpty()) return;
-
-    const auto gf = graph.toFloat();
     g.setColour(kGraphBg);
-    g.fillRoundedRectangle(gf, 4.0f);
+    g.fillRoundedRectangle(graph.toFloat(), 4.0f);
 
-    const double sr = eq.getSampleRateForUi();
-
-    // ── グリッド ──
-    g.saveState();
-    g.reduceClipRegion(graph);
-
-    static const double freqLines[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
-    g.setFont(10.0f);
-    for (double f : freqLines)
     {
-        const float x = freqToX(f);
-        g.setColour(AppColours::rulerLine.withAlpha(0.30f));
-        g.drawVerticalLine((int) x, gf.getY(), gf.getBottom());
-        g.setColour(AppColours::textDim);
-        const juce::String lbl = f >= 1000 ? (juce::String((int) (f / 1000)) + "k") : juce::String((int) f);
-        g.drawText(lbl, (int) x - 16, graph.getBottom() - 14, 32, 13, juce::Justification::centred);
+        juce::Graphics::ScopedSaveState ss(g);
+        g.reduceClipRegion(graph);
+        drawGrid(g);
+        if (spectrumOn)
+        {
+            const juce::Colour green { 0xff8fdf6a };
+            scope.draw(g, graph.toFloat(), eq.getSampleRateForUi(), kSpectrum, green, green.withAlpha(0.75f));
+        }
+        rebuildCurveIfNeeded();
+        g.setColour(juce::Colours::white.withAlpha(0.10f));
+        g.fillPath(cachedCurveFill);
+        g.setColour(juce::Colours::white.withAlpha(0.95f));
+        g.strokePath(cachedCurve, juce::PathStrokeType(2.0f));
     }
+
+    drawNodes(g);
+    if (const int shown = dragNode >= 0 ? dragNode : hoverNode; shown >= 0)
+        drawReadout(g, nodes[(size_t) shown]);
+}
+
+void BuiltInEQEditor::drawGrid(juce::Graphics& g) const
+{
+    const auto r = graph.toFloat();
+    g.setFont(10.0f);
+    for (double f : { 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 })
+        drawVerticalMark(g, FrequencyAxis::toX(r, f), r, graph.getBottom() - 14, FrequencyAxis::label(f), 0.30f);
     for (int db = -12; db <= 12; db += 6)
     {
         const float y = gainToY(db);
-        g.setColour(db == 0 ? AppColours::rulerLine.withAlpha(0.6f) : AppColours::rulerLine.withAlpha(0.28f));
-        g.drawHorizontalLine((int) y, gf.getX(), gf.getRight());
-        if (db != 0)
-        {
-            g.setColour(AppColours::textDim);
-            g.drawText(juce::String(db > 0 ? "+" : "") + juce::String(db),
-                       graph.getX() + 3, (int) y - 13, 30, 13, juce::Justification::left);
-        }
+        g.setColour(AppColours::rulerLine.withAlpha(db == 0 ? 0.6f : 0.28f));
+        g.drawHorizontalLine((int) y, r.getX(), r.getRight());
+        if (db == 0) continue;
+        g.setColour(AppColours::textDim);
+        g.drawText((db > 0 ? "+" : "") + juce::String(db), graph.getX() + 3, (int) y - 13, 30, 13, juce::Justification::left);
     }
+}
 
-    // ── アナライザー (背面・緑) ── 共通ヘルパで対数軸の滑らかな塗り + 上辺ライン
-    if (spectrumOn)
-    {
-        const juce::Colour green { 0xff8fdf6a };
-        scope.draw(g, gf, sr, kFMin, kFMax, kAnMinDb, kAnMaxDb, green, green.withAlpha(0.75f));
-    }
-
-    // ── EQ 周波数特性カーブ (0dB 線との間を塗り + 白ライン) ──
-    // カーブはパラメータ/サイズ変化時のみ再計算 (アナライザーの 30Hz アニメで毎回再評価しない)。
-    rebuildCurveIfNeeded();
-    g.setColour(juce::Colours::white.withAlpha(0.10f));
-    g.fillPath(cachedCurveFill);
-    g.setColour(juce::Colours::white.withAlpha(0.95f));
-    g.strokePath(cachedCurve, juce::PathStrokeType(2.0f));
-
-    g.restoreState();
-
-    // ── バンドノード (番号付き・バンド色) ──
+void BuiltInEQEditor::drawNodes(juce::Graphics& g) const
+{
     g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
     for (int i = 0; i < (int) nodes.size(); ++i)
     {
-        const auto p = nodePos(nodes[(size_t) i]);
-        const bool hot = (i == dragNode || i == hoverNode);
-        const float r = hot ? 10.0f : 8.0f;
-        g.setColour(nodes[(size_t) i].colour.withAlpha(hot ? 1.0f : 0.9f));
-        g.fillEllipse(p.x - r, p.y - r, r * 2, r * 2);
+        const auto& nd = nodes[(size_t) i];
+        const bool hot = i == dragNode || i == hoverNode;
+        const float size = hot ? 20.0f : 16.0f;
+        const auto r = Area(size, size).withCentre(nodePos(nd));
+        g.setColour(nd.colour.withAlpha(hot ? 1.0f : 0.9f));
+        g.fillEllipse(r);
         g.setColour(juce::Colours::white.withAlpha(hot ? 1.0f : 0.7f));
-        g.drawEllipse(p.x - r, p.y - r, r * 2, r * 2, 1.5f);
+        g.drawEllipse(r, 1.5f);
         g.setColour(juce::Colours::white);
-        g.drawText(juce::String(i + 1), juce::Rectangle<float>(p.x - r, p.y - r, r * 2, r * 2),
-                   juce::Justification::centred);
+        g.drawText(juce::String(i + 1), r, juce::Justification::centred);
     }
+}
 
-    // ── ドラッグ/ホバー中のノードの数値表示 ──
-    const int show = dragNode >= 0 ? dragNode : hoverNode;
-    if (show >= 0 && show < (int) nodes.size())
-    {
-        const auto& nd = nodes[(size_t) show];
-        juce::String txt = formatFreq(eq.getP(nd.freqParam));
-        if (nd.gainParam >= 0)
-            txt += "   " + juce::String(eq.getP(nd.gainParam), 1) + " dB";
-        if (nd.qParam >= 0)
-            txt += "   Q " + juce::String(eq.getP(nd.qParam), 2);
-
-        g.setFont(12.0f);
-        const int tw = juce::jmax(72, juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), txt) + 16);
-        const auto p = nodePos(nd);
-        // lo<=hi を保証 (狭ウィンドウで getRight()-tw が getX() を下回っても jlimit を壊さない)
-        const float bxHi = juce::jmax((float) graph.getX(), (float) graph.getRight() - tw);
-        const float byHi = juce::jmax((float) graph.getY(), (float) graph.getBottom() - 22);
-        float bx = juce::jlimit((float) graph.getX(), bxHi, p.x - tw * 0.5f);
-        float by = juce::jlimit((float) graph.getY(), byHi, p.y - 30.0f);
-        juce::Rectangle<float> box(bx, by, (float) tw, 20.0f);
-        g.setColour(juce::Colour(0xee0a0a0a));
-        g.fillRoundedRectangle(box, 4.0f);
-        g.setColour(nd.colour);
-        g.drawRoundedRectangle(box, 4.0f, 1.0f);
-        g.setColour(juce::Colours::white);
-        g.drawText(txt, box, juce::Justification::centred);
-    }
+// 点のすぐ上に数字を出す (グラフからはみ出さない所へ寄せる)
+void BuiltInEQEditor::drawReadout(juce::Graphics& g, const Node& nd) const
+{
+    const auto text = describe(nd);
+    g.setFont(12.0f);
+    const int w = juce::jmax(72, juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), text) + 16);
+    const auto p = nodePos(nd);
+    const auto r = graph.toFloat();
+    const Area box(juce::jlimit(r.getX(), juce::jmax(r.getX(), r.getRight()  - (float) w), p.x - (float) w * 0.5f),
+                   juce::jlimit(r.getY(), juce::jmax(r.getY(), r.getBottom() - 22.0f),     p.y - 30.0f), (float) w, 20.0f);
+    g.setColour(juce::Colour(0xee0a0a0a));
+    g.fillRoundedRectangle(box, 4.0f);
+    g.setColour(nd.colour);
+    g.drawRoundedRectangle(box, 4.0f, 1.0f);
+    g.setColour(juce::Colours::white);
+    g.drawText(text, box, juce::Justification::centred);
 }
 
 // ─── マウス操作 (ノードドラッグ) ───
@@ -298,15 +261,14 @@ void BuiltInEQEditor::mouseDrag(const juce::MouseEvent& e)
     const auto& nd = nodes[(size_t) dragNode];
     const auto pos = e.position + dragOffset;
 
-    const auto& fi = eq.getParamInfo(nd.freqParam);
-    eq.setP(nd.freqParam, juce::jlimit(fi.minV, fi.maxV, (float) xToFreq(pos.x)));
+    eq.setP(nd.freqParam, (float) FrequencyAxis::fromX(graph.toFloat(), pos.x));
+    if (nd.gainParam >= 0) eq.setP(nd.gainParam, (float) yToGain(pos.y));
+    valuesChanged();
+}
 
-    if (nd.gainParam >= 0)
-    {
-        const auto& gi = eq.getParamInfo(nd.gainParam);
-        eq.setP(nd.gainParam, juce::jlimit(gi.minV, gi.maxV, (float) yToGain(pos.y)));
-    }
-    presetBox.setSelectedId(0, juce::dontSendNotification);   // 手動操作 = プリセット非選択
+void BuiltInEQEditor::valuesChanged()
+{
+    presetBox.setSelectedId(0, juce::dontSendNotification);
     curveDirty = true;
     repaint();
 }
@@ -335,14 +297,9 @@ void BuiltInEQEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
     const auto& nd = nodes[(size_t) h];
     if (nd.qParam < 0) return;   // HPF / シェルフは Q なし
 
-    const auto& qi = eq.getParamInfo(nd.qParam);
-    const float q = eq.getP(nd.qParam) * std::exp(wheel.deltaY * 1.6f);
-    eq.setP(nd.qParam, juce::jlimit(qi.minV, qi.maxV, q));
-
-    hoverNode = h;                 // 数値表示を出す
-    curveDirty = true;
-    presetBox.setSelectedId(0, juce::dontSendNotification);
-    repaint();
+    eq.setP(nd.qParam, eq.getP(nd.qParam) * std::exp(wheel.deltaY * 1.6f));
+    hoverNode = h;   // 数字を出す
+    valuesChanged();
 }
 
 // 内蔵 EQ の専用エディタを返す (UI 依存をこの TU に閉じ込める)

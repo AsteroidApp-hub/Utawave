@@ -17,7 +17,8 @@
 #include "../Source/Audio/builtin/BuiltInGate.h"
 #include "../Source/Audio/builtin/BuiltInMaximizer.h"
 #include "../Source/Audio/builtin/BuiltInDelay.h"
-#include "../Source/UI/ModernEffectEditor.h"
+#include "../Source/UI/BuiltInEQEditor.h"
+#include "../Source/UI/EffectEditor.h"
 #include "../Source/Localisation.h"
 
 class EffectEditorTests : public juce::UnitTest
@@ -33,6 +34,7 @@ public:
             beginTest(juce::String(id) + ": presets");           testPresets(id);
             beginTest(juce::String(id) + ": the graph");         testGraph(id);
             beginTest(juce::String(id) + ": while sound plays"); testRunning(id);
+            beginTest(juce::String(id) + ": the picture");       testPicture(id);
         }
         testEQ();
         testCompressorAndGate();
@@ -232,6 +234,60 @@ private:
         // 音が流れている間に画面を閉じて、また開く
         o.close(); play(fx, 0.7f, 4); o.editor.reset(fx.createEditorIfNeeded()); play(fx, 0.7f, 4); tick(40);
         expect(o.picture().isValid());
+    }
+
+    // 同じ状態なら、いつも同じ絵になる。UTAWAVE_EFFECT_TRACE にファイル名を入れると、絵の指紋を書き出す (整理の前後の比較用)
+    void testPicture(const juce::String& id)
+    {
+        juce::StringArray first;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            juce::StringArray marks;
+            const auto note = [&](Open& o, const juce::String& state)
+            {
+                const auto img = o.picture().convertedToFormat(juce::Image::ARGB);
+                juce::Image::BitmapData px(img, juce::Image::BitmapData::readOnly);
+                juce::uint64 h = 1469598103934665603ull;
+                for (int y = 0; y < img.getHeight(); ++y)
+                    for (int x = 0; x < img.getWidth(); ++x) h = (h ^ px.getPixelColour(x, y).getARGB()) * 1099511628211ull;
+                marks.add(id + " " + state + " " + juce::String(img.getWidth()) + "x" + juce::String(img.getHeight()) + " " + juce::String::toHexString((juce::int64) h));
+            };
+            const int presets = (int) BuiltInFactory::create(id)->getPresets().size();
+            for (int i = 0; i < juce::jmax(1, presets); ++i)
+            {
+                Open o(id); auto& fx = *o;
+                // タイマーを待たずに自分で進める (進んだ回数で絵が変わるため)
+                auto* clock = dynamic_cast<EffectEditor*>(o.editor.get()) != nullptr ? (juce::Timer*) dynamic_cast<EffectEditor*>(o.editor.get())
+                                                                                          : (juce::Timer*) dynamic_cast<BuiltInEQEditor*>(o.editor.get());
+                const auto step = [&](int n) { for (int k = 0; k < n; ++k) clock->timerCallback(); };
+                fx.applyPreset(i);
+                step(1); note(o, "preset " + juce::String(i));
+                for (float level : { 0.9f, 0.2f, 0.004f })
+                {
+                    play(fx, level, 30); step(4); note(o, "level " + juce::String(level, 3));
+                }
+                juce::Random r(i + 11);
+                for (int n = 0; n < 6; ++n)
+                {
+                    for (int p = 0; p < fx.getParamCount(); ++p)
+                        fx.setP(p, juce::jmap(n == 0 ? 0.0f : n == 1 ? 1.0f : r.nextFloat(), fx.getParamInfo(p).minV, fx.getParamInfo(p).maxV));
+                    o.editor->resized();
+                    play(fx, 0.5f, 4); step(2); note(o, "values " + juce::String(n));
+                }
+                o.editor->setSize(o.editor->getWidth() + 90, o.editor->getHeight() + 60); step(1); note(o, "larger");
+                for (int n = 0; n < 40; ++n)   // 掴んで動かした後の値と絵
+                {
+                    const auto at = [&](float over) { return juce::Point<float>((r.nextFloat() * (1.0f + over) - over * 0.5f) * (float) o.editor->getWidth(), (r.nextFloat() * (1.0f + over) - over * 0.5f) * (float) o.editor->getHeight()); };
+                    const auto a = at(0.0f); o.drag(a, at(0.4f), 3);
+                }
+                juce::String values;
+                for (float v : o.values()) values << " " << juce::String(v, 5);
+                step(1); note(o, "dragged" + values);
+            }
+            if (pass == 0) first = marks; else expect(first == marks, "the same picture every time");
+        }
+        if (const auto file = juce::SystemStats::getEnvironmentVariable("UTAWAVE_EFFECT_TRACE", {}); file.isNotEmpty())
+            juce::File(file).appendText(first.joinIntoString("\n") + "\n");
     }
 
     // EQ: 点を動かす・ホイール・ボタン

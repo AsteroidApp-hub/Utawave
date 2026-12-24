@@ -90,7 +90,6 @@ public:
     double getTailLengthSeconds() const override { return 0.0; }
 
     bool hasEditor() const override { return true; }
-    juce::AudioProcessorEditor* createEditor() override;   // BuiltInEffectEditor.cpp で定義
 
     int  getNumPrograms()    override { return 1; }
     int  getCurrentProgram() override { return 0; }

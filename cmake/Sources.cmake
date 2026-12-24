@@ -52,13 +52,13 @@ set(UTAWAVE_CORE_SOURCES
     Source/UI/BuiltInCompressorEditor.cpp
     Source/UI/BuiltInDeEsserEditor.cpp
     Source/UI/BuiltInDelayEditor.cpp
-    Source/UI/BuiltInEffectEditor.cpp
+    Source/UI/EffectEditor.cpp
     Source/UI/BuiltInEQEditor.cpp
     Source/UI/BuiltInGateEditor.cpp
     Source/UI/BuiltInKeroVoiceEditor.cpp
     Source/UI/BuiltInMaximizerEditor.cpp
     Source/UI/BuiltInReverbEditor.cpp
-    Source/UI/ModernEffectEditor.cpp
+    Source/UI/EffectGraph.cpp
     Source/UI/PianoRollEditor.cpp
     Source/UI/PianoRollEditor_Draw.cpp
     Source/UI/PianoRollEditor_Edit.cpp

@@ -1,32 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-#include "ModernEffectEditor.h"
-#include "../AppColours.h"
-#include "../Localisation.h"
+#include "EffectEditor.h"
 #include "../Audio/builtin/BuiltInKeroVoice.h"
-#include <cmath>
 
-// ケロケロボイスのモダン UI: 中央に**スクロールする音程トレース** (灰 = 入力ピッチ /
-// シアン = スナップ後のノート段差)。背景に半音グリッド (C はラベル + 強調)。
-// 右端に現在のターゲットノートを大きく表示。下部に スピード / 補正量 / トランスポーズ /
-// 感度 / ミックス のノブ。
-// **スケール / キーの UI は出さない (常に半音階)**: メジャー/マイナー等の音楽用語は初心者に
-// 分かりにくいため非表示にした (要望 2026-07)。DSP 側の Scale/Key パラメータとスケールスナップ
-// 機能は温存してあり (テストも行使)、将来「上級者向け」で再表示する場合はボタンを戻すだけ。
-class BuiltInKeroVoiceEditor : public ModernEffectEditor
+// ケロケロボイスの画面: 音程の流れるグラフ (灰 = 歌った音程、水色 = そろえた後)。右に今の音名。
+// 音階とキーは出さない (常に半音階)。音楽の用語が初心者に分かりにくいため。値としては残してある。
+class BuiltInKeroVoiceEditor : public EffectEditor
 {
 public:
     explicit BuiltInKeroVoiceEditor(BuiltInKeroVoice& k)
-        : ModernEffectEditor(k, { BuiltInKeroVoice::Speed, BuiltInKeroVoice::Amount,
-                                  BuiltInKeroVoice::Transpose, BuiltInKeroVoice::Sens,
-                                  BuiltInKeroVoice::Mix }, 236),
+        : EffectEditor(k, { BuiltInKeroVoice::Speed, BuiltInKeroVoice::Amount, BuiltInKeroVoice::Transpose,
+                            BuiltInKeroVoice::Sens, BuiltInKeroVoice::Mix }, 236, 640),
           kero(k)
     {
-        for (int i = 0; i < kHist; ++i) { histIn[i] = -1.0f; histOut[i] = -1.0f; }
-
-        setSize(juce::jmax(640, getWidth()), getHeight());
-        resized();
+        histIn.fill(-1.0f);
+        histOut.fill(-1.0f);
     }
 
 private:
@@ -34,7 +23,7 @@ private:
     static constexpr float kNoteW = 88.0f;
 
     BuiltInKeroVoice& kero;
-    float histIn[kHist] {}, histOut[kHist] {};
+    std::array<float, (size_t) kHist> histIn, histOut;   // 音程 (声が無ければ負)
     int   histPos { 0 };
     float viewCenter { 60.0f };
 
@@ -47,14 +36,14 @@ private:
 
     void onTick() override
     {
-        histIn[histPos]  = kero.getUiInputMidi();
-        histOut[histPos] = kero.getUiTargetMidi();
+        histIn [(size_t) histPos] = kero.getUiInputMidi();
+        histOut[(size_t) histPos] = kero.getUiTargetMidi();
         histPos = (histPos + 1) % kHist;
         const float out = kero.getUiTargetMidi();
         if (out >= 0.0f) viewCenter += (out - viewCenter) * 0.10f;
     }
 
-    void paintGraph(juce::Graphics& g, juce::Rectangle<float> area) override
+    void paintGraph(juce::Graphics& g, Area area) override
     {
         const juce::Colour cyan { AppColours::fxCyan };
 
@@ -83,13 +72,13 @@ private:
 
         // ── トレース (古い → 新しい を左 → 右へ) ──
         const float dx = trace.getWidth() / (float) (kHist - 1);
-        auto drawTrace = [&] (const float* hist, juce::Colour col, float thickness)
+        auto drawTrace = [&] (const auto& hist, juce::Colour col, float thickness)
         {
             juce::Path p;
             bool pen = false;
             for (int j = 0; j < kHist; ++j)
             {
-                const float v = hist[(histPos + j) % kHist];
+                const float v = hist[(size_t) ((histPos + j) % kHist)];
                 if (v < 0.0f) { pen = false; continue; }
                 const float x = trace.getX() + dx * (float) j;
                 const float y = juce::jlimit(trace.getY(), trace.getBottom(), yFor(v));
@@ -132,7 +121,4 @@ private:
     }
 };
 
-juce::AudioProcessorEditor* BuiltInKeroVoice::createEditor()
-{
-    return new BuiltInKeroVoiceEditor(*this);
-}
+juce::AudioProcessorEditor* BuiltInKeroVoice::createEditor() { return new BuiltInKeroVoiceEditor(*this); }

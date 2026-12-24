@@ -1,87 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-#include "ModernEffectEditor.h"
-#include "../AppColours.h"
+#include "EffectEditor.h"
 #include "../Localisation.h"
 #include "../Audio/builtin/BuiltInCompressor.h"
 #include "../Audio/builtin/GainDynamics.h"
-#include <cmath>
 
-// コンプレッサーのモダン UI: 左に IN/GR/OUT メーター、右に入出力トランスファーカーブ (青塗り)。
-// しきい値ノード (横ドラッグ) と右端のレシオハンドル (縦ドラッグ) でカーブを直接調整。
-// オートゲイン (静的メイクアップ・遅延無し) のトグル付き。
-class BuiltInCompressorEditor : public ModernEffectEditor
+using namespace EffectGraph;
+
+// コンプの画面: 左に IN / GR / OUT のメーター、右に入力 → 出力の音量のグラフ。
+// グラフの丸 (横 = しきい値) と右端の丸 (縦 = レシオ) を直接動かせる。
+class BuiltInCompressorEditor : public EffectEditor
 {
 public:
     explicit BuiltInCompressorEditor(BuiltInCompressor& c)
-        : ModernEffectEditor(c, { BuiltInCompressor::ThresholdDb, BuiltInCompressor::Ratio,
-                                  BuiltInCompressor::AttackMs, BuiltInCompressor::ReleaseMs,
-                                  BuiltInCompressor::MakeupDb }, 224),
+        : EffectEditor(c, { BuiltInCompressor::ThresholdDb, BuiltInCompressor::Ratio,
+                            BuiltInCompressor::AttackMs, BuiltInCompressor::ReleaseMs,
+                            BuiltInCompressor::MakeupDb }, 224, 580),
           comp(c)
     {
-        autoBtn.setButtonText(tr(u8"オートゲイン"));
-        autoBtn.setClickingTogglesState(true);
-        autoBtn.setColour(juce::TextButton::buttonColourId,   AppColours::buttonBg);
-        autoBtn.setColour(juce::TextButton::buttonOnColourId, AppColours::accent);
-        autoBtn.setColour(juce::TextButton::textColourOffId,  AppColours::text);
-        autoBtn.setColour(juce::TextButton::textColourOnId,   juce::Colours::white);
-        autoBtn.setToggleState(comp.getP(BuiltInCompressor::AutoGain) > 0.5f, juce::dontSendNotification);
-        autoBtn.onClick = [this]
-        {
-            comp.setP(BuiltInCompressor::AutoGain, autoBtn.getToggleState() ? 1.0f : 0.0f);
-            clearPresetSelection();
-            updateAutoState();
-            repaint();
-        };
-        addAndMakeVisible(autoBtn);
-        updateAutoState();
-
-        setSize(juce::jmax(580, getWidth()), getHeight());   // メーター + カーブのため幅を確保
-        resized();   // 基底 ctor の resized() は派生 vtable 前に走るのでオーバーレイを再配置
+        addToggle(autoBtn, tr(u8"オートゲイン"), BuiltInCompressor::AutoGain);
+        refreshControls();
+        resized();   // 土台を作る時の resized() では、ここの部品はまだ置かれない
     }
 
 private:
-    static constexpr float kDMin = -60.0f, kDMax = 0.0f;   // トランスファーカーブの軸
     static constexpr float kMetersW = 156.0f;
-    static constexpr float kMinDb = -48.0f, kMaxDb = 6.0f; // レベルメーターの軸
-    const juce::Colour kCyan { AppColours::fxCyan };
-    const juce::Colour kBlue { AppColours::fxBlue };
+    static constexpr Axis  kLevels { -48.0f, 6.0f };
+    enum Handle { Threshold, Ratio };
 
     BuiltInCompressor& comp;
     juce::TextButton autoBtn;
-    int   dragMode { -1 };
-    float dragMakeup { 0.0f };
-    juce::Point<float> dragOffset;   // 掴んだ所とノード中心の差 (クリックしただけで値を動かさない)
-    float smIn { -100.0f }, smOut { -100.0f };
+    float grabbedMakeup { 0.0f };   // 掴んだ時の持ち上げ量 (自動の時、レシオと一緒に動いて行き過ぎないように)
+    Needle in, out;
 
-    juce::Rectangle<float> curveArea(juce::Rectangle<float> a) const { return a.withTrimmedLeft((int) kMetersW).reduced(8.0f); }
-    float xFromIn (juce::Rectangle<float> c, float db) const { return c.getX() + (db - kDMin) / (kDMax - kDMin) * c.getWidth(); }
-    float yFromOut(juce::Rectangle<float> c, float db) const { return c.getBottom() - (juce::jlimit(kDMin, kDMax, db) - kDMin) / (kDMax - kDMin) * c.getHeight(); }
-    float inFromX (juce::Rectangle<float> c, float x)  const { return juce::jlimit(kDMin, kDMax, kDMin + (x - c.getX()) / juce::jmax(1.0f, c.getWidth()) * (kDMax - kDMin)); }
-    float outFromY(juce::Rectangle<float> c, float y)  const { return juce::jlimit(kDMin, kDMax, kDMin + (c.getBottom() - y) / juce::jmax(1.0f, c.getHeight()) * (kDMax - kDMin)); }
+    TransferCurve curve() const { return { graphArea().withTrimmedLeft(kMetersW).reduced(8.0f), { -60.0f, 0.0f } }; }
 
-    float reductionAt(float inDb) const
+    float outputOf(float inDb) const
     {
-        const float thr = comp.getP(BuiltInCompressor::ThresholdDb);
+        const float over  = inDb - comp.getP(BuiltInCompressor::ThresholdDb);
         const float ratio = juce::jmax(1.0f, comp.getP(BuiltInCompressor::Ratio));
-        return builtin::softKneeReductionDb(inDb - thr, 1.0f - 1.0f / ratio, 6.0f);
+        return inDb - builtin::softKneeReductionDb(over, 1.0f - 1.0f / ratio, 6.0f) + comp.currentMakeupDb();
     }
-    float outAt(float inDb) const { return inDb - reductionAt(inDb) + comp.currentMakeupDb(); }
 
-    void updateAutoState()
+    void refreshControls() override
     {
         const bool on = comp.getP(BuiltInCompressor::AutoGain) > 0.5f;
-        if (autoBtn.getToggleState() != on) autoBtn.setToggleState(on, juce::dontSendNotification);
+        autoBtn.setToggleState(on, juce::dontSendNotification);
         if (auto* k = knobForParam(BuiltInCompressor::MakeupDb)) k->setEnabled(! on);
     }
 
-    static float smoothMeter(float prev, float target) { return target > prev ? target : prev + (target - prev) * 0.25f; }
     void onTick() override
     {
-        updateAutoState();
-        smIn  = smoothMeter(smIn,  comp.getInputDb());
-        smOut = smoothMeter(smOut, comp.getOutputDb());
+        in.follow(comp.getInputDb());
+        out.follow(comp.getOutputDb());
     }
 
     void layoutOverlay(juce::Rectangle<int> g) override
@@ -89,131 +61,42 @@ private:
         autoBtn.setBounds(g.getX(), juce::jmax(6, g.getY() - 27), 116, 22);
     }
 
-    // GR メーター (上から下へ・任意位置)。レベルメーターは基底の drawLevelBar を使う。
-    void drawGrBar(juce::Graphics& g, juce::Rectangle<float> r, float redDb)
+    void paintGraph(juce::Graphics& g, Area area) override
     {
-        g.setColour(AppColours::meterBg);
-        g.fillRoundedRectangle(r, 2.0f);
-        const float frac = juce::jlimit(0.0f, 1.0f, redDb / 24.0f);
-        if (frac > 0.001f)
-        {
-            auto fillR = r.withHeight(r.getHeight() * frac);
-            g.setColour(frac > 0.8f ? AppColours::meterRed : frac > 0.4f ? AppColours::meterYellow : AppColours::accent);
-            g.fillRoundedRectangle(fillR, 2.0f);
-        }
-        g.setColour(AppColours::textDim);
-        g.setFont(10.0f);
-        g.drawText("GR", r.getX() - 4, r.getBottom() + 2, r.getWidth() + 8, 12, juce::Justification::centred);
+        const MeterColumn meters(area, kMetersW, 24.0f, 22.0f, 3);
+        meters.drawScale(g, kLevels, 6, 0.22f);
+        drawLevelBar(g, meters.bar(0), in.value, kLevels, AppColours::fxCyan, "IN");
+        drawReductionBar(g, meters.bar(1), reductionDb(), 24.0f);
+        drawBarLabel(g, meters.bar(1), "GR");
+        drawLevelBar(g, meters.bar(2), out.value, kLevels, AppColours::fxCyan, "OUT");
+
+        const auto c = curve();
+        c.drawGrid(g, -48, 12);
+        c.draw(g, [this](float db) { return outputOf(db); });
+
+        const auto points = handles();
+        drawHandle(g, points[Threshold], juce::Colours::white, AppColours::fxCyan);
+        drawHandle(g, points[Ratio],     AppColours::fxCyan, juce::Colours::white);
     }
 
-    void paintGraph(juce::Graphics& g, juce::Rectangle<float> area) override
+    std::vector<juce::Point<float>> handles() const override
     {
-        // ── メーター域 (左) ──
-        auto m = area.withWidth(kMetersW).reduced(8.0f).withTrimmedBottom(14);
-        const float scaleW = 24.0f;
-        const float barW   = 22.0f;
-        const float x0 = m.getX() + scaleW;
-        const float gap = (m.getWidth() - scaleW - barW * 3.0f) / 2.0f;
-
-        // dB 目盛り
-        g.setFont(9.5f);
-        for (int db = -48; db <= 6; db += 6)
-        {
-            const float t = (float) (db - kMinDb) / (kMaxDb - kMinDb);
-            const float y = m.getBottom() - t * m.getHeight();
-            g.setColour(AppColours::rulerLine.withAlpha(0.22f));
-            g.drawHorizontalLine((int) y, m.getX() + scaleW - 2, m.getRight());
-            g.setColour(AppColours::textDim);
-            g.drawText(juce::String(db), (int) m.getX() - 2, (int) y - 6, (int) scaleW, 12, juce::Justification::right);
-        }
-        const juce::Rectangle<float> inR (x0,                  m.getY(), barW, m.getHeight());
-        const juce::Rectangle<float> grR (x0 + barW + gap,     m.getY(), barW, m.getHeight());
-        const juce::Rectangle<float> outR(x0 + (barW + gap) * 2, m.getY(), barW, m.getHeight());
-        drawLevelBar(g, inR,  smIn,  kMinDb, kMaxDb, kCyan, "IN");
-        drawGrBar   (g, grR,  smoothedReductionDb());
-        drawLevelBar(g, outR, smOut, kMinDb, kMaxDb, kCyan, "OUT");
-
-        // ── トランスファーカーブ域 (右) ──
-        const auto c = curveArea(area);
-        g.setColour(AppColours::rulerLine.withAlpha(0.25f));
-        for (int db = -48; db <= 0; db += 12)
-        {
-            g.drawVerticalLine  ((int) xFromIn (c, (float) db), c.getY(), c.getBottom());
-            g.drawHorizontalLine((int) yFromOut(c, (float) db), c.getX(), c.getRight());
-        }
-        g.setColour(AppColours::rulerLine.withAlpha(0.45f));
-        g.drawLine(c.getX(), c.getBottom(), c.getRight(), c.getY(), 1.0f);   // 1:1 基準線
-
-        juce::Path curve, fill;
-        fill.startNewSubPath(c.getX(), c.getBottom());
-        for (int px = 0; px <= (int) c.getWidth(); ++px)
-        {
-            const float inDb = inFromX(c, c.getX() + (float) px);
-            const float x = c.getX() + (float) px;
-            const float y = yFromOut(c, outAt(inDb));
-            if (px == 0) curve.startNewSubPath(x, y); else curve.lineTo(x, y);
-            fill.lineTo(x, y);
-        }
-        fill.lineTo(c.getRight(), c.getBottom());
-        fill.closeSubPath();
-
-        juce::ColourGradient grad(kBlue.withAlpha(0.55f), c.getX(), c.getY(), kBlue.withAlpha(0.10f), c.getX(), c.getBottom(), false);
-        g.setGradientFill(grad);
-        g.fillPath(fill);
-        g.setColour(kCyan);
-        g.strokePath(curve, juce::PathStrokeType(2.0f));
-
-        // しきい値ノード / レシオハンドル
-        const float thr = comp.getP(BuiltInCompressor::ThresholdDb);
-        const float ax = xFromIn(c, thr), ay = yFromOut(c, outAt(thr));
-        g.setColour(juce::Colours::white); g.fillEllipse(ax - 6, ay - 6, 12, 12);
-        g.setColour(kCyan);                g.drawEllipse(ax - 6, ay - 6, 12, 12, 2.0f);
-        const float bx = xFromIn(c, 0.0f), by = yFromOut(c, outAt(0.0f));
-        g.setColour(kCyan);                g.fillEllipse(bx - 6, by - 6, 12, 12);
-        g.setColour(juce::Colours::white); g.drawEllipse(bx - 6, by - 6, 12, 12, 2.0f);
+        const float threshold = comp.getP(BuiltInCompressor::ThresholdDb);
+        return { curve().at(threshold, outputOf(threshold)), curve().at(0.0f, outputOf(0.0f)) };
     }
 
-    void onGraphMouseDown(const juce::MouseEvent& e) override
-    {
-        const auto c = curveArea(graph.toFloat());
-        const float thr = comp.getP(BuiltInCompressor::ThresholdDb);
-        const juce::Point<float> a(xFromIn(c, thr),  yFromOut(c, outAt(thr)));
-        const juce::Point<float> b(xFromIn(c, 0.0f), yFromOut(c, outAt(0.0f)));
-        const float dA = e.position.getDistanceFrom(a);
-        const float dB = e.position.getDistanceFrom(b);
-        if (juce::jmin(dA, dB) > 22.0f) { dragMode = -1; return; }
-        dragMode = (dB < dA) ? 1 : 0;
-        dragMakeup = comp.currentMakeupDb();
-        dragOffset = (dragMode == 1 ? b : a) - e.position;
-    }
+    void handleGrabbed(int) override { grabbedMakeup = comp.currentMakeupDb(); }
 
-    void onGraphMouseUp(const juce::MouseEvent&) override { dragMode = -1; }
-
-    void onGraphMouseDrag(const juce::MouseEvent& e) override
+    void moveHandle(int handle, juce::Point<float> p) override
     {
-        if (dragMode < 0) return;
-        const auto c = curveArea(graph.toFloat());
-        if (dragMode == 1)
-        {
-            const float thr = comp.getP(BuiltInCompressor::ThresholdDb);
-            const float over = juce::jmax(1.0f, -thr);
-            const float yOut = outFromY(c, e.position.y + dragOffset.y);
-            const float slope = juce::jlimit(0.0f, 0.95f, (dragMakeup - yOut) / over);
-            const float ratio = 1.0f / (1.0f - slope);
-            const auto& pi = comp.getParamInfo(BuiltInCompressor::Ratio);
-            comp.setP(BuiltInCompressor::Ratio, juce::jlimit(pi.minV, pi.maxV, ratio));
-        }
-        else
-        {
-            const auto& pi = comp.getParamInfo(BuiltInCompressor::ThresholdDb);
-            comp.setP(BuiltInCompressor::ThresholdDb, juce::jlimit(pi.minV, pi.maxV, inFromX(c, e.position.x + dragOffset.x)));
-        }
-        clearPresetSelection();
-        repaint(graph);
+        const auto c = curve();
+        if (handle == Threshold) { setValue(BuiltInCompressor::ThresholdDb, c.axis.fromX(c.area, p.x)); return; }
+
+        // 0 dB の入力が、丸の高さで出てくるレシオ
+        const float over  = juce::jmax(1.0f, -comp.getP(BuiltInCompressor::ThresholdDb));
+        const float slope = juce::jlimit(0.0f, 0.95f, (grabbedMakeup - c.axis.fromY(c.area, p.y)) / over);
+        setValue(BuiltInCompressor::Ratio, 1.0f / (1.0f - slope));
     }
 };
 
-juce::AudioProcessorEditor* BuiltInCompressor::createEditor()
-{
-    return new BuiltInCompressorEditor(*this);
-}
+juce::AudioProcessorEditor* BuiltInCompressor::createEditor() { return new BuiltInCompressorEditor(*this); }

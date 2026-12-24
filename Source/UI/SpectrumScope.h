@@ -6,6 +6,7 @@
 #include <array>
 #include <vector>
 #include <cmath>
+#include "EffectGraph.h"
 #include "../Audio/pitchcore/RealFFT.h"
 
 /**
@@ -52,61 +53,41 @@ public:
             binMagPrefix[(size_t) (k + 1)] = binMagPrefix[(size_t) k] + binMag[(size_t) k];
     }
 
-    // rect 内に対数周波数 [fMin,fMax]・dB [anMin,anMax] で塗り + 上辺ラインを描く
-    void draw(juce::Graphics& g, juce::Rectangle<float> rect, double sr,
-              double fMin, double fMax, float anMin, float anMax,
-              juce::Colour fillTop, juce::Colour line) const
+    // 横 = 周波数、縦 = levels の目盛りで、塗りと上の線を描く
+    void draw(juce::Graphics& g, juce::Rectangle<float> rect, double sampleRate, const EffectGraph::Axis& levels,
+              juce::Colour fill, juce::Colour stroke) const
     {
+        constexpr double fMin = EffectGraph::FrequencyAxis::kMin, fMax = EffectGraph::FrequencyAxis::kMax;
         const int w = juce::jmax(1, (int) rect.getWidth());
-        const float span = anMax - anMin;
-        const double binPerHz = N / juce::jmax(1.0, sr);
+        const double binPerHz = N / juce::jmax(1.0, sampleRate);
         const double octHalf = std::pow(2.0, 1.0 / 12.0);
         const double logRange = std::log(fMax / fMin);
 
-        std::vector<float> ys((size_t) (w + 1));
+        EffectGraph::FilledLine line(rect);
         for (int px = 0; px <= w; ++px)
         {
-            const double t = (double) px / juce::jmax(1, w);
-            const double f = fMin * std::exp(t * logRange);
-            const double fbin = f * binPerHz;
-
-            int lo = juce::jlimit(0, N / 2, (int) std::floor(fbin / octHalf));
-            int hi = juce::jlimit(0, N / 2, (int) std::ceil (fbin * octHalf));
-            float mag;
-            if (hi > lo)
-                mag = (binMagPrefix[(size_t) (hi + 1)] - binMagPrefix[(size_t) lo]) / (float) (hi - lo + 1);
-            else
-            {
-                const int b0 = juce::jlimit(0, N / 2, (int) std::floor(fbin));
-                const int b1 = juce::jmin(N / 2, b0 + 1);
-                const float fr = (float) (fbin - b0);
-                mag = binMag[(size_t) b0] * (1.0f - fr) + binMag[(size_t) b1] * fr;
-            }
-            const float db = juce::jlimit(anMin, anMax, 20.0f * std::log10(mag + 1.0e-9f));
-            ys[(size_t) px] = rect.getBottom() - ((db - anMin) / span) * rect.getHeight();
+            const double fbin = fMin * std::exp((double) px / w * logRange) * binPerHz;
+            line.add(rect.getX() + (float) px, levels.toY(rect, 20.0f * std::log10(magnitudeAround(fbin, octHalf) + 1.0e-9f)));
         }
-
-        juce::Path fill, top;
-        fill.startNewSubPath(rect.getX(), rect.getBottom());
-        top.startNewSubPath(rect.getX(), ys[0]);
-        for (int px = 0; px <= w; ++px)
-        {
-            const float x = rect.getX() + (float) px;
-            fill.lineTo(x, ys[(size_t) px]);
-            top.lineTo(x, ys[(size_t) px]);
-        }
-        fill.lineTo(rect.getRight(), rect.getBottom());
-        fill.closeSubPath();
-
-        juce::ColourGradient grad(fillTop.withAlpha(0.40f), rect.getX(), rect.getY(),
-                                  fillTop.withAlpha(0.05f), rect.getX(), rect.getBottom(), false);
-        g.setGradientFill(grad);
-        g.fillPath(fill);
-        g.setColour(line);
-        g.strokePath(top, juce::PathStrokeType(1.2f));
+        line.fill(g, fill, 0.40f, 0.05f);
+        line.stroke(g, stroke, 1.2f);
     }
 
 private:
+    // fbin の前後 (÷ と × octHalf) の平均。低い所は幅が 1 つに満たないので、隣との間を補う
+    float magnitudeAround(double fbin, double octHalf) const
+    {
+        const int lo = juce::jlimit(0, N / 2, (int) std::floor(fbin / octHalf));
+        const int hi = juce::jlimit(0, N / 2, (int) std::ceil (fbin * octHalf));
+        if (hi > lo)
+            return (binMagPrefix[(size_t) (hi + 1)] - binMagPrefix[(size_t) lo]) / (float) (hi - lo + 1);
+
+        const int b0 = juce::jlimit(0, N / 2, (int) std::floor(fbin));
+        const int b1 = juce::jmin(N / 2, b0 + 1);
+        const float fr = (float) (fbin - b0);
+        return binMag[(size_t) b0] * (1.0f - fr) + binMag[(size_t) b1] * fr;
+    }
+
     pitchcore::RealFFT fft { N };
     std::array<float, N>     samples {};
     std::array<float, N>     window {};

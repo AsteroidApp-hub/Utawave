@@ -10,7 +10,7 @@
 #include "../../Source/UI/TrackHeaderView.h"
 #include "../../Source/UI/MasterPanel.h"
 #include "../../Source/VST/PluginChain.h"
-#include "../../Source/UI/ModernEffectEditor.h"
+#include "../../Source/UI/EffectEditor.h"
 
 namespace peek
 {
@@ -305,7 +305,7 @@ private:
 
         beginTest("plugins: an open window closes when its plugin moves away");
         a.headers().onPluginEditRequest(0, 0); settle();
-        expect(findInWindows<ModernEffectEditor>() != nullptr || findInWindows<juce::AudioProcessorEditor>() != nullptr, "opened");
+        expect(findInWindows<EffectEditor>() != nullptr || findInWindows<juce::AudioProcessorEditor>() != nullptr, "opened");
         expect(move(a, 0, 0, 1, 0));
         expect(findInWindows<juce::AudioProcessorEditor>() == nullptr, "closed"); a.pressUndo(); settle(); expectEquals(all(), start);
 

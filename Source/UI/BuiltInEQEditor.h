@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <vector>
+#include "EffectGraph.h"
 #include "UtawaveLookAndFeel.h"
 #include "SpectrumScope.h"
 #include "../Audio/builtin/BuiltInEQ.h"
@@ -34,9 +35,6 @@ public:
 private:
     void timerCallback() override;
 
-    // 座標変換 (graph 矩形基準)
-    float freqToX(double hz) const;
-    double xToFreq(float x) const;
     float gainToY(double db) const;
     double yToGain(float y) const;
 
@@ -44,7 +42,11 @@ private:
     struct Node { int freqParam; int gainParam; int qParam; juce::Colour colour; };
     juce::Point<float> nodePos(const Node&) const;
     int  hitTestNode(juce::Point<float> p) const;   // -1 = なし
-    static juce::String formatFreq(double hz);
+    juce::String describe(const Node&) const;       // 動かしている間に出す数字
+    void drawGrid(juce::Graphics&) const;
+    void drawNodes(juce::Graphics&) const;
+    void drawReadout(juce::Graphics&, const Node&) const;
+    void valuesChanged();                           // 点を動かした後: プリセットの選択を外して描き直す
 
     BuiltInEQ& eq;
     UtawaveLookAndFeel laf;
@@ -68,11 +70,8 @@ private:
     bool curveDirty { true };
     void rebuildCurveIfNeeded();
 
-    static constexpr float kFMin { 20.0f };
-    static constexpr float kFMax { 20000.0f };
     static constexpr float kGMax { 18.0f };    // 縦軸 ±kGMax dB
-    static constexpr float kAnMinDb { -90.0f };
-    static constexpr float kAnMaxDb { 6.0f };
+    static constexpr EffectGraph::Axis kSpectrum { -90.0f, 6.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BuiltInEQEditor)
 };
