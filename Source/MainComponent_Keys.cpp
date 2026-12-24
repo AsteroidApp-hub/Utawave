@@ -60,9 +60,9 @@ bool MainComponent::handleGlobalKey(int unicode, int mods)
     const bool inDialog = juce::Component::getNumCurrentlyModalComponents() > 0;
 
     // 後で行う。その時にこの画面が残っているか確かめる (曲を閉じた直後のキー)
-    const auto later = [this](std::function<void(MainComponent&)> action)
+    const auto later = [safe = juce::Component::SafePointer<MainComponent>(this)](std::function<void(MainComponent&)> action)
     {
-        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MainComponent>(this), action = std::move(action)]
+        juce::MessageManager::callAsync([safe, action = std::move(action)]
             { if (safe != nullptr) action(*safe); });
         return true;
     };

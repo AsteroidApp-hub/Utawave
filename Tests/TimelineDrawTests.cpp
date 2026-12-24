@@ -312,8 +312,8 @@ private:
             const float y = (float) s.row(0).getCentreY();
             struct Step { double at; int mods; bool line; };
             auto before = s.shot();
-            for (const auto& step : { Step { 2.0, Mods::altModifier, true }, { 2.5, Mods::altModifier, true }, { 4.0, Mods::altModifier, true },
-                                      { 4.0, 0, false }, { 3.0, Mods::altModifier, true }, { 7.0, Mods::altModifier, false } })
+            for (const auto& step : { Step { 2.0, Mods::altModifier, true }, Step { 2.5, Mods::altModifier, true }, Step { 4.0, Mods::altModifier, true },
+                                      Step { 4.0, 0, false }, Step { 3.0, Mods::altModifier, true }, Step { 7.0, Mods::altModifier, false } })
             {
                 juce::RectangleList<int> asked;
                 s.tv.setVisible(true);

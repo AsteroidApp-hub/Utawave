@@ -466,7 +466,8 @@ struct FlowLoopRecording : FlowTest
         app.toolbar().onLoopToggle(true);
         app.seek(0.5);
         app.pressRecord();
-        expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 2 && app.pos() > 0.9; }), "looped twice");
+        // 周回の数は、位置が先頭へ戻るより一瞬早く増える。その瞬間を「3 周目の途中」と間違えないよう、末尾の近くは除く
+        expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 2 && app.pos() > 0.9 && app.pos() < 1.2; }), "looped twice");
         draw(app);
         app.pressStop();
         pump(100);
@@ -725,7 +726,7 @@ struct FlowSlowDisk : FlowTest
         app.toolbar().onLoopToggle(true);
         app.seek(8.0);
         app.pressRecord();
-        expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 1 && app.pos() > 8.3; }), "looped once");
+        expect(waitFor([&] { return app.engine().getLoopWrapCount() >= 1 && app.pos() > 8.3 && app.pos() < 8.55; }), "looped once");
         app.pressStop();
         pump(100);
         for (auto* t : { a, b })
