@@ -5,6 +5,7 @@
 // 部品を一覧へ登録して使う。読み込みの途中で保存・別の曲を開く・複製・削除をしても、設定が抜けないこと。
 
 #include "FlowCommon.h"
+#include "../../Source/UI/ProgressJob.h"
 #include "../../Source/UI/StatusBar.h"
 #include "../../Source/VST/PluginChain.h"
 #include "../../Source/VST/PluginManager.h"
@@ -32,10 +33,11 @@ struct Fakes
     // ここに名前がある間は、音の処理 / 準備 / 設定の取り出しで例外を投げる (音の処理は再生の途中からも変えられる)
     std::atomic<bool> processThrows { false };
     juce::StringArray prepareThrows, saveThrows;
+    std::atomic<int> preparedElsewhere { 0 };   // 画面のスレッド以外で準備された回数 (VST3 の決まりでは 0 のはず)
     std::function<void(const juce::String&)> whileCreating;
     int alive { 0 };
     static Fakes& get() { static Fakes f; return f; }
-    void reset() { broken.clear(); made.clear(); prepareThrows.clear(); saveThrows.clear(); processThrows = false; whileCreating = {}; alive = 0; }
+    void reset() { broken.clear(); made.clear(); prepareThrows.clear(); saveThrows.clear(); processThrows = false; preparedElsewhere = 0; whileCreating = {}; alive = 0; }
 };
 
 struct FakePlugin : juce::AudioPluginInstance
@@ -46,7 +48,12 @@ struct FakePlugin : juce::AudioPluginInstance
     ~FakePlugin() override { --Fakes::get().alive; }
     void fillInPluginDescription(juce::PluginDescription& d) const override { d = desc; }
     const juce::String getName() const override { return desc.name; }
-    void prepareToPlay(double, int) override { if (Fakes::get().prepareThrows.contains(desc.name)) throw std::runtime_error("cannot prepare"); }
+    void prepareToPlay(double, int) override
+    {
+        if (! juce::MessageManager::existsAndIsCurrentThread()) ++Fakes::get().preparedElsewhere;
+        const juce::MessageManagerLock screen;   // 本物の VST3 と同じく、画面のスレッドが空くのを待つ
+        if (Fakes::get().prepareThrows.contains(desc.name)) throw std::runtime_error("cannot prepare");
+    }
     void releaseResources() override {}
     void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
@@ -356,6 +363,23 @@ private:
             answering({ { title, "OK", [&] { expect(text().contains("Loud"), text()); } } }, [&] { render(without, true); pump(200); });
             expectWithinAbsoluteError(without.getSample(0, 12000), 0.125f, 0.001f); expectWithinAbsoluteError(without.getSample(0, 40000), 0.25f, 0.001f); expectEquals(without.getNumSamples(), with.getNumSamples());
             Fakes::get().processThrows = false;
+        }
+
+        beginTest("plugins: an export can be cancelled with plugins in the song, and prepares them on the screen's thread");
+        {
+            App a; open(a); expect(loaded(a)); Fakes::get().preparedElsewhere = 0;
+            for (int i = 0; i < 3; ++i)
+            {
+                juce::AudioBuffer<float> out; bool started = false; auto r = ProgressJob::Result::done;
+                answering({ { "Exporting", "Cancel", [&] { waitFor([&] { return started; }); } } }, [&]
+                {
+                    r = ProgressJob::run("Exporting", [&](ProgressJob& job)
+                    { a.engine().renderOfflineRange(0.0, 600.0, out, [&](double p) { started = true; job.progress(p); }, {}, false, true, [&] { return job.cancelled(); }); return true; });
+                });
+                expect(r == ProgressJob::Result::cancelled);
+                a.pressPlay(); pump(120); expect(a.playing(), "still works"); a.pressStop();
+            }
+            expectEquals(Fakes::get().preparedElsewhere.load(), 0, "prepared on another thread");
         }
 
         beginTest("plugins with bugs: one that throws while it is prepared does not stop the song from opening");

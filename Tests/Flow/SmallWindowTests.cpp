@@ -167,6 +167,17 @@ private:
             const auto r = ProgressJob::run("Work", [&](ProgressJob& job) { while (job.progress(0.1)) juce::Thread::sleep(5); stopped = true; return true; });
             expect(r == Result::cancelled && stopped, "waits until the work has really stopped");
         });
+        answering({ { "Work", "Cancel" } }, [&]
+        {
+            int calls = 0;
+            const auto r = ProgressJob::run("Work", [&](ProgressJob& job)
+            {
+                while (job.progress(0.1)) juce::Thread::sleep(5);
+                for (int i = 0; i < 20; ++i) { juce::MessageManager::callSync([&] { ++calls; }); juce::Thread::sleep(10); }
+                return true;
+            });
+            expect(r == Result::cancelled); expectEquals(calls, 20, "the screen keeps answering the work while it stops");
+        });
     }
 
     // ── 歌詞パッド ──

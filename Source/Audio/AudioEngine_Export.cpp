@@ -138,6 +138,18 @@ void AudioEngine::renderOfflineRange(double startSec, double endSec,
 
 // ── 準備 ─────────────────────────────────────────────────────────────
 
+// プラグインの準備と片付けは画面のスレッドで行う (VST3 の決まり)。書き出しのスレッドで行うと、自分の画面を
+// 動かしている最中のプラグインとぶつかって落ちたり、ロックを持ったまま画面を待って止まったりする。
+// 頼んだ側は、終わるまで画面を動かし続けること (ProgressJob)
+template <typename Fn>
+static void onMessageThread(Fn&& fn)
+{
+    if (juce::MessageManager::getInstanceWithoutCreating() == nullptr
+        || juce::MessageManager::existsAndIsCurrentThread()
+        || ! juce::MessageManager::callSync(fn))
+        fn();
+}
+
 // ブロックの大きさは再生と同じにする。プラグインは準備した時と違う大きさで呼ばれると、中で溜め直して
 // 「報告に無い遅れ」が乗ることがある。下限では丸めない (小さいバッファの機器でずれる)
 AudioEngine::OfflineRender::OfflineRender(AudioEngine& e, double start, int total,
@@ -159,7 +171,7 @@ AudioEngine::OfflineRender::OfflineRender(AudioEngine& e, double start, int tota
         if (fb.track != nullptr)
             folders.push_back({ fb.track, { juce::AudioBuffer<float>(2, blockSize), false } });
 
-    measureDelays(includeClick);
+    onMessageThread([&] { measureDelays(includeClick); });
     prepareReverb(reverb, sr);
 
     // 再生用のワーカーは audio thread 専用なので、書き出しの間だけ自分のものを起こす。
@@ -187,10 +199,13 @@ AudioEngine::OfflineRender::BounceSession::BounceSession(AudioEngine& e, double 
 // プレビューとモニターを再開する (フラグを下ろす) のは、全部戻し終えてから
 AudioEngine::OfflineRender::BounceSession::~BounceSession()
 {
-    const double s = eng.currentSampleRate > 0.0 ? eng.currentSampleRate : sr;
-    const int    b = eng.currentBufferSize > 0   ? eng.currentBufferSize : block;
-    for (auto* c : chains)    c->setOfflineRenderMode(false, s, b);
-    for (auto& r : renderers) r->setOfflineRenderMode(false, s, b);
+    onMessageThread([this]
+    {
+        const double s = eng.currentSampleRate > 0.0 ? eng.currentSampleRate : sr;
+        const int    b = eng.currentBufferSize > 0   ? eng.currentBufferSize : block;
+        for (auto* c : chains)    c->setOfflineRenderMode(false, s, b);
+        for (auto& r : renderers) r->setOfflineRenderMode(false, s, b);
+    });
     eng.offlineRenderActive.store(false);
 }
 
