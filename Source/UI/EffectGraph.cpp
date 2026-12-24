@@ -31,7 +31,7 @@ void drawLevelScale(juce::Graphics& g, const Axis& axis, Area lines, float label
         const float y = axis.toY(lines, (float) db);
         g.setColour(AppColours::rulerLine.withAlpha(alpha));
         g.drawHorizontalLine((int) y, lines.getX(), lines.getRight());
-        g.setColour(AppColours::textDim);
+        g.setColour(muted);
         g.drawText(juce::String(db), (int) labelX, (int) y - 6, (int) labelW, 12, juce::Justification::right);
     }
 }
@@ -40,52 +40,52 @@ void drawVerticalMark(juce::Graphics& g, float x, Area lines, int labelY, const 
 {
     g.setColour(AppColours::rulerLine.withAlpha(alpha));
     g.drawVerticalLine((int) x, lines.getY(), lines.getBottom());
-    g.setColour(AppColours::textDim);
+    g.setColour(muted);
     g.drawText(label, (int) x - 16, labelY, 32, 13, juce::Justification::centred);
 }
 
 Area plotArea(Area graph)
 {
-    return graph.reduced(8.0f).withTrimmedLeft(26.0f).withTrimmedRight(32.0f).withTrimmedBottom(14.0f);
+    return graph.reduced(8.0f).withTrimmedLeft(26.0f).withTrimmedRight(54.0f).withTrimmedBottom(14.0f);
 }
 
 Area sideBar(Area graph, float width)
 {
-    return { graph.getRight() - width - 4.0f, graph.getY() + 6.0f, width, juce::jmax(1.0f, graph.getHeight() - 24.0f) };
+    return { graph.getRight() - 24.0f - width * 0.5f, graph.getY() + 28.0f, width, juce::jmax(1.0f, graph.getHeight() - 56.0f) };
 }
 
-void drawBarLabel(juce::Graphics& g, Area bar, const juce::String& label)
+static void drawSegments(juce::Graphics& g, Area bar, float fraction, juce::Colour colour,
+                         const juce::String& label, float db, bool fromTop)
 {
-    g.setColour(AppColours::textDim);
-    g.setFont(10.0f);
-    g.drawText(label, bar.getX() - 6, bar.getBottom() + 2, bar.getWidth() + 12, 12, juce::Justification::centred);
+    const int segments = juce::jmax(1, (int) (bar.getHeight() / 5));
+    const float step = bar.getHeight() / (float) segments;
+    for (int i = 0; i < segments; ++i)
+    {
+        const int level = fromTop ? i : segments - 1 - i;
+        g.setColour((float) level < fraction * (float) segments ? colour : juce::Colour(0xff292b31));
+        g.fillRect(bar.getCentreX() - 7, bar.getY() + (float) i * step, 14.0f, 3.0f);
+    }
+    g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+    g.setColour(muted);
+    g.drawText(label, Area(40, 16).withCentre({ bar.getCentreX(), bar.getY() - 13 }), juce::Justification::centred);
+    g.setColour(colour);
+    g.drawText(db <= -99.9f ? juce::String("--") : juce::String(std::abs(db) < 0.05f ? 0.0f : db, 1),
+               Area(40, 16).withCentre({ bar.getCentreX(), bar.getBottom() + 12 }), juce::Justification::centred);
 }
 
 void drawLevelBar(juce::Graphics& g, Area bar, float db, const Axis& axis, juce::Colour colour, const juce::String& label)
 {
-    g.setColour(AppColours::meterBg);
-    g.fillRoundedRectangle(bar, 2.0f);
-    const float frac = axis.norm(db);
-    if (frac > 0.001f)
-    {
-        g.setGradientFill({ colour, bar.getX(), bar.getBottom(), colour.brighter(0.4f), bar.getX(), bar.getY(), false });
-        g.fillRoundedRectangle(bar.withTop(bar.getBottom() - bar.getHeight() * frac), 2.0f);
-    }
-    drawBarLabel(g, bar, label);
+    drawSegments(g, bar, axis.norm(db), colour, label, db, false);
 }
 
 void drawReductionBar(juce::Graphics& g, Area bar, float reductionDb, float fullScaleDb)
 {
-    g.setColour(AppColours::meterBg);
-    g.fillRoundedRectangle(bar, 2.0f);
     const float frac = juce::jlimit(0.0f, 1.0f, reductionDb / juce::jmax(1.0f, fullScaleDb));
-    if (frac <= 0.001f) return;
-    g.setColour(frac > 0.8f ? AppColours::meterRed : frac > 0.4f ? AppColours::meterYellow : AppColours::accent);
-    g.fillRoundedRectangle(bar.withHeight(bar.getHeight() * frac), 2.0f);
+    drawSegments(g, bar, frac, frac > 0.8f ? AppColours::meterRed : ember, "GR", -reductionDb, true);
 }
 
 MeterColumn::MeterColumn(Area graph, float width, float scaleWidth, float barWidth, int numBars)
-    : area(graph.withWidth(width).reduced(8.0f).withTrimmedBottom(14)), scaleW(scaleWidth), barW(barWidth),
+    : area(graph.withLeft(graph.getRight() - width).reduced(19.0f, 28.0f)), scaleW(scaleWidth), barW(barWidth),
       gap((area.getWidth() - scaleWidth - barWidth * (float) numBars) / (float) (numBars - 1))
 {
 }
@@ -97,7 +97,7 @@ Area MeterColumn::bar(int index) const
 
 void MeterColumn::drawScale(juce::Graphics& g, const Axis& axis, int step, float alpha) const
 {
-    drawLevelScale(g, axis, area.withTrimmedLeft(scaleW - 2.0f), area.getX() - 2.0f, scaleW, (int) axis.min, (int) axis.max, step, alpha);
+    drawLevelScale(g, axis, area.withTrimmedLeft(scaleW - 2.0f), area.getX() - 6.0f, scaleW, (int) axis.min, (int) axis.max, step, alpha);
 }
 
 FilledLine::FilledLine(Area a) : area(a)
@@ -127,6 +127,13 @@ void FilledLine::stroke(juce::Graphics& g, juce::Colour colour, float thickness)
 
 void TransferCurve::drawGrid(juce::Graphics& g, int from, int step) const
 {
+    g.setFont(11.0f);
+    for (int db = from; db <= 0; db += step)
+    {
+        g.setColour(muted);
+        g.drawText(juce::String(db), Area(30, 14).withCentre({ axis.toX(area, (float) db), area.getBottom() + 13 }), juce::Justification::centred);
+        g.drawText(juce::String(db), Area(26, 14).withCentre({ area.getX() - 18, axis.toY(area, (float) db) }), juce::Justification::centredRight);
+    }
     g.setColour(AppColours::rulerLine.withAlpha(0.25f));
     for (int db = from; db <= 0; db += step)
     {

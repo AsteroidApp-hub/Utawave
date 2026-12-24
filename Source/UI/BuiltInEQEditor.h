@@ -6,7 +6,7 @@
 #include <array>
 #include <vector>
 #include "EffectGraph.h"
-#include "UtawaveLookAndFeel.h"
+#include "EffectEditor.h"
 #include "SpectrumScope.h"
 #include "../Audio/builtin/BuiltInEQ.h"
 
@@ -14,17 +14,17 @@
     内蔵 EQ の専用エディタ (モダン UI)。
     背面にリアルタイムのスペクトラムアナライザー、その上に周波数特性カーブを描き、
     各バンドを**カーブ上のノードをドラッグ**して操作する (横=周波数 / 縦=ゲイン)。
-    上部にプリセットコンボ。ノブは出さない。
+    下段で帯域を選び、同じパラメータをノブでも調整する。
 */
-class BuiltInEQEditor : public juce::AudioProcessorEditor,
-                        private juce::Timer
+class BuiltInEQEditor : public EffectEditor
 {
 public:
     explicit BuiltInEQEditor(BuiltInEQ& eq);
     ~BuiltInEQEditor() override;
 
-    void paint(juce::Graphics&) override;
-    void resized() override;
+    void paintGraph(juce::Graphics&, EffectGraph::Area) override;
+    void layoutOverlay(juce::Rectangle<int>) override;
+    int bandSelectorWidth() const override { return 244; }
 
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
@@ -33,13 +33,15 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    void timerCallback() override;
+    void onTick() override;
+    void selectBand(int);
+    void refreshControls() override;
 
     float gainToY(double db) const;
     double yToGain(float y) const;
 
     // gainParam<0 = ゲイン無し(HPF) / qParam<0 = Q 無し(HPF/シェルフ)
-    struct Node { int freqParam; int gainParam; int qParam; juce::Colour colour; };
+    struct Node { int freqParam; int gainParam; int qParam; };
     juce::Point<float> nodePos(const Node&) const;
     int  hitTestNode(juce::Point<float> p) const;   // -1 = なし
     juce::String describe(const Node&) const;       // 動かしている間に出す数字
@@ -49,13 +51,13 @@ private:
     void valuesChanged();                           // 点を動かした後: プリセットの選択を外して描き直す
 
     BuiltInEQ& eq;
-    UtawaveLookAndFeel laf;
-
-    juce::ComboBox presetBox;
+    std::array<juce::TextButton, 6> bands;
+    std::array<float, BuiltInEQ::NumParams> lastValues {};
+    int selectedBand { -1 };
     juce::TextButton resetBtn;       // 全バンドをフラットへ
     juce::TextButton spectrumBtn;    // アナライザー表示 ON/OFF (トグル)
     bool spectrumOn { true };
-    juce::Rectangle<int> graph;     // アナライザー/カーブ描画域
+    juce::Rectangle<int> plot;     // アナライザー/カーブ描画域
     std::vector<Node> nodes;
     int dragNode { -1 };
     bool dragMoved { false };        // 押してから 3px 以上動いたか (クリックの手ぶれでは値を動かさない)

@@ -270,7 +270,7 @@ public:
         juce::Component& comp = *ed;
         const float before = eq.getP(BuiltInEQ::MidHz);
         // MidHz のノード中心 (ゲイン 0 dB = グラフの縦中央) から 5px ずらして掴む
-        const juce::Rectangle<int> graph = ed->getLocalBounds().withTrimmedTop(34).reduced(12);
+        const juce::Rectangle<int> graph = ed->getLocalBounds().withTrimmedTop(62).withTrimmedBottom(136).reduced(18 + 16, 12);
         const float cx = (float) (graph.getX() + std::log(before / 20.0) / std::log(1000.0) * graph.getWidth());
         const juce::Point<float> down { cx + 5.0f, (float) graph.getCentreY() + 5.0f };
         auto ev = [&](juce::Point<float> p)

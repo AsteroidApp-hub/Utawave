@@ -7,13 +7,13 @@
 
 using namespace EffectGraph;
 
-// マキシマイザーの画面: 左に IN / GR / OUT のメーター、右に入力と出力の音量が流れるグラフ。
-// 出力 (水色) が、上限のオレンジの線を越えない様子が見える。線は上下に動かせる。
+// マキシマイザーの画面: 右に IN / GR / OUT のメーター、左に入力と出力の音量が流れるグラフ。
+// 出力 (ミント色) が、上限のオレンジの線を越えない様子が見える。線は上下に動かせる。
 class BuiltInMaximizerEditor : public EffectEditor
 {
 public:
     explicit BuiltInMaximizerEditor(BuiltInMaximizer& m)
-        : EffectEditor(m, { BuiltInMaximizer::DriveDb, BuiltInMaximizer::CeilingDb }, 224, 600), maxr(m)
+        : EffectEditor(m, { BuiltInMaximizer::DriveDb, BuiltInMaximizer::CeilingDb }, "Maximizer"), maxr(m)
     {
         inHist.fill(kLevels.min);
         outHist.fill(kLevels.min);
@@ -21,7 +21,7 @@ public:
 
 private:
     static constexpr int   kHistN   = 200;      // グラフの点の数 (30Hz で約 6.6 秒分)
-    static constexpr float kMetersW = 132.0f;
+    static constexpr float kMetersW = 156.0f;
     static constexpr Axis  kLevels { -48.0f, 6.0f };   // メーターとグラフで共通
     using History = std::array<float, (size_t) kHistN>;
 
@@ -31,7 +31,7 @@ private:
     Needle in, out;
     float  loudGlow { 0.0f };    // 押さえた量に合わせて光る
 
-    Area scopeArea() const { return graphArea().withTrimmedLeft(kMetersW).reduced(8.0f); }
+    Area scopeArea() const { return graphArea().withTrimmedRight(kMetersW).reduced(8.0f); }
 
     void onTick() override
     {
@@ -60,19 +60,18 @@ private:
 
     void paintGraph(juce::Graphics& g, Area area) override
     {
-        const MeterColumn meters(area, kMetersW, 24.0f, 22.0f, 3);
+        const MeterColumn meters(area, kMetersW, 20.0f, 14.0f, 3);
         meters.drawScale(g, kLevels, 6, 0.22f);
-        drawLevelBar(g, meters.bar(0), in.value, kLevels, AppColours::fxBlue, "IN");
+        drawLevelBar(g, meters.bar(0), in.value, kLevels, mint, "IN");
         drawReductionBar(g, meters.bar(1), reductionDb(), BuiltInMaximizer::kFullScaleGrDb);
-        drawBarLabel(g, meters.bar(1), "GR");
-        drawLevelBar(g, meters.bar(2), out.value, kLevels, AppColours::fxCyan, "OUT");
+        drawLevelBar(g, meters.bar(2), out.value, kLevels, mint, "OUT");
 
         const auto c = scopeArea();
         g.setColour(AppColours::rulerLine.withAlpha(0.20f));
         for (int db = -42; db <= 6; db += 12)
             g.drawHorizontalLine((int) kLevels.toY(c, (float) db), c.getX(), c.getRight());
-        drawHistory(g, c, inHist,  AppColours::fxBlue, 0.20f, false);
-        drawHistory(g, c, outHist, AppColours::fxCyan, 0.45f, true);
+        drawHistory(g, c, inHist,  muted, 0.20f, false);
+        drawHistory(g, c, outHist, mint, 0.45f, true);
 
         drawCeiling(g, c);
         drawReductionText(g, c);
@@ -83,9 +82,9 @@ private:
     {
         const float ceiling = maxr.getP(BuiltInMaximizer::CeilingDb);
         const float y = kLevels.toY(c, ceiling);
-        g.setColour(AppColours::accent.withAlpha(0.10f));
+        g.setColour(ember.withAlpha(0.10f));
         g.fillRect(c.withBottom(y));
-        g.setColour(AppColours::accent);
+        g.setColour(ember);
         g.drawLine(c.getX(), y, c.getRight(), y, isDragging() ? 2.4f : 1.6f);
         g.fillRoundedRectangle(c.getRight() - 30.0f, y - 7.0f, 28.0f, 14.0f, 3.0f);
         g.setColour(juce::Colours::black);
@@ -98,13 +97,13 @@ private:
         if (loudGlow > 0.02f)
         {
             const Area badge(c.getX() + 8.0f, c.getBottom() - 26.0f, 58.0f, 18.0f);
-            g.setColour(AppColours::accent.withAlpha(0.25f + 0.55f * loudGlow));
+            g.setColour(ember.withAlpha(0.25f + 0.55f * loudGlow));
             g.fillRoundedRectangle(badge.expanded(2.0f * loudGlow), 4.0f);
             g.setColour(juce::Colours::white.withAlpha(0.6f + 0.4f * loudGlow));
             g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
             g.drawText("LOUD", badge, juce::Justification::centred);
         }
-        g.setColour(AppColours::textDim);
+        g.setColour(muted);
         g.setFont(10.0f);
         g.drawText(tr(u8"押さえ込み") + " " + juce::String(reductionDb(), 1) + " dB",
                    (int) (c.getX() + 8), (int) (c.getY() + 4), 180, 14, juce::Justification::left);

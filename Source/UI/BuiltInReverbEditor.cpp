@@ -12,7 +12,7 @@ class BuiltInReverbEditor : public EffectEditor
 {
 public:
     explicit BuiltInReverbEditor(BuiltInReverb& r)
-        : EffectEditor(r, { BuiltInReverb::MixPct, BuiltInReverb::Size, BuiltInReverb::Damping, BuiltInReverb::Width }, 220, 560),
+        : EffectEditor(r, { BuiltInReverb::MixPct, BuiltInReverb::Size, BuiltInReverb::Damping, BuiltInReverb::Width }, "Reverb"),
           rev(r) {}
 
 private:
@@ -51,16 +51,16 @@ private:
             return line;
         };
         auto main = decay(seconds);
-        main.fill(g, AppColours::fxBlue, 0.55f, 0.08f);
-        decay(seconds * (1.0f - damping * 0.7f)).stroke(g, juce::Colours::white.withAlpha(0.30f), 1.2f);
-        main.stroke(g, AppColours::fxCyan, 2.0f);
+        main.fill(g, ember, 0.4f, 0.025f);
+        decay(seconds * (1.0f - damping * 0.7f)).stroke(g, mint.withAlpha(0.8f), 1.2f);
+        main.stroke(g, ember, 2.0f);
 
-        g.setColour(AppColours::textDim);
+        g.setColour(muted);
         g.setFont(11.0f);
         g.drawText(tr(u8"残響") + " " + juce::String(seconds, 1) + "s",
                    (int) p.getRight() - 84, (int) p.getY() + 4, 80, 14, juce::Justification::right);
 
-        drawLevelBar(g, sideBar(area, 20.0f), out.value, kLevels, AppColours::fxCyan, "OUT");
+        drawLevelBar(g, sideBar(area, 20.0f), out.value, kLevels, mint, "OUT");
     }
 };
 

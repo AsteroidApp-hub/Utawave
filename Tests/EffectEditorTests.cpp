@@ -63,13 +63,11 @@ private:
         }
         juce::Button* button(const juce::String& text) { for (auto* b : parts<juce::Button>()) if (b->getButtonText() == text) return b; return nullptr; }
         juce::ComboBox* presets() { const auto v = parts<juce::ComboBox>(); return v.empty() ? nullptr : v[0]; }
-        // つまみの下の文字から、どの値のつまみかを調べる
+        // 翻訳や配置に依存せず、表示中のパラメーターを特定する。
         juce::Slider* knob(int param)
         {
-            const auto name = tr((*fx).getParamInfo(param).label);
             for (auto* s : parts<juce::Slider>())
-                for (auto* l : parts<juce::Label>())
-                    if (l->getText() == name && std::abs(l->getBounds().getCentreX() - s->getBounds().getCentreX()) < 12 && l->getY() >= s->getBottom() - 4) return s;
+                if (s->getComponentID() == fx->getParamInfo(param).id) return s;
             return nullptr;
         }
         std::vector<float> values() const { std::vector<float> v; for (int i = 0; i < fx->getParamCount(); ++i) v.push_back(fx->getP(i)); return v; }
@@ -107,6 +105,16 @@ private:
     {
         Open o(id); auto& fx = *o;
         const auto knobs = o.parts<juce::Slider>();
+        expectEquals(o.editor->getWidth(), 660);
+        expectEquals(o.editor->getHeight(), 400);
+        for (auto* k : knobs)
+        {
+            bool labelled = false;
+            for (auto* l : o.parts<juce::Label>())
+                if (l->getBounds().getCentreX() == k->getBounds().getCentreX()
+                    && l->getBottom() == k->getY() && l->getText().isNotEmpty()) labelled = true;
+            expect(labelled, "label above the knob");
+        }
         int found = 0;
         for (int p = 0; p < fx.getParamCount(); ++p)
         {
@@ -226,6 +234,12 @@ private:
         const auto quiet = o.picture();
         play(fx, 0.7f); tick(100); play(fx, 0.7f); tick(60);
         const auto loud = o.picture();
+        if (const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_EFFECT_SNAPSHOTS", {}); dir.isNotEmpty())
+        {
+            juce::FileOutputStream stream(juce::File(dir).getChildFile(id + ".png"));
+            expect(stream.openedOk() && stream.setPosition(0) && stream.truncate().wasOk()
+                   && juce::PNGImageFormat().writeImageToStream(loud, stream));
+        }
         expect(quiet.getBounds() == loud.getBounds() && quiet.getWidth() == o.editor->getWidth());
         int different = 0;
         for (int y = 0; y < quiet.getHeight(); y += 2)
@@ -257,8 +271,7 @@ private:
             {
                 Open o(id); auto& fx = *o;
                 // タイマーを待たずに自分で進める (進んだ回数で絵が変わるため)
-                auto* clock = dynamic_cast<EffectEditor*>(o.editor.get()) != nullptr ? (juce::Timer*) dynamic_cast<EffectEditor*>(o.editor.get())
-                                                                                          : (juce::Timer*) dynamic_cast<BuiltInEQEditor*>(o.editor.get());
+                auto* clock = (juce::Timer*) dynamic_cast<EffectEditor*>(o.editor.get());
                 const auto step = [&](int n) { for (int k = 0; k < n; ++k) clock->timerCallback(); };
                 fx.applyPreset(i);
                 step(1); note(o, "preset " + juce::String(i));
@@ -297,7 +310,20 @@ private:
         const Band bands[] { { BuiltInEQ::HpfHz, -1, -1 }, { BuiltInEQ::LowHz, BuiltInEQ::LowDb, BuiltInEQ::LowQ }, { BuiltInEQ::LoMidHz, BuiltInEQ::LoMidDb, BuiltInEQ::LoMidQ },
                              { BuiltInEQ::MidHz, BuiltInEQ::MidDb, BuiltInEQ::MidQ }, { BuiltInEQ::HiMidHz, BuiltInEQ::HiMidDb, BuiltInEQ::HiMidQ }, { BuiltInEQ::AirHz, BuiltInEQ::AirDb, -1 } };
         Open o("utawave.eq"); auto& fx = *o;
-        const juce::Rectangle<float> graph(12.0f, 46.0f, 696.0f, 362.0f);   // 上の段 34 + 余白 12
+        beginTest("EQ: band selectors expose only the corresponding knobs");
+        for (const auto& band : bands)
+        {
+            auto* button = o.button(tr(fx.getParamInfo(band.db < 0 ? band.hz : band.db).label));
+            expect(button != nullptr);
+            if (! button) continue;
+            const auto before = o.values();
+            button->onClick();
+            expect(button->getToggleState() && o.values() == before);
+            expectEquals((int) o.parts<juce::Slider>().size(), 1 + (band.db >= 0) + (band.q >= 0));
+            for (int param : { band.hz, band.db, band.q })
+                if (param >= 0) expect(o.knob(param) != nullptr);
+        }
+        const auto graph = panel(o).reduced(16.0f, 12.0f);
         const auto where = [&](const Band& b)
         {
             return juce::Point<float>(graph.getX() + graph.getWidth() * std::log(fx.getP(b.hz) / 20.0f) / std::log(1000.0f),
@@ -311,13 +337,16 @@ private:
             flat();
             const auto others = o.values();
             const auto at = where(b);
-            o.drag(at + juce::Point<float>(4.0f, 3.0f), at + juce::Point<float>(4.0f + 58.0f, 3.0f - 60.0f));
-            expectNear(fx.getP(b.hz) / others[(size_t) b.hz], std::pow(1000.0f, 58.0f / 696.0f), 0.01f, "frequency");
-            if (b.db >= 0) expectNear(fx.getP(b.db), 60.0f * 36.0f / 362.0f, 0.05f, "gain");
+            o.drag(at + juce::Point<float>(4.0f, 3.0f), at + juce::Point<float>(4.0f + 58.0f, 3.0f - 40.0f));
+            expectNear(fx.getP(b.hz) / others[(size_t) b.hz], std::pow(1000.0f, 58.0f / graph.getWidth()), 0.01f, "frequency");
+            if (b.db >= 0) expectNear(fx.getP(b.db), 40.0f * 36.0f / graph.getHeight(), 0.05f, "gain");
             for (int p = 0; p < fx.getParamCount(); ++p) expect(p == b.hz || p == b.db || fx.getP(p) == others[(size_t) p], "the other points stay");
             if (b.db >= 0)
             {
-                const auto now = where(b);
+                auto now = where(b);
+                o.drag(now, { now.x, graph.getY() - 50.0f });
+                expectEquals(fx.getP(b.db), 12.0f, "upper limit");
+                now = where(b);
                 o.drag(now, { now.x, graph.getBottom() + 50.0f }); expectEquals(fx.getP(b.db), -12.0f, "stops at the limit");
             }
         }
@@ -359,7 +388,7 @@ private:
         spectrum->setToggleState(false, juce::sendNotificationSync); spectrum->onClick(); tick(60);
         const auto off = o.picture(); play(fx, 0.7f); tick(80); const auto still = o.picture();
         int a = 0, b = 0;
-        for (int y = 50; y < 400; y += 3) for (int x = 14; x < 700; x += 3) { a += on.getPixelAt(x, y) != off.getPixelAt(x, y); b += off.getPixelAt(x, y) != still.getPixelAt(x, y); }
+        for (int y = (int) graph.getY(); y < (int) graph.getBottom(); y += 3) for (int x = (int) graph.getX(); x < (int) graph.getRight(); x += 3) { a += on.getPixelAt(x, y) != off.getPixelAt(x, y); b += off.getPixelAt(x, y) != still.getPixelAt(x, y); }
         expect(a > 100 && b == 0, "gone, and stays gone: " + juce::String(a) + " " + juce::String(b));
     }
 
@@ -372,10 +401,14 @@ private:
         for (int p = 0; p < (*o).getParamCount(); ++p) if ((*o).getP(p) != before[(size_t) p]) moved.insert(p);
         return moved;
     }
-    juce::Rectangle<float> graphOf(Open& o, float left)   // 目盛りやメーターを除いた線の部分
+    static juce::Rectangle<float> panel(Open& o)
     {
-        const auto area = o.editor->getLocalBounds().reduced(12).withTrimmedTop(32).withTrimmedBottom(80 + 6);
-        return area.toFloat().withTrimmedLeft(left).reduced(8.0f);
+        return o.editor->getLocalBounds().reduced(18, 0).withTrimmedTop(62).withTrimmedBottom(136).toFloat();
+    }
+
+    static juce::Rectangle<float> graphOf(Open& o, float meters)
+    {
+        return panel(o).withTrimmedRight(meters).reduced(14.0f).withTrimmedLeft(22.0f).withTrimmedBottom(12.0f);
     }
 
     void testCompressorAndGate()
@@ -419,7 +452,7 @@ private:
         beginTest("de-esser: the frequency goes where the mouse goes");
         {
             Open o("utawave.deesser"); auto& fx = *o;
-            const auto p = o.editor->getLocalBounds().reduced(12).withTrimmedTop(32).withTrimmedBottom(86).toFloat().reduced(8.0f).withTrimmedLeft(26.0f).withTrimmedRight(32.0f).withTrimmedBottom(14.0f);
+            const auto p = EffectGraph::plotArea(panel(o));
             const auto x = [&](float hz) { return p.getX() + std::log(hz / 20.0f) / std::log(1000.0f) * p.getWidth(); };
             expect(grab(o, { x(4000.0f), p.getCentreY() }, { x(9000.0f) - x(4000.0f), 20.0f }) == std::set<int> { BuiltInDeEsser::FreqHz });
             expectNear(fx.getP(BuiltInDeEsser::FreqHz), 9000.0f, 60.0f, "frequency");
@@ -428,7 +461,7 @@ private:
         beginTest("maximizer: the ceiling goes where the mouse goes");
         {
             Open o("utawave.maximizer"); auto& fx = *o;
-            const auto c = o.editor->getLocalBounds().reduced(12).withTrimmedBottom(86).toFloat().withTrimmedLeft(132.0f).reduced(8.0f);
+            const auto c = panel(o).withTrimmedRight(156.0f).reduced(8.0f);
             const auto y = [&](float db) { return c.getBottom() - (db + 48.0f) / 54.0f * c.getHeight(); };
             expect(grab(o, { c.getCentreX(), y(-1.0f) }, { 0.0f, y(-6.0f) - y(-1.0f) }) == std::set<int> { BuiltInMaximizer::CeilingDb });
             expectNear(fx.getP(BuiltInMaximizer::CeilingDb), -6.0f, 0.3f, "ceiling");

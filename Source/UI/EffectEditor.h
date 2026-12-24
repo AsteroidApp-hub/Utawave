@@ -8,6 +8,15 @@
 #include "UtawaveLookAndFeel.h"
 #include "../Audio/builtin/BuiltInEffect.h"
 
+class EmberLookAndFeel final : public UtawaveLookAndFeel
+{
+public:
+    EmberLookAndFeel();
+    void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
+};
+
 /**
     内蔵エフェクトの画面の土台。上にプリセットの選択、中央にグラフ、下につまみの列を置く。
     エフェクトごとの画面は、paintGraph() でグラフを描き、グラフの上で掴める所を handles() か dragArea() で伝える。
@@ -17,7 +26,7 @@ class EffectEditor : public juce::AudioProcessorEditor,
                      private juce::Timer
 {
 public:
-    EffectEditor(BuiltInEffect& fx, std::vector<int> knobParams, int graphHeight, int minWidth);
+    EffectEditor(BuiltInEffect& fx, std::vector<int> knobParams, const juce::String& title, int extraControlsWidth = 0);
     ~EffectEditor() override;
 
     void paint(juce::Graphics&) override;
@@ -35,6 +44,10 @@ public:
 protected:
     using Area = EffectGraph::Area;
 
+    void setKnobs(const std::vector<int>&);
+    void applyPreset(int index);
+    void clearPreset() { presetBox.setSelectedId(0, juce::dontSendNotification); }
+    virtual int bandSelectorWidth() const { return 0; }
     virtual void paintGraph(juce::Graphics&, Area graphArea) = 0;
     virtual void onTick() {}                                // 30Hz。メーターや履歴を進める
     virtual void refreshControls() {}                       // ボタンなどを今の値に合わせる
@@ -63,12 +76,13 @@ private:
     juce::Point<float> grabOffset;   // 掴んだ所と丸の中心の差 (クリックしただけで値を動かさない)
     bool dragMoved { false };        // 押してから 3px 以上動いたか (手ぶれでは動かさない)
 
-    UtawaveLookAndFeel laf;
+    EmberLookAndFeel laf;
     juce::ComboBox presetBox;
-    juce::Label    presetLabel;
+    const juce::String title;
+    const int extraControlsWidth;
     struct Knob { int param; juce::Slider slider; juce::Label label; };
     std::vector<std::unique_ptr<Knob>> knobs;
-    int   graphH;
+
     EffectGraph::Needle reduction { 0.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EffectEditor)

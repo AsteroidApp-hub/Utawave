@@ -13,6 +13,11 @@
 */
 namespace EffectGraph
 {
+    inline const juce::Colour ember { 0xffff994e };
+    inline const juce::Colour mint  { 0xff6ae1ce };
+    inline const juce::Colour muted { 0xffabb0bb };
+    inline const juce::Colour screen { 0xff101115 };
+
     using Area = juce::Rectangle<float>;
 
     // ── 目盛り: 値 ⇔ 画面の位置。範囲の外は端に寄せる ──
@@ -53,13 +58,12 @@ namespace EffectGraph
         float value { -100.0f };
         void follow(float target, float fall = 0.25f) { value = target > value ? target : value + (target - value) * fall; }
     };
-    // 音量 (下から上へ)。label はバーの下に出す
+    // 音量 (下から上へ)。label はバーの上に出す
     void drawLevelBar(juce::Graphics&, Area bar, float db, const Axis&, juce::Colour, const juce::String& label);
-    // 押さえた量 (上から下へ・深いほど黄 → 赤)
+    // 押さえた量 (上から下へ・深いと赤)
     void drawReductionBar(juce::Graphics&, Area bar, float reductionDb, float fullScaleDb);
-    void drawBarLabel(juce::Graphics&, Area bar, const juce::String& label);
 
-    // グラフの左の、目盛りとバーが並ぶ欄
+    // グラフの右の、目盛りとバーが並ぶ欄
     struct MeterColumn
     {
         MeterColumn(Area graph, float width, float scaleWidth, float barWidth, int numBars);
@@ -102,8 +106,8 @@ namespace EffectGraph
                 const float x = area.getX() + (float) px;
                 curve.add(x, axis.toY(area, outputOf(axis.fromX(area, x))));
             }
-            curve.fill(g, AppColours::fxBlue, 0.55f, 0.10f);
-            curve.stroke(g, AppColours::fxCyan, 2.0f);
+            curve.fill(g, ember, 0.36f, 0.02f);
+            curve.stroke(g, ember, 2.0f);
         }
     };
 

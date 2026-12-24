@@ -12,15 +12,20 @@ class BuiltInDelayEditor : public EffectEditor
 {
 public:
     explicit BuiltInDelayEditor(BuiltInDelay& d)
-        : EffectEditor(d, { BuiltInDelay::TimeMs, BuiltInDelay::Feedback, BuiltInDelay::Tone, BuiltInDelay::Mix }, 224, 620),
+        : EffectEditor(d, { BuiltInDelay::TimeMs, BuiltInDelay::Feedback, BuiltInDelay::Tone, BuiltInDelay::Mix }, "Delay", 190),
           dly(d)
     {
+        knobForParam(BuiltInDelay::TimeMs)->textFromValueFunction = [this](double manual)
+        {
+            return isOn(BuiltInDelay::Sync) ? juce::String(dly.getDelaySeconds() * 1000.0f, 1)
+                                            : juce::String(manual, 1);
+        };
         addToggle(syncBtn, "SYNC",      BuiltInDelay::Sync);
         addToggle(pingBtn, "PING-PONG", BuiltInDelay::PingPong);
         for (int i = 0; i < BuiltInDelay::numDivisions(); ++i)
         {
             auto* b = divBtns.add(new juce::TextButton());
-            styleToggle(*b, BuiltInDelay::divisionLabel(i), AppColours::fxCyan, AppColours::textDim, juce::Colours::black);
+            styleToggle(*b, BuiltInDelay::divisionLabel(i), ember, muted, juce::Colours::black);
             b->onClick = [this, i] { setValue(BuiltInDelay::Division, (float) i); refreshControls(); };
             addAndMakeVisible(b);
         }
@@ -30,7 +35,7 @@ public:
 
 private:
     static constexpr float kMeterW   = 44.0f;
-    static constexpr float kButtonsH = 56.0f;
+    static constexpr float kButtonsH = 40.0f;
     static constexpr Axis  kLevels { -48.0f, 6.0f };
 
     BuiltInDelay& dly;
@@ -46,7 +51,10 @@ private:
         const bool sync = isOn(BuiltInDelay::Sync);
         syncBtn.setToggleState(sync, juce::dontSendNotification);
         pingBtn.setToggleState(isOn(BuiltInDelay::PingPong), juce::dontSendNotification);
-        if (auto* k = knobForParam(BuiltInDelay::TimeMs)) k->setEnabled(! sync);
+        auto* time = knobForParam(BuiltInDelay::TimeMs);
+        const bool modeChanged = time->isEnabled() == sync;
+        time->setEnabled(! sync);
+        if (modeChanged || sync) time->updateText();
         for (int i = 0; i < divBtns.size(); ++i)
         {
             divBtns[i]->setVisible(sync);
@@ -59,22 +67,22 @@ private:
     void layoutOverlay(juce::Rectangle<int> g) override
     {
         const int x = g.getX() + 8, y = g.getY() + 6;
-        syncBtn.setBounds(x, y, 60, 20);
-        pingBtn.setBounds(x + 66, y, 96, 20);
-        for (int i = 0; i < divBtns.size(); ++i) divBtns[i]->setBounds(x + i * 47, y + 26, 44, 20);
+        syncBtn.setBounds(g.getRight() - 180, 16, 70, 30);
+        pingBtn.setBounds(g.getRight() - 104, 16, 104, 30);
+        for (int i = 0; i < divBtns.size(); ++i) divBtns[i]->setBounds(x + i * 53, y + 3, 49, 25);
     }
 
     void paintGraph(juce::Graphics& g, Area area) override
     {
         const juce::String note = isOn(BuiltInDelay::Sync) ? juce::String(BuiltInDelay::divisionLabel(division())) + "  ·  " : juce::String();
-        g.setColour(AppColours::fxCyan);
-        g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+        g.setColour(ember);
+        g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
         g.drawText(note + juce::String(dly.getDelaySeconds() * 1000.0, 0) + " ms",
                    (int) (area.getRight() - kMeterW - 190), (int) (area.getY() + 8), 184, 18, juce::Justification::right);
 
         const auto meter  = area.removeFromRight(kMeterW);
         const auto echoes = area.withTrimmedTop(kButtonsH).reduced(8.0f, 6.0f);
-        drawLevelBar(g, { meter.getCentreX() - 11.0f, echoes.getY(), 22.0f, echoes.getHeight() }, out.value, kLevels, AppColours::fxCyan, "OUT");
+        drawLevelBar(g, { meter.getCentreX() - 11.0f, echoes.getY(), 22.0f, echoes.getHeight() - 20.0f }, out.value, kLevels, mint, "OUT");
         drawEchoes(g, echoes);
     }
 
@@ -103,14 +111,22 @@ private:
             if (amp < 0.012f || x > r.getRight()) break;
 
             const float h = juce::jlimit(2.0f, half, amp * half * 2.2f);
-            const float glow = juce::jlimit(0.15f, 1.0f, amp * 2.0f);
+            const float glow = juce::jlimit(0.6f, 1.0f, amp * 4.0f);
             const auto drawEcho = [&](float top, float bottom, float tip)
             {
-                g.setColour(AppColours::fxCyan.withAlpha(0.18f * glow));
+                const auto colour = tip < cy ? ember : mint;
+                for (int j = 1; j <= 12; ++j)
+                {
+                    const float offset = (float) j * 2.5f;
+                    const float tail = std::exp(-offset / 10.0f);
+                    g.setColour(colour.withAlpha(glow * (0.4f + 0.5f * tail)));
+                    g.drawVerticalLine((int) (x + offset), cy + (top - cy) * tail, cy + (bottom - cy) * tail);
+                }
+                g.setColour(colour.withAlpha(0.18f * glow));
                 g.fillRect(x - 3.0f, top, 6.0f, bottom - top);
-                g.setColour(AppColours::fxCyan.withAlpha(0.9f * glow));
+                g.setColour(colour.withAlpha(0.9f * glow));
                 g.fillRect(x - 1.3f, top, 2.6f, bottom - top);
-                g.setColour(AppColours::fxCyan.withAlpha(glow));
+                g.setColour(colour.withAlpha(glow));
                 g.fillEllipse(x - 3.0f, tip - 3.0f, 6.0f, 6.0f);
             };
             const bool left = k % 2 == 1;   // ピンポンは左 (上) から交互。ふつうは両方

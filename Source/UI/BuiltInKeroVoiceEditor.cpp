@@ -4,14 +4,16 @@
 #include "EffectEditor.h"
 #include "../Audio/builtin/BuiltInKeroVoice.h"
 
-// ケロケロボイスの画面: 音程の流れるグラフ (灰 = 歌った音程、水色 = そろえた後)。右に今の音名。
+using namespace EffectGraph;
+
+// ケロケロボイスの画面: 音程の流れるグラフ (ミント = 歌った音程、オレンジ = そろえた後)。右に今の音名。
 // 音階とキーは出さない (常に半音階)。音楽の用語が初心者に分かりにくいため。値としては残してある。
 class BuiltInKeroVoiceEditor : public EffectEditor
 {
 public:
     explicit BuiltInKeroVoiceEditor(BuiltInKeroVoice& k)
         : EffectEditor(k, { BuiltInKeroVoice::Speed, BuiltInKeroVoice::Amount, BuiltInKeroVoice::Transpose,
-                            BuiltInKeroVoice::Sens, BuiltInKeroVoice::Mix }, 236, 640),
+                            BuiltInKeroVoice::Sens, BuiltInKeroVoice::Mix }, "Kero Voice"),
           kero(k)
     {
         histIn.fill(-1.0f);
@@ -45,8 +47,6 @@ private:
 
     void paintGraph(juce::Graphics& g, Area area) override
     {
-        const juce::Colour cyan { AppColours::fxCyan };
-
         auto noteCol = area.removeFromRight(kNoteW);
         auto trace = area.reduced(8.0f, 6.0f);
 
@@ -64,7 +64,7 @@ private:
             g.drawHorizontalLine((int) y, trace.getX(), trace.getRight());
             if (pc == 0)
             {
-                g.setColour(AppColours::textDim);
+                g.setColour(muted);
                 g.drawText(noteNameFor((float) m), (int) trace.getX() + 2, (int) y - 12, 34, 11,
                            juce::Justification::left);
             }
@@ -89,10 +89,10 @@ private:
             g.strokePath(p, juce::PathStrokeType(thickness, juce::PathStrokeType::curved,
                                                  juce::PathStrokeType::rounded));
         };
-        drawTrace(histIn, juce::Colours::white.withAlpha(0.35f), 1.2f);
+        drawTrace(histIn, mint.withAlpha(0.75f), 1.2f);
         // 出力はネオン風に 2 度描き (グロー + 本線)
-        drawTrace(histOut, cyan.withAlpha(0.22f), 5.0f);
-        drawTrace(histOut, cyan, 2.2f);
+        drawTrace(histOut, ember.withAlpha(0.22f), 5.0f);
+        drawTrace(histOut, ember, 2.2f);
 
         // ── 現在のターゲットノート (右端・大きく) ──
         const float outMidi = kero.getUiTargetMidi();
@@ -100,13 +100,13 @@ private:
         auto nc = juce::Rectangle<float>(noteCol.getX(), trace.getY(), noteCol.getWidth() - 6.0f, trace.getHeight());
         if (outMidi >= 0.0f)
         {
-            g.setColour(cyan.withAlpha(0.14f));
+            g.setColour(ember.withAlpha(0.14f));
             g.fillRoundedRectangle(nc.getX(), nc.getCentreY() - 26.0f, nc.getWidth(), 52.0f, 6.0f);
-            g.setColour(cyan);
+            g.setColour(ember);
             g.setFont(juce::FontOptions(26.0f, juce::Font::bold));
-            g.drawText(noteNameFor(outMidi), nc.toNearestInt().withHeight((int) nc.getHeight() - 20),
+            g.drawText(noteNameFor(outMidi), nc.toNearestInt(),
                        juce::Justification::centred);
-            g.setColour(AppColours::textDim);
+            g.setColour(muted);
             g.setFont(11.0f);
             g.drawText(juce::String((int) std::lround(inHz)) + " Hz",
                        (int) nc.getX(), (int) (nc.getCentreY() + 28.0f), (int) nc.getWidth(), 14,
@@ -114,7 +114,7 @@ private:
         }
         else
         {
-            g.setColour(AppColours::textDim.withAlpha(0.6f));
+            g.setColour(muted.withAlpha(0.6f));
             g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
             g.drawText("--", nc.toNearestInt(), juce::Justification::centred);
         }

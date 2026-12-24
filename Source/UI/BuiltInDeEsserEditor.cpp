@@ -14,7 +14,7 @@ class BuiltInDeEsserEditor : public EffectEditor
 {
 public:
     explicit BuiltInDeEsserEditor(BuiltInDeEsser& d)
-        : EffectEditor(d, { BuiltInDeEsser::FreqHz, BuiltInDeEsser::ThresholdDb, BuiltInDeEsser::Ratio }, 230, 600), de(d)
+        : EffectEditor(d, { BuiltInDeEsser::FreqHz, BuiltInDeEsser::ThresholdDb, BuiltInDeEsser::Ratio }, "De-Esser"), de(d)
     {
         de.setAnalyzerActive(true);
     }
@@ -35,23 +35,23 @@ private:
         for (double f : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 })
             drawVerticalMark(g, FrequencyAxis::toX(p, f), p, (int) p.getBottom() + 1, FrequencyAxis::label(f), 0.20f);
 
-        scope.draw(g, p, de.getSampleRateForUi(), kLevels, AppColours::fxBlue, AppColours::fxCyan.withAlpha(0.8f));
+        scope.draw(g, p, de.getSampleRateForUi(), kLevels, mint, mint.withAlpha(0.8f));
 
         // 押さえる範囲
         const float x = FrequencyAxis::toX(p, de.getP(BuiltInDeEsser::FreqHz));
-        g.setColour(AppColours::accent.withAlpha(0.14f));
+        g.setColour(ember.withAlpha(0.14f));
         g.fillRect(p.withLeft(x));
-        g.setColour(AppColours::accent);
+        g.setColour(ember);
         g.drawLine(x, p.getY(), x, p.getBottom(), 2.0f);
-        drawHandle(g, { x, p.getY() + 12.0f }, AppColours::accent, juce::Colours::white.withAlpha(0.9f), 1.5f);
-        g.setColour(AppColours::textDim);
+        const float y = kLevels.toY(p, de.getP(BuiltInDeEsser::ThresholdDb));
+        const float dash[] { 4.0f, 4.0f };
+        g.drawDashedLine({ p.getX(), y, p.getRight(), y }, dash, 2);
+        drawHandle(g, { x, y }, ember, juce::Colours::white.withAlpha(0.9f), 1.5f);
+        g.setColour(muted);
         g.setFont(11.0f);
-        g.drawText(tr(u8"サ行"), (int) x + 8, (int) p.getY() + 4, 60, 16, juce::Justification::left);
+        g.drawText(tr(u8"サ行"), (int) x - 82, (int) p.getY() + 4, 74, 16, juce::Justification::right);
 
         drawReductionBar(g, sideBar(area, 18.0f), reductionDb(), 18.0f);
-        g.setColour(AppColours::textDim);
-        g.setFont(10.0f);
-        g.drawText("GR", (int) (area.getRight() - 24), (int) (area.getBottom() - 16), 26, 14, juce::Justification::centred);
     }
 
     Area dragArea() const override { return plotArea(graphArea()); }
