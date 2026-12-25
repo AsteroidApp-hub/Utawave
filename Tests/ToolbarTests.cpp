@@ -109,7 +109,7 @@ public:
                 return image;
             };
             snapshot("silent");
-            panel.setLevels(-8, -11, -19, -21, -2, -3);
+            for (int i = 0; i < 4; ++i) panel.setLevels(-8, -11, -19, -21, -2, -3);
             snapshot("master");
             panel.setGainDb(-6.0);
             panel.setLevels(-8, -11, -19, -21, -0.1f, -3);
@@ -125,12 +125,44 @@ public:
             panel.setInsertSlotsVisible(false);
             expect(fader->getHeight() > previous);
             panel.setSize(155, 400);
-            panel.setGainDb(6.0);
-            snapshot("compact");
+            panel.setGainDb(-59.9);
+            for (int i = 0; i < 4; ++i) panel.setLevels(1.5f, -3, -59.9f, -59.9f, 1.5f, -3);
+            const auto loud = snapshot("compact");
+            bool coloured = false;   // 数字は、0 dB を超えても白のまま (絵は 2 倍の大きさ)
+            for (int y = 2 * (400 - 65); y < 2 * (400 - 41); ++y)
+                for (int x = 4; x < 80; ++x) coloured |= loud.getPixelAt(x, y).getSaturation() > 0.3f;
+            expect(! coloured, "the number stays white when loud");
+            panel.setSize(155, 150);
+            snapshot("very low");
+            panel.setSize(155, 400);
             panel.setCollapsed(true);
             panel.setSize(MasterPanel::kCollapsedWidth, 400);
             expect(! fader->isVisible() && ! reset->isVisible());
             snapshot("collapsed");
+        }
+
+        beginTest("numbers under the meters: the louder side, steady enough to read, gone with the sound");
+        {
+            MasterPanel panel;
+            panel.setSize(155, 600);
+            const auto silent = juce::String::fromUTF8(u8"-∞");
+            const auto feed = [&](int times, float pL, float pR, float vL, float vR) { for (int i = 0; i < times; ++i) panel.setLevels(pL, pR, vL, vR, -96, -96); };
+            expect(panel.getPeakText() == silent && panel.getVuText() == silent, "nothing yet");
+            feed(4, -8.0f, -5.3f, -20.0f, -21.0f);
+            expectEquals(panel.getPeakText(), juce::String("-5.3")); expectEquals(panel.getVuText(), juce::String("-20.0"));
+            feed(3, -5.5f, -5.5f, -20.1f, -20.1f);
+            expectEquals(panel.getPeakText(), juce::String("-5.3"), "not on every update");
+            feed(1, -5.5f, -5.5f, -20.1f, -20.1f);
+            expectEquals(panel.getPeakText(), juce::String("-5.5"), "also a change too small to move the bars");
+            expectEquals(panel.getVuText(), juce::String("-20.1"));
+            feed(1, 1.2f, -9.0f, -12.0f, -12.0f); feed(3, -9.0f, -9.0f, -12.0f, -12.0f);
+            expectEquals(panel.getPeakText(), juce::String("1.2"), "a short peak in between is not missed");
+            feed(4, -9.0f, -9.0f, -12.0f, -12.0f);
+            expectEquals(panel.getPeakText(), juce::String("-9.0"), "and is not kept");
+            feed(4, -0.01f, -9.0f, -12.0f, -12.0f);
+            expectEquals(panel.getPeakText(), juce::String("0.0"), "no minus zero");
+            feed(1, -96, -96, -96, -96);
+            expect(panel.getPeakText() == silent && panel.getVuText() == silent, "silence is shown at once: no more updates come when stopped");
         }
 
         beginTest("insert slots stay hidden while the master panel is collapsed");

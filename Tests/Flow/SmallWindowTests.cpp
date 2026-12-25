@@ -15,6 +15,7 @@
 namespace peek
 {
     FLOW_EXPOSE(statusBar,          StatusBar MainComponent::*)
+    FLOW_EXPOSE(masterPanel,        MasterPanel MainComponent::*)
     FLOW_EXPOSE(pluginManager,      PluginManager MainComponent::*)
     FLOW_EXPOSE(menuItemSelected,   void (MainComponent::*)(int, int))
 }
@@ -31,6 +32,7 @@ public:
         const auto add = [&](const char* name, void (SmallWindowTests::*what)()) { v.push_back(std::make_unique<SmallWindowTests>(name, what)); };
         add("notices", &SmallWindowTests::testNotices);
         add("status bar", &SmallWindowTests::testStatusBar);
+        add("master level numbers", &SmallWindowTests::testMasterNumbers);
         add("lyrics pad", &SmallWindowTests::testLyrics);
         add("tap tempo", &SmallWindowTests::testTapTempo);
         add("plugin manager", &SmallWindowTests::testPluginManager);
@@ -180,6 +182,23 @@ private:
     }
 
     // ── 歌詞パッド ──
+    void testMasterNumbers()
+    {
+        beginTest("master: the numbers under the meters follow the sound and go away with it");
+        App a; create(a, projectPath("Levels"));
+        const auto& master = FLOW_GET(a.mc, masterPanel);
+        const auto silent = juce::String::fromUTF8(u8"-∞");
+        const auto wav = root.getChildFile("tone.wav"); writeTone(wav, 6.0, 440.0);
+        a.importer().dropAudio({ wav }, 0.0, -1); pump(100);
+        expect(master.getPeakText() == silent && master.getVuText() == silent, "nothing plays yet");
+        a.pressPlay(); a.waitForPosition(1.5);
+        expect(waitFor([&] { return master.getPeakText() != silent && master.getVuText() != silent; }, 2000), "numbers while playing");
+        const float loudest = juce::jmax(a.engine().getMeters().getPeakHoldL(), a.engine().getMeters().getPeakHoldR());
+        expectWithinAbsoluteError(master.getPeakText().getFloatValue(), loudest, 0.6f, "a steady tone: the same as the loudest so far");
+        a.pressStop();
+        expect(waitFor([&] { return master.getPeakText() == silent && master.getVuText() == silent; }, 6000), "gone after stopping");
+    }
+
     void testLyrics()
     {
         const auto words = jp(u8"一番の歌詞\n<二番> & \"サビ\"\n\n  おわり");

@@ -27,6 +27,10 @@ public:
                    float vuLdb,   float vuRdb,
                    float peakHoldLdb, float peakHoldRdb);
 
+    // メーターの下に出す数字 (左右の大きい方)
+    juce::String getPeakText() const { return numberText(peakNumber); }
+    juce::String getVuText() const   { return numberText(vuNumber); }
+
     void resetPeakHold();
     // 読み込んだプロジェクトの音量を表示に反映する (onMasterGainChanged は呼ばない)
     void setGainDb(double db);
@@ -70,9 +74,12 @@ private:
 
     void showState();                          // 折りたたみと INS の表示を部品に反映する
     void showGain();
+    void showNumbers(float peak, float vu);
+    static juce::String numberText(float db);
+    juce::Rectangle<int> numbersArea() const;
     void showSlotsMenu(juce::Point<int> screen);
     void drawMeter(juce::Graphics&, juce::Rectangle<int>, float db, float holdDb);
-    void drawPair(juce::Graphics&, const char* title, int x, float left, float right, float holdLeft, float holdRight);
+    void drawPair(juce::Graphics&, const char* title, int x, float left, float right, float holdLeft, float holdRight, float number);
     void drawCollapsed(juce::Graphics&);
     void drawClip(juce::Graphics&);
 
@@ -92,6 +99,12 @@ private:
     float vuLdb   { -96.0f }, vuRdb   { -96.0f };
     float holdLdb { -96.0f }, holdRdb { -96.0f };
     float vuReferenceLevel { -18.0f };
+
+    // 数字は、読めるように setLevels の数回に 1 回だけ変える (20 回/秒 → 5 回/秒)
+    static constexpr int kNumberTicks { 4 };
+    float peakNumber { -96.0f }, vuNumber { -96.0f };
+    float highestPeak { -96.0f };              // 前に数字を変えてから、いちばん大きかったピーク
+    int   numberTicks { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MasterPanel)
 };

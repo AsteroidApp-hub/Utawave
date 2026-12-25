@@ -181,6 +181,7 @@ void MasterPanel::showState()
 
 void MasterPanel::setLevels(float pL, float pR, float vL, float vR, float hL, float hR)
 {
+    showNumbers(juce::jmax(pL, pR), juce::jmax(vL, vR));
     const auto same = [](float a, float b) { return std::abs(a - b) < 0.3f; };   // 見て分からない差は描き直さない
     // 小さな変化でも 0 dBFS をまたいだらクリップ表示を更新する。
     const bool wasClipped = juce::jmax(holdLdb, holdRdb) >= MeterDraw::kRedDb;
@@ -191,6 +192,28 @@ void MasterPanel::setLevels(float pL, float pR, float vL, float vR, float hL, fl
     vuLdb   = vL; vuRdb   = vR;
     holdLdb = hL; holdRdb = hR;
     repaint();
+}
+
+void MasterPanel::showNumbers(float peak, float vu)
+{
+    highestPeak = juce::jmax(highestPeak, peak);
+    // 音が消えた時はすぐ変える (止まった後は呼ばれなくなるので、待つと前の数字が残る)
+    const bool silent = juce::jmax(peak, vu) <= minDb;
+    if (++numberTicks < kNumberTicks && ! silent) return;
+
+    const auto before = getPeakText() + getVuText();
+    peakNumber  = silent ? peak : highestPeak;
+    vuNumber    = vu;
+    highestPeak = -96.0f;
+    numberTicks = 0;
+    if (! collapsed && getPeakText() + getVuText() != before) repaint(numbersArea());
+}
+
+juce::String MasterPanel::numberText(float db)
+{
+    if (db <= minDb) return juce::String::fromUTF8(u8"-∞");
+    const juce::String text(db, 1);
+    return text == "-0.0" ? "0.0" : text;
 }
 
 void MasterPanel::showGain()
@@ -218,6 +241,11 @@ MasterPanel::Column MasterPanel::column() const
     const int labels = (insertSlotsVisible ? insertsArea().getBottom() : kTop) + 14;
     const int top = labels + 28;
     return { labels, top, juce::jmax(1, getHeight() - kFooterHeight - 50 - top) };
+}
+
+juce::Rectangle<int> MasterPanel::numbersArea() const
+{
+    return { 1, getHeight() - kFooterHeight - 30, 82, 24 };   // 音量の数字と同じ高さ
 }
 
 void MasterPanel::resized()
@@ -253,8 +281,8 @@ void MasterPanel::paint(juce::Graphics& g)
         g.fillRect(0, insertsArea().getBottom() + 5, getWidth(), 1);
     }
 
-    drawPair(g, "PEAK", 8, peakLdb, peakRdb, holdLdb, holdRdb);
-    drawPair(g, "VU", 49, vuLdb, vuRdb, -96.0f, -96.0f);
+    drawPair(g, "PEAK", 8, peakLdb, peakRdb, holdLdb, holdRdb, peakNumber);
+    drawPair(g, "VU", 49, vuLdb, vuRdb, -96.0f, -96.0f, vuNumber);
     drawClip(g);
 
     const auto c = column();
@@ -281,7 +309,7 @@ void MasterPanel::drawMeter(juce::Graphics& g, juce::Rectangle<int> b, float db,
     MeterDraw::drawVertical(g, b, db, holdDb, vuReferenceLevel, minDb, maxDb);
 }
 
-void MasterPanel::drawPair(juce::Graphics& g, const char* title, int x, float left, float right, float holdLeft, float holdRight)
+void MasterPanel::drawPair(juce::Graphics& g, const char* title, int x, float left, float right, float holdLeft, float holdRight, float number)
 {
     const auto c = column();
     const int x2 = x + kMeterWidth + kMeterGap;
@@ -294,6 +322,12 @@ void MasterPanel::drawPair(juce::Graphics& g, const char* title, int x, float le
     g.drawText("R", x2, c.labels + 13, kMeterWidth, 9, juce::Justification::centred);
     drawMeter(g, { x,  c.top, kMeterWidth, c.height }, left,  holdLeft);
     drawMeter(g, { x2, c.top, kMeterWidth, c.height }, right, holdRight);
+
+    const auto place = numbersArea().withX(x - 7).withWidth(kMeterWidth * 2 + kMeterGap + 14);
+    if (place.getY() < c.top + c.height) return;   // 低すぎる窓では、メーターに重ねない
+    g.setColour(juce::Colour(0xffced1d6));   // 大きくても色は変えない (色で知らせるのはメーターと CLIP!)
+    g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    g.drawText(numberText(number), place, juce::Justification::centred, false);
 }
 
 // 折りたたみ中: 縦書きの MASTER と細いメーター 4 本
