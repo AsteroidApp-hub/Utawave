@@ -557,6 +557,7 @@ public:
     {
         beginTest("setup");   // expect() は beginTest の後でないと使えない (create() が使う)
         FlowDevice::get().resetSettings();
+        forgetSettings();
         dialogs = std::make_unique<DialogResponder>();
         // Mac は差し替えたホームの中 (同時に複数起動しても混ざらない)
        #if JUCE_MAC
@@ -578,6 +579,18 @@ public:
 protected:
     std::unique_ptr<DialogResponder> dialogs;
     juce::File root;   // この中にだけプロジェクトを作る
+
+    // アプリの設定・言語・表示の倍率を、初めて起動した時に戻す (でたらめな操作で変えたものを、次に引き継がない)
+    static void forgetSettings()
+    {
+       #if JUCE_MAC   // 差し替えていないホームの設定 (利用者のもの) には触らない
+        if (! juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFileName().startsWith("UtawaveTestHome-")) return;
+       #endif
+        const auto settings = AppPreferences::getStoreFile();
+        settings.deleteFile();
+        settings.getSiblingFile("language.txt").deleteFile();
+        juce::Desktop::getInstance().setGlobalScaleFactor(1.0f);
+    }
 
     juce::File projectPath(const juce::String& name) const { return root.getChildFile(name).getChildFile(name + ".uta"); }
 

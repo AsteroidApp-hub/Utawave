@@ -515,3 +515,26 @@ private:
     }
 };
 static const auto smallWindowTests = SmallWindowTests::all();
+
+// 前のテストが変えた設定が、次のテストに残らないか
+struct FreshStartTest : FlowTest
+{
+    FreshStartTest() : FlowTest("fresh start") {}
+    void runTest() override
+    {
+        beginTest("settings, language and scale of the test before are gone");
+        const auto language = Localisation::getSavedLanguage();
+        const auto other = language == Localisation::Language::Korean ? Localisation::Language::English : Localisation::Language::Korean;
+        AppPreferences p; p.lyricsFontSize += 7; p.save();
+        Localisation::saveLanguage(other);
+        juce::Desktop::getInstance().setGlobalScaleFactor(1.5f);
+        expect(Localisation::getSavedLanguage() == other && AppPreferences::load().lyricsFontSize == p.lyricsFontSize, "changed");
+
+        shutdown(); initialise();
+        beginTest("the next test");
+        expect(Localisation::getSavedLanguage() == language, "language");
+        expectEquals(AppPreferences::load().lyricsFontSize, AppPreferences {}.lyricsFontSize);
+        expectEquals(juce::Desktop::getInstance().getGlobalScaleFactor(), 1.0f);
+    }
+};
+static FreshStartTest freshStartTest;

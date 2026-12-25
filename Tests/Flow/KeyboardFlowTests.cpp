@@ -44,10 +44,12 @@ juce::String pitchesOf(MidiClip& c)
 }
 
 #if JUCE_MAC
-// OS につながった仮のキーボード。同時に動く別のテストと混ざらないように、名前に自分の番号を付ける
+// OS につながった仮のキーボード。同時に動く別のテストや、片付けた後も少しの間は一覧に残る前のものと
+// 混ざらないように、1 台ごとに違う名前にする
 struct VirtualKeyboard
 {
-    const juce::String name { "Flow Keys " + juce::String((int) getpid()) };
+    static int nextNumber() { static int n = 0; return ++n; }
+    const juce::String name { "Flow Keys " + juce::String((int) getpid()) + "-" + juce::String(nextNumber()) };
     VirtualKeyboard()  { MIDIClientCreate(CFSTR("FlowKeys"), nullptr, nullptr, &client); plug(); }
     ~VirtualKeyboard() { if (client != 0) MIDIClientDispose(client); }
     bool plugged() const { return port != 0; }

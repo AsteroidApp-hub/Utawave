@@ -116,8 +116,7 @@ private:
     juce::StringArray run(int seed, int steps)
     {
         FlowDevice::get().silent = true;   // 入力メーターを動かさない
-        AppPreferences().save();           // 前の回で変えた設定と表示の倍率を引き継がない (小さい画面では窓の大きさが変わる)
-        juce::Desktop::getInstance().setGlobalScaleFactor(1.0f);
+        forgetSettings();                  // 前の回で変えた表示の倍率などを引き継がない (小さい画面では窓の大きさが変わる)
         App app;
         app.mc.setSize(1400, 900);
         const auto f = projectPath("Look" + juce::String(seed));
