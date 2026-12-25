@@ -91,7 +91,7 @@ struct FlowScreenTrace : FlowTest
             if (out.isNotEmpty()) { all.addArray(a); continue; }
             const auto b = run(seed, steps);
             for (int n = 0; n < juce::jmax(a.size(), b.size()); ++n)
-                if (a[n] != b[n]) { expect(false, "the second time was different\n    " + a[n] + "\n    " + b[n]); break; }
+                if (a[n] != b[n]) { expect(false, "the second time was different\n" + restOfStep(a, n) + "\n    --- second time\n" + restOfStep(b, n)); break; }
             expectEquals(a.size(), b.size());
         }
         if (out.isNotEmpty()) juce::File(out).replaceWithText(all.joinIntoString("\n") + "\n");
@@ -99,6 +99,14 @@ struct FlowScreenTrace : FlowTest
 
 private:
     juce::String pictures;
+
+    // n 行目から、その 1 手の終わり (何をしたかを書いた行) まで
+    static juce::String restOfStep(const juce::StringArray& lines, int n)
+    {
+        juce::StringArray out;
+        for (; n < lines.size(); ++n) { out.add("    " + lines[n]); if (lines[n].startsWith("seed")) break; }
+        return out.joinIntoString("\n");
+    }
 
     static juce::String hex(const juce::String& s) { return juce::String::toHexString((juce::int64) s.hashCode64()).substring(0, 10); }
 
@@ -108,6 +116,8 @@ private:
     juce::StringArray run(int seed, int steps)
     {
         FlowDevice::get().silent = true;   // 入力メーターを動かさない
+        AppPreferences().save();           // 前の回で変えた設定と表示の倍率を引き継がない (小さい画面では窓の大きさが変わる)
+        juce::Desktop::getInstance().setGlobalScaleFactor(1.0f);
         App app;
         app.mc.setSize(1400, 900);
         const auto f = projectPath("Look" + juce::String(seed));

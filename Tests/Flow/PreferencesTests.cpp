@@ -381,7 +381,8 @@ private:
             App app;
             create(app, file);
             addScene(app);
-            app.saveTo(file);
+            // 上の編集の知らせが保存の後に遅れて届くことがあるので、落ち着くまで保存し直す
+            expect(waitFor([&] { app.saveTo(file); pump(100); return ! app.dirty(); }), "the scene is saved");
             defaults = everySetting(app, scratch);
 
             checkAudio(app);

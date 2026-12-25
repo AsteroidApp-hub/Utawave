@@ -155,7 +155,7 @@ struct Poker
                 note("in window " + m->getName());
                 if (seen) seen("window " + m->getName());
                 if (guard < 8) touchInside(*m);
-                pump(10);
+                pump(still ? 50 : 10);   // 押したボタンで窓が閉じるのを待つ (閉じる前か後かで、この先が変わる)
                 if (alive != nullptr && (guard >= 8 || chance(0.25))) { m->exitModalState(0); pump(10); }
             }
         }
