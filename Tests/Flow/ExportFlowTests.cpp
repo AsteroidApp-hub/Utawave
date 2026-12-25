@@ -37,6 +37,7 @@ namespace peek
     EXPORT_EXPOSE(folderEditor,    juce::TextEditor)
     EXPORT_EXPOSE(exportBtn,       juce::TextButton)
     EXPORT_EXPOSE(cancelBtn,       juce::TextButton)
+    EXPORT_EXPOSE(resetBtn,        juce::TextButton)
 }
 #define EXPORT_GET(d, name) ((d).*access(peek::Export##name##Tag{}))
 
@@ -162,6 +163,49 @@ struct ExportFlow : FlowTest
         return n.joinIntoString(", ");
     }
 
+    // 書き出しの画面に見えている設定をすべて文字にする
+    static juce::String shown(juce::Component& c)
+    {
+        juce::String t;
+        if (auto* b = dynamic_cast<juce::Button*>(&c))     t << b->getButtonText() << (b->getToggleState() ? "=1" : "=0") << (b->isEnabled() ? "" : " off") << "\n";
+        if (auto* b = dynamic_cast<juce::ComboBox*>(&c))   t << b->getSelectedId() << (b->isItemEnabled(32) ? "" : " no32") << "\n";
+        if (auto* e = dynamic_cast<juce::TextEditor*>(&c)) t << e->getText() << "\n";
+        for (auto* child : c.getChildren()) t << shown(*child);
+        return t;
+    }
+
+    void testReset(App& a)
+    {
+        beginTest("export: reset asks first, then every setting is back to what the window opens with");
+        auto* d = openDialog(a);
+        expect(d != nullptr); if (d == nullptr) return;
+        EXPORT_GET(*d, revealAfterBtn).setToggleState(true, juce::dontSendNotification);
+        answering({ { u8"リセット", u8"リセット" } }, [&] { EXPORT_GET(*d, resetBtn).onClick(); });   // 保存先も最初の値にそろえる
+        const auto opened = shown(*d);
+
+        press(EXPORT_GET(*d, rangeBarsBtn));
+        EXPORT_GET(*d, barStartEditor).setText("3"); EXPORT_GET(*d, barEndEditor).setText("2");
+        EXPORT_GET(*d, bitDepthBox).setSelectedId(32, juce::sendNotificationSync);
+        press(EXPORT_GET(*d, aiffBtn));   // 32bit float が選べなくなり、24bit に替わった状態から戻す
+        EXPORT_GET(*d, sampleRateBox).setSelectedId(44100, juce::sendNotificationSync);
+        EXPORT_GET(*d, nameEditor).setText("other"); EXPORT_GET(*d, folderEditor).setText("/other");
+        press(EXPORT_GET(*d, mixMonoBtn)); press(EXPORT_GET(*d, modeTrackBtn));
+        for (auto* b : { &EXPORT_GET(*d, autoRenameBtn), &EXPORT_GET(*d, revealAfterBtn) }) b->setToggleState(false, juce::sendNotificationSync);
+        auto& row = EXPORT_GET(*d, trackList).getRow(0);
+        press(row.post); press(row.stereo);
+        EXPORT_GET(*d, trackList).tickAll(false);
+        const auto changed = shown(*d);
+        expect(changed != opened);
+
+        answering({ { u8"リセット", u8"キャンセル" } }, [&] { EXPORT_GET(*d, resetBtn).onClick(); });
+        expect(shown(*d) == changed, "cancel keeps the settings");
+        answering({ { u8"リセット", u8"リセット" } }, [&] { EXPORT_GET(*d, resetBtn).onClick(); });
+        expect(shown(*d) == opened, firstDifference(opened, shown(*d)));
+
+        EXPORT_GET(*d, cancelBtn).onClick();
+        waitFor([] { return findInWindows<ExportDialog>() == nullptr; }, 3000);
+    }
+
     // ── 決まった場面 ──
     void testCases()
     {
@@ -199,6 +243,8 @@ struct ExportFlow : FlowTest
             waitFor([] { return findInWindows<ExportDialog>() == nullptr; }, 3000);
             expectEquals(writtenNames(), was);
         }
+
+        testReset(a);
 
         beginTest("export: same name again gets a number; with numbering off it replaces the file");
         if (auto* d = openDialog(a))

@@ -89,11 +89,7 @@ ExportDialog::ExportDialog(const Context& ctx) : context(ctx), theme(std::make_u
     setUpFolder();
 
     exportBtn.setComponentID("export");
-    resetBtn.onClick = [this]
-    {
-        Notice::ask(tr(u8"リセット"), tr(u8"書き出し設定を初期状態に戻しますか？"), tr(u8"リセット"),
-                    [safe = juce::Component::SafePointer<ExportDialog>(this)] { if (safe != nullptr) safe->resetSettings(); });
-    };
+    resetBtn.onClick = [this] { confirmReset(); };
     addAndMakeVisible(resetBtn);
     exportBtn.onClick = [this] { doExport(); };
     cancelBtn.onClick = [this] { if (onCancel) onCancel(); };
@@ -325,6 +321,12 @@ void ExportDialog::showUsedFields()
         c->setVisible(stems);
     resized();
     updateSummary();
+}
+
+void ExportDialog::confirmReset()
+{
+    Notice::ask(tr(u8"リセット"), tr(u8"書き出し設定を初期状態に戻しますか？"), tr(u8"リセット"),
+                [safe = juce::Component::SafePointer<ExportDialog>(this)] { if (safe != nullptr) safe->resetSettings(); });
 }
 
 void ExportDialog::resetSettings()

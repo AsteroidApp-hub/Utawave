@@ -49,6 +49,7 @@ private:
     void setUpFolder();
 
     void updateSummary();
+    void confirmReset();
     void resetSettings();
     void formatChanged();
     void bitDepthChanged();
