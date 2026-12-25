@@ -256,7 +256,7 @@ private:
         auto p = AppPreferences(); p.lastProjectLocation = blocked.getChildFile("gone").getFullPathName(); p.save();
         { Start again; again.name("Later"); answering({ { u8"保存先エラー", "OK" } }, [&] { again.create(); }); expect(again.times == 0); }
         p.lastProjectLocation = "relative/folder"; p.save();
-        { Start again; expect(juce::File::isAbsolutePath(SU(again, locationEditor).getText()), "never a relative folder"); }
+        { Start again; expectEquals(SU(again, locationEditor).getText(), defaultLocation().getFullPathName()); }
         forget();
     }
 
@@ -268,6 +268,16 @@ private:
         for (auto* n : { "one", "two", "three" }) { auto f = projectPath(n); f.create(); songs.add(f); RecentProjects::add(f); }
         Start s;
         expectEquals(s.recents().joinIntoString("/"), juce::String("three/two/one"));
+        {
+            Start keyboard;
+            auto& list = SU(keyboard, recentsList);
+            list.selectRow(1);
+            expectEquals(keyboard.screen->getTooltipForRow(1), songs[1].getFullPathName());
+            expect(keyboard.screen->getTooltipForRow(-1).isEmpty());
+            picture(*keyboard.screen, "recent");
+            expect(list.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
+            expect(keyboard.times == 1 && keyboard.chosen == songs[1] && ! keyboard.isNew);
+        }
         songs[1].deleteFile();
         s.doubleClick(1);
         expect(s.times == 0, "nothing is opened");

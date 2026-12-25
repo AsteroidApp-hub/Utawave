@@ -23,7 +23,8 @@ namespace peek
     EXPORT_EXPOSE(rangeBarsBtn,    juce::TextButton)
     EXPORT_EXPOSE(barStartEditor,  juce::TextEditor)
     EXPORT_EXPOSE(barEndEditor,    juce::TextEditor)
-    EXPORT_EXPOSE(formatBox,       juce::ComboBox)
+    EXPORT_EXPOSE(aiffBtn,         juce::TextButton)
+    EXPORT_EXPOSE(mp3Btn,          juce::TextButton)
     EXPORT_EXPOSE(sampleRateBox,   juce::ComboBox)
     EXPORT_EXPOSE(bitDepthBox,     juce::ComboBox)
     EXPORT_EXPOSE(autoRenameBtn,   juce::ToggleButton)
@@ -402,7 +403,8 @@ struct ExportFlow : FlowTest
         int        bits = depths[r.nextInt(3)];
         const double rate = rateId == 1 ? kSr : (double) rateId;
         EXPORT_GET(*d, bitDepthBox).setSelectedId(bits, juce::sendNotificationSync);
-        EXPORT_GET(*d, formatBox).setSelectedId(format, juce::sendNotificationSync);
+        if (format == 2) press(EXPORT_GET(*d, aiffBtn));
+        if (format == 3) press(EXPORT_GET(*d, mp3Btn));
         EXPORT_GET(*d, sampleRateBox).setSelectedId(rateId, juce::sendNotificationSync);
         if (format == 2) bits = juce::jmin(24, bits);
 

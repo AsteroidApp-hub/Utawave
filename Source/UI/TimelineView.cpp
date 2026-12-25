@@ -53,10 +53,10 @@ TimelineView::TimelineView(TrackManager& tm) : scene(tm)
         addAndMakeVisible(bar);
     }
 
-    const auto addButton = [this](juce::TextButton& b, const juce::String& tip, std::function<void()> action)
+    const auto addButton = [this](ZoomButton& b, const juce::String& tip, std::function<void()> action)
     {
-        b.setColour(juce::TextButton::buttonColourId,  AppColours::buttonBg);
-        b.setColour(juce::TextButton::textColourOffId, AppColours::text);
+        b.setName(tip);
+        b.setButtonText(tip);
         b.setWantsKeyboardFocus(false);
         b.setTooltip(tip);
         b.onClick = std::move(action);
@@ -274,7 +274,7 @@ void TimelineView::resized()
     ruler.setBounds(b.removeFromTop(ruler.getDesiredHeight()).withTrimmedRight(kButton));
 
     auto right   = b.removeFromRight(kButton);
-    auto buttons = right.removeFromBottom(kButton * 3 + kBar).withTrimmedBottom(kBar);
+    auto buttons = right.removeFromBottom(kButton * 4).withTrimmedBottom(kButton);
     for (auto* button : { &vZoomInBtn, &vZoomOutBtn, &vZoomResetBtn }) button->setBounds(buttons.removeFromTop(kButton));
     vScrollBar.setBounds(right);
 

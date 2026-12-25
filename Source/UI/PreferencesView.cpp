@@ -8,16 +8,9 @@
 
 namespace
 {
-constexpr int kMarginX    = 22;
-constexpr int kTop        = 22;
-constexpr int kBottom     = 12;
-constexpr int kLabelH     = 22;
-constexpr int kToggleH    = 24;
-constexpr int kComboH     = 28;
-constexpr int kGapLabel   = 7;    // ラベルと、そのすぐ下の部品の間
-constexpr int kGapRow     = 12;
-constexpr int kGapSection = 22;
-constexpr int kFooterH    = 46;   // 下に固定したボタンの帯
+constexpr int kMarginX = 22;
+constexpr int kRow = 46;
+constexpr int kNavRow = 42;
 
 struct TypeInSlider : juce::Slider
 {
@@ -27,6 +20,8 @@ struct TypeInSlider : juce::Slider
 
 PreferencesView::PreferencesView()
 {
+    setLookAndFeel(&theme);
+    closeBtn.setComponentID("close");
     closeBtn.setButtonText(tr(u8"閉じる"));
     closeBtn.onClick = [this] {
         closeDialog(*this);
@@ -34,17 +29,23 @@ PreferencesView::PreferencesView()
     addAndMakeVisible(closeBtn);
 
     resetBtn.setButtonText(tr(u8"デフォルトに戻す"));
-    resetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff5a3a3a));
-    resetBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
     resetBtn.onClick = [this] { confirmReset(); };
     addAndMakeVisible(resetBtn);
 
-    viewport.setViewedComponent(&content, /*deleteWhenRemoved*/ false);
-    viewport.setScrollBarsShown(/*vertical*/ true, /*horizontal*/ false);
-    addAndMakeVisible(viewport);
+    viewport.setViewedComponent(&content, false);
+    navigation.setViewedComponent(&sidebar, false);
+    for (auto* v : { &viewport, &navigation })
+    {
+        v->setScrollBarsShown(true, false);
+        v->setScrollBarThickness(9);
+        addAndMakeVisible(*v);
+    }
 }
 
-PreferencesView::~PreferencesView() = default;
+PreferencesView::~PreferencesView()
+{
+    setLookAndFeel(nullptr);
+}
 
 void PreferencesView::confirmReset()
 {
@@ -59,7 +60,7 @@ void PreferencesView::confirmReset()
 template <typename T> T& PreferencesView::add(std::unique_ptr<T> c)
 {
     auto& ref = *c;
-    content.addAndMakeVisible(ref);
+    sections.back()->addAndMakeVisible(ref);
     controls.push_back(std::move(c));
     return ref;
 }
@@ -68,77 +69,96 @@ juce::Label& PreferencesView::makeLabel(const juce::String& text)
 {
     auto& l = add(std::make_unique<juce::Label>());
     l.setText(text, juce::dontSendNotification);
-    l.setColour(juce::Label::textColourId, juce::Colours::white);
-    l.setFont(juce::FontOptions(13.0f));
+    l.setBorderSize(juce::BorderSize<int>(0));
+    l.setFont(juce::FontOptions(14.0f));
+    l.setMinimumHorizontalScale(0.8f);
     return l;
 }
 
 juce::ComboBox& PreferencesView::makeCombo()
 {
-    auto& c = add(std::make_unique<juce::ComboBox>());
-    c.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff3a3a3a));
-    c.setColour(juce::ComboBox::textColourId, juce::Colours::white);
-    c.setColour(juce::ComboBox::arrowColourId, juce::Colours::white);
-    c.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
-    return c;
+    return add(std::make_unique<juce::ComboBox>());
 }
 
-void PreferencesView::addRow(juce::Component& c, int height, int gapAfter)
+void PreferencesView::addSwitchRow(juce::ToggleButton& b)
 {
-    rows.push_back([&c, height, gapAfter](int y, int w) {
-        c.setBounds(kMarginX, y, w, height);
-        return y + height + gapAfter;
+    sections.back()->rows.push_back([&b](int y, int w) {
+        b.setBounds(kMarginX, y, w, kRow);
+        return y + kRow;
     });
 }
 
-// ── 項目 ──
-void PreferencesView::addSectionGap()
+void PreferencesView::addField(const juce::String& title, juce::Component& field)
 {
-    rows.push_back([](int y, int) { return y + kGapSection; });
+    auto& label = makeLabel(title);
+    field.setName(title);
+    sections.back()->rows.push_back([&label, &field](int y, int w) {
+        const int controlWidth = juce::jmin(225, w * 44 / 100);
+        const bool stack = w < 380 || juce::GlyphArrangement::getStringWidthInt(label.getFont(), label.getText()) > 2 * (w - controlWidth - 14);
+        label.setBounds(kMarginX, y, stack ? w : w - controlWidth - 14, stack ? 34 : kRow);
+        field.setBounds(kMarginX + (stack ? 0 : w - controlWidth), y + (stack ? 35 : 7), stack ? w : controlWidth, 32);
+        return y + (stack ? 76 : kRow);
+    });
+}
+
+void PreferencesView::selectSection(size_t index)
+{
+    for (size_t i = 0; i < sections.size(); ++i)
+    {
+        sections[i]->button.setToggleState(i == index, juce::dontSendNotification);
+        sections[i]->setVisible(i == index);
+    }
+    content.setSize(sections[index]->getWidth(), sections[index]->getHeight());
+    viewport.setViewPosition(0, 0);
 }
 
 void PreferencesView::addHeading(const juce::String& text)
 {
-    addSectionGap();
-    addRow(makeLabel(text), kLabelH, kGapLabel);
+    addHeading(text, {}, {});
 }
 
 void PreferencesView::addHeading(const juce::String& text, const juce::String& linkText, std::function<void()> onLink)
 {
-    if (! onLink) { addHeading(text); return; }
-
-    addSectionGap();
+    const auto index = sections.size();
+    auto& section = *sections.emplace_back(std::make_unique<Section>());
+    content.addChildComponent(section);
+    sidebar.addAndMakeVisible(section.button);
+    section.button.setComponentID("category");
+    section.button.setButtonText(text);
+    section.button.onClick = [this, index] { selectSection(index); };
     auto& heading = makeLabel(text);
-    auto& link    = add(std::make_unique<juce::HyperlinkButton>());   // 見た目だけ使う (URL は設定しない)
-    link.setButtonText(linkText);
-    link.setFont(juce::FontOptions(13.0f), false, juce::Justification::centredLeft);
-    link.setColour(juce::HyperlinkButton::textColourId, juce::Colour(0xff7ab8e8));
-    link.onClick = std::move(onLink);
-    rows.push_back([&heading, &link](int y, int) {
-        // リンクは部品の範囲全体が押せるので、見出しもリンクも文字の幅に合わせる
-        const int tw = juce::GlyphArrangement::getStringWidthInt(heading.getFont(), heading.getText());
-        heading.setBounds(kMarginX, y, tw + 6, kLabelH);
-        link.changeWidthToFitText();
-        link.setBounds(kMarginX + tw + 12, y, link.getWidth(), kLabelH);
-        return y + kLabelH + kGapLabel;
+    heading.setFont(juce::FontOptions(18.0f, juce::Font::bold));
+    juce::HyperlinkButton* link = nullptr;
+    if (onLink)
+    {
+        link = &add(std::make_unique<juce::HyperlinkButton>());
+        link->setButtonText(linkText);
+        link->setFont(juce::FontOptions(13.0f), false, juce::Justification::centredRight);
+        link->setColour(juce::HyperlinkButton::textColourId, SettingsLookAndFeel::mint);
+        link->onClick = std::move(onLink);
+    }
+    section.rows.push_back([&heading, link](int y, int w) {
+        const int titleWidth = juce::GlyphArrangement::getStringWidthInt(heading.getFont(), heading.getText()) + 8;
+        heading.setBounds(kMarginX, y, titleWidth, 32);
+        if (link) link->setBounds(kMarginX + titleWidth, y, w - titleWidth, 32);
+        return y + 42;
     });
+    if (index == 0) selectSection(0);
 }
 
 void PreferencesView::addToggle(const juce::String& text, std::function<bool()> get,
                                 std::function<void(bool)> set, const juce::String& tooltip)
 {
     auto& b = add(std::make_unique<juce::ToggleButton>(text));
-    b.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
     b.setTooltip(tooltip);
     b.onClick = [&b, set = std::move(set)] { set(b.getToggleState()); };
-    addRow(b, kToggleH, kGapRow);
+    addSwitchRow(b);
     syncs.push_back([&b, get = std::move(get)] { b.setToggleState(get(), juce::dontSendNotification); });
 }
 
 void PreferencesView::addChoice(const juce::String& title, const Choices& choices,
                                 std::function<int()> get, std::function<void(int)> set)
 {
-    addRow(makeLabel(title), kLabelH, kGapLabel);
     auto& c = makeCombo();
     std::vector<int> values;
     for (auto& [text, value] : choices)
@@ -149,7 +169,7 @@ void PreferencesView::addChoice(const juce::String& title, const Choices& choice
     c.onChange = [&c, values, set = std::move(set)] {
         if (const int i = c.getSelectedItemIndex(); i >= 0) set(values[(size_t) i]);
     };
-    addRow(c, kComboH, kGapRow);
+    addField(title, c);
     syncs.push_back([&c, values, get = std::move(get)] {
         const int now = get();
         size_t best = 0;
@@ -162,22 +182,15 @@ void PreferencesView::addChoice(const juce::String& title, const Choices& choice
 void PreferencesView::addSlider(const juce::String& title, juce::Range<double> range, double step, const juce::String& suffix,
                                 std::function<double()> get, std::function<void(double)> set, const juce::String& tooltip)
 {
-    auto& label = makeLabel(title);
-    auto& s     = add(std::make_unique<TypeInSlider>());
-    s.setSliderStyle(juce::Slider::LinearBar);
+    auto& s = add(std::make_unique<TypeInSlider>());
+    s.setSliderStyle(juce::Slider::LinearHorizontal);
+    s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 76, 28);
     s.setRange(range, step);
     s.setTextValueSuffix(suffix);
     s.setScrollWheelEnabled(false);   // ページをスクロールしている途中で値が変わらないように
     s.setTooltip(tooltip);
-    s.setColour(juce::Slider::trackColourId, juce::Colour(0xff3a5a3a));
-    s.setColour(juce::Slider::backgroundColourId, juce::Colour(0xff3a3a3a));
-    s.setColour(juce::Slider::textBoxTextColourId, juce::Colours::white);
     s.onValueChange = [&s, set = std::move(set)] { set(s.getValue()); };
-    rows.push_back([&label, &s](int y, int w) {
-        label.setBounds(kMarginX, y, 250, kToggleH);
-        s.setBounds(kMarginX + 256, y, w - 256, kToggleH);
-        return y + kToggleH + kGapRow;
-    });
+    addField(title, s);
     syncs.push_back([&s, get = std::move(get)] { s.setValue(get(), juce::dontSendNotification); });
 }
 
@@ -185,14 +198,12 @@ void PreferencesView::addDeviceSwitch(DeviceSwitch spec)
 {
     const auto d = std::make_shared<const DeviceSwitch>(std::move(spec));
     auto& b = add(std::make_unique<juce::ToggleButton>(d->text));
-    b.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
     b.setTooltip(d->tooltip);
-    addRow(b, kToggleH, kGapRow);
-    addRow(makeLabel(d->deviceTitle), kLabelH, kGapLabel);
+    addSwitchRow(b);
     auto& c = makeCombo();
     c.setTextWhenNothingSelected(tr(u8"デバイスを選択…"));
     for (int i = 0; i < d->devices.size(); ++i) c.addItem(d->devices[i], i + 1);
-    addRow(c, kComboH, kGapRow);
+    addField(d->deviceTitle, c);
 
     b.onClick = [&b, &c, d] {
         const bool on = b.getToggleState();
@@ -227,19 +238,41 @@ void PreferencesView::syncFromModel()
 // ── 配置 ──
 void PreferencesView::resized()
 {
-    viewport.setBounds(0, 0, getWidth(), getHeight() - kFooterH);
-    const int w = getWidth() - viewport.getScrollBarThickness();   // 横スクロールを出さない幅
-    int y = kTop;
-    for (auto& place : rows) y = place(y, w - kMarginX * 2);
-    content.setSize(w, y + kBottom);
+    const int side = juce::jlimit(135, 180, getWidth() / 4);
+    const int height = getHeight() - theme.header - theme.footer - 1;
+    navigation.setBounds(0, theme.header + 1, side, height);
+    sidebar.setSize(side - navigation.getScrollBarThickness(), 28 + (int) sections.size() * kNavRow);
+    viewport.setBounds(side, theme.header + 1, getWidth() - side, height);
+    const int w = viewport.getWidth() - viewport.getScrollBarThickness();
+    int top = 14;
+    for (auto& section : sections)
+    {
+        section->button.setBounds(12, top, sidebar.getWidth() - 16, kNavRow - 4);
+        top += kNavRow;
+        int y = 16;
+        section->dividers.clear();
+        for (auto& place : section->rows)
+        {
+            y = place(y, w - kMarginX * 2);
+            section->dividers.push_back(y);
+        }
+        section->setSize(w, y + 14);
+        if (section->isVisible()) content.setSize(w, section->getHeight());
+    }
+    resetBtn.setBounds(20, getHeight() - 48, 155, 34);
+    closeBtn.setBounds(getWidth() - 136, getHeight() - 48, 112, 34);
+}
 
-    resetBtn.setBounds(14, getHeight() - 34, 140, 26);
-    closeBtn.setBounds(getWidth() - 100 - 14, getHeight() - 34, 100, 26);
+void PreferencesView::Section::paint(juce::Graphics& g)
+{
+    g.setColour(SettingsLookAndFeel::border);
+    for (int y : dividers)
+        g.fillRect(kMarginX, y, getWidth() - 2 * kMarginX, 1);
 }
 
 void PreferencesView::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff2a2a2a));
-    g.setColour(juce::Colour(0xff444444));
-    g.drawHorizontalLine(getHeight() - kFooterH, 0.0f, (float) getWidth());
+    theme.frame(g, getLocalBounds(), tr(u8"環境設定"));
+    g.setColour(juce::Colour(0xff202228));
+    g.fillRect(navigation.getBounds());
 }

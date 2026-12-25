@@ -18,6 +18,59 @@ namespace peek
 namespace
 {
 
+struct ZoomButtonsTest : FlowTest
+{
+    ZoomButtonsTest() : FlowTest("timeline zoom buttons") {}
+
+    void runTest() override
+    {
+        beginTest("the two groups change and reset only their own axis");
+        App app;
+        create(app, projectPath("Zoom"));
+        app.mc.setSize(1400, 900);
+        auto& view = app.timeline();
+        const auto corner = view.getLocalBounds().getBottomRight();
+        const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_ZOOM_IMAGE", {});
+        if (dir.isNotEmpty())
+        {
+            const auto edge = app.mc.getLocalPoint(&view, corner);
+            const auto area = juce::Rectangle<int>(edge.x - 153, edge.y - 95, 173, 116);
+            juce::FileOutputStream out(juce::File(dir).getChildFile("zoom.png"));
+            expect(out.openedOk() && out.setPosition(0) && out.truncate().wasOk()
+                   && juce::PNGImageFormat().writeImageToStream(app.mc.createComponentSnapshot(area, false, 3.0f), out));
+        }
+
+        const auto press = [&](int left, int up)
+        {
+            auto* b = dynamic_cast<juce::Button*>(view.getComponentAt(corner.translated(-left, -up)));
+            expect(b != nullptr, "button at " + juce::String(left) + ", " + juce::String(up));
+            if (b == nullptr) return;
+            expect(b->getWidth() == 18 && b->getHeight() == 18 && b->getTooltip().isNotEmpty());
+            b->triggerClick();
+            pump(90);
+        };
+        view.zoomToFitAll();
+        const double fitted = view.getHorizontalZoom();
+        view.setHorizontalZoom(40);
+        press(45, 9);
+        expectEquals(view.getHorizontalZoom(), 80.0);
+        press(63, 9);
+        expectEquals(view.getHorizontalZoom(), 40.0);
+        press(9, 63);
+        expectEquals(view.getScene().waveformZoom, 1.5);
+        press(27, 9);
+        expectEquals(view.getHorizontalZoom(), fitted);
+        expectEquals(view.getScene().waveformZoom, 1.5);
+        press(9, 45);
+        expectEquals(view.getScene().waveformZoom, 1.0);
+        press(9, 45);
+        press(9, 27);
+        expectEquals(view.getScene().waveformZoom, 1.0);
+        expectEquals(view.getHorizontalZoom(), fitted);
+    }
+};
+static ZoomButtonsTest zoomButtonsTest;
+
 struct FlowScreenTrace : FlowTest
 {
     FlowScreenTrace() : FlowTest("same touch, same screen") {}

@@ -2,40 +2,87 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
-#include <JuceHeader.h>
+#include "SettingsLookAndFeel.h"
+#include "OpenDialog.h"
 #include "../Localisation.h"
 
-// 音の機器を選ぶ画面 (曲を開いている時)。サンプリングレートは曲に合わせるので、ここでは選べないようにする
+// 音の機器を選ぶ画面。曲を開いている時だけサンプリングレートを固定する
 class AudioSettingsPage : public juce::Component,
                           private juce::ChangeListener
 {
 public:
+    enum class Mode { startup, project };
+
     // closed は、機器の選択が終わって画面が消える時に呼ばれる
-    AudioSettingsPage(juce::AudioDeviceManager& dm, std::function<void()> closed)
-        : devices(dm), onClosed(std::move(closed)),
+    AudioSettingsPage(juce::AudioDeviceManager& dm, Mode pageMode, std::function<void()> closed = {})
+        : devices(dm), mode(pageMode), onClosed(std::move(closed)),
           selector(std::make_unique<juce::AudioDeviceSelectorComponent>(dm, 0, 2, 2, 2, false, false, false, false))
     {
-        addAndMakeVisible(*selector);
-        selector->setSize(480, 380);                              // 高さは、選択欄の数に合わせて選択部品が決め直す
-        setSize(selector->getWidth(), selector->getHeight());
-        lockSampleRate(*this);
-        lockSoon();   // 選択肢は、出した後に入ることがある
+        setLookAndFeel(&theme);
+        addAndMakeVisible(viewport);
+        viewport.setViewedComponent(selector.get(), false);
+        viewport.setScrollBarsShown(true, false);
+        viewport.setScrollBarThickness(9);
+        selector->setItemHeight(34);
+        closeBtn.setComponentID("close");
+        closeBtn.setButtonText(tr(u8"閉じる"));
+        closeBtn.onClick = [this] { closeDialog(*this); };
+        addAndMakeVisible(closeBtn);
+        theme.sizePage(*this, 660, juce::jlimit(400, 560, selector->getHeight() + theme.header + theme.footer + 20));
+        refresh();
+        refreshSoon();
         devices.addChangeListener(this);
     }
+
     ~AudioSettingsPage() override
     {
         devices.removeChangeListener(this);
-        selector.reset();   // 先に、機器の変更を受け取るのを止める
+        viewport.setViewedComponent(nullptr, false);
+        selector.reset();
+        setLookAndFeel(nullptr);
         if (onClosed) onClosed();
     }
-    void resized() override { selector->setBounds(getLocalBounds()); }
+
+    void resized() override
+    {
+        viewport.setBounds(12, theme.header + 12, getWidth() - 24, getHeight() - theme.header - theme.footer - 20);
+        selector->setSize(viewport.getWidth() - viewport.getScrollBarThickness(), viewport.getHeight());
+        closeBtn.setBounds(getWidth() - 136, getHeight() - 48, 112, 34);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        theme.frame(g, getLocalBounds(), tr(u8"オーディオI/F の設定"));
+        g.setColour(theme.mint);
+        g.setFont(juce::FontOptions(14.0f, juce::Font::bold));
+        g.drawFittedText(summary, 340, 0, getWidth() - 364, theme.header, juce::Justification::centredRight, 1);
+        if (mode == Mode::project)
+        {
+            g.setColour(theme.text);
+            g.setFont(juce::FontOptions(13.0f));
+            g.drawFittedText(tr(u8"サンプリングレートはプロジェクト設定により固定されています"),
+                             24, getHeight() - theme.footer, getWidth() - 174, theme.footer, juce::Justification::centredLeft, 2);
+        }
+    }
 
 private:
-    // 機器の種類を替えると、選択肢の部品は作り直される
-    void changeListenerCallback(juce::ChangeBroadcaster*) override { lockSoon(); }
-    void lockSoon()
+    void refresh()
     {
-        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<AudioSettingsPage>(this)] { if (safe != nullptr) lockSampleRate(*safe); });
+        if (mode == Mode::project) lockSampleRate(*selector);
+        summary = tr(u8"未選択");
+        if (auto* device = devices.getCurrentAudioDevice())
+            summary = juce::String(juce::roundToInt(device->getCurrentSampleRate())) + " Hz   /   "
+                    + juce::String(device->getCurrentBufferSizeSamples()) + " samples";
+        repaint();
+    }
+
+    // 機器を替えた時に選択欄が作り直されてから表示を更新する
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { refreshSoon(); }
+    void refreshSoon()
+    {
+        juce::MessageManager::callAsync([safe = SafePointer<AudioSettingsPage>(this)] {
+            if (safe != nullptr) safe->refresh();
+        });
     }
 
     static void lockSampleRate(juce::Component& c)
@@ -50,12 +97,15 @@ private:
                     break;
                 }
         }
-        else if (auto* label = dynamic_cast<juce::Label*>(&c); label != nullptr && label->getText().containsIgnoreCase("sample rate"))
-            label->setColour(juce::Label::textColourId, juce::Colours::grey.withAlpha(0.6f));
         for (auto* child : c.getChildren()) lockSampleRate(*child);
     }
 
-    juce::AudioDeviceManager&                           devices;
-    std::function<void()>                               onClosed;
+    juce::AudioDeviceManager& devices;
+    const Mode mode;
+    std::function<void()> onClosed;
+    SettingsLookAndFeel theme;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
+    juce::Viewport viewport;
+    juce::TextButton closeBtn;
+    juce::String summary;
 };

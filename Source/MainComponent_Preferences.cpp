@@ -34,7 +34,7 @@ struct MainComponent::PreferencesPage : PreferencesView
 
         onResetDefaults = [this] { resetAll(); };
         syncFromModel();
-        setSize(520, 560);
+        SettingsLookAndFeel::sizePage(*this, 780, 610);
     }
 
 private:
@@ -106,6 +106,7 @@ private:
     // ── 一般 ──
     void addGeneral()
     {
+        addHeading(tr(u8"一般"));
         // 言語名はその言語の表記のまま (翻訳しない)。「デフォルトに戻す」では変えない
         using Lang = Localisation::Language;
         addChoice(tr(u8"言語 (Language)  ※再起動で反映"),
@@ -257,7 +258,7 @@ private:
 
     void addSavingAndLevels()
     {
-        addSectionGap();
+        addHeading(tr(u8"保存と音量"));
         // 選択肢に無い短い間隔 (1〜4 分) は、「無効」ではなく 5 分と表示する
         addChoice(tr(u8"自動保存"),
                   { { tr(u8"無効"), 0 }, { tr(u8"5 分"), 5 }, { tr(u8"10 分"), 10 }, { tr(u8"15 分"), 15 },

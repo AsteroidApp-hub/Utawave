@@ -8,19 +8,92 @@
 #include "../VST/PluginChain.h"
 #include "Meter.h"
 
-MasterPanel::MasterPanel()
-    : InsertRack(*this, insertSlotCount, (kInsertsHeight - 14) / insertSlotCount)
+namespace
 {
+constexpr int capHalf = 18;
+const juce::Colour panel { 0xff232529 }, muted { 0xffaeb3ba }, orange { 0xffff9c56 };
+}
+
+class MasterPanel::MasterLookAndFeel final : public UtawaveLookAndFeel
+{
+public:
+    int getSliderThumbRadius(juce::Slider&) override { return capHalf; }
+
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
+                          juce::Slider::SliderStyle, juce::Slider& slider) override
+    {
+        const int centre = x + w / 2;
+        g.setColour(juce::Colour(0xff101113));
+        g.fillRect(centre - 2, y, 4, h);
+        g.setColour(juce::Colour(0xff404248));
+        g.fillRect(centre + 2, y, 1, h);
+
+        const auto cap = juce::Rectangle<float>(30, 2 * capHalf - 1).withCentre({ (float) centre, pos });
+        juce::ColourGradient surface(juce::Colour(0xff595c61), 0, cap.getY(),
+                                     juce::Colour(0xff242529), 0, cap.getBottom(), false);
+        surface.addColour(0.12, juce::Colour(0xff393c40));
+        surface.addColour(0.49, juce::Colour(0xff2f3135));
+        surface.addColour(0.51, panel);
+        surface.addColour(0.90, juce::Colour(0xff36383c));
+        g.setGradientFill(surface);
+        g.fillRoundedRectangle(cap, 2);
+        g.setColour(slider.isMouseOverOrDragging() ? muted : juce::Colour(0xff101115));
+        g.drawRoundedRectangle(cap, 2, 1);
+        g.setColour(juce::Colour(0xff85868a));
+        g.drawLine(cap.getX() + 1, cap.getY() + 1, cap.getRight() - 1, cap.getY() + 1);
+        g.setColour(orange);
+        g.fillRect(cap.getX(), pos - 1, cap.getWidth(), 2.0f);
+    }
+
+    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool over, bool down) override
+    {
+        const bool control = b.getComponentID() == "reset" || b.getComponentID() == "collapse";
+        const auto fill = control ? panel : colour.isTransparent() ? juce::Colour(0xff1c1e21) : colour;
+        g.fillAll(down ? fill.darker() : over ? fill.brighter(0.12f) : fill);
+    }
+
+    void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool over, bool) override
+    {
+        auto area = b.getLocalBounds().reduced(5, 0);
+        g.setFont(juce::FontOptions(11.0f));
+        g.setColour(over ? juce::Colours::white : muted);
+        if (b.getComponentID() == "collapse")
+        {
+            const float x = b.getWidth() * 0.5f, y = b.getHeight() * 0.5f;
+            const float dx = b.getButtonText() == "<" ? 2.0f : -2.0f;
+            g.drawLine(x + dx, y - 4, x - dx, y, 1.3f);
+            g.drawLine(x - dx, y, x + dx, y + 4, 1.3f);
+        }
+        else if (b.getComponentID() == "reset")
+            g.drawText(b.getButtonText(), area, juce::Justification::centred);
+        else if (b.getButtonText() == "+" && b.getComponentID().isNotEmpty())
+        {
+            g.drawText(b.getComponentID(), area, juce::Justification::centredLeft);
+            g.setFont(juce::FontOptions(14.0f));
+            g.drawText("+", area, juce::Justification::centredRight);
+        }
+        else
+        {
+            g.setColour(b.findColour(juce::TextButton::textColourOffId));
+            g.drawText(b.getButtonText(), area, juce::Justification::centredLeft);
+        }
+    }
+};
+
+MasterPanel::MasterPanel()
+    : InsertRack(*this, insertSlotCount, (kInsertsHeight - 14) / insertSlotCount),
+      laf(std::make_unique<MasterLookAndFeel>())
+{
+    setLookAndFeel(laf.get());
     setOpaque(true);   // 全面を塗るので、下を合成しなくてよい
 
     masterLabel.setText("MASTER", juce::dontSendNotification);
-    masterLabel.setFont(juce::FontOptions(10.0f).withStyle("Bold"));
-    masterLabel.setColour(juce::Label::textColourId, AppColours::textDim);
+    masterLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    masterLabel.setColour(juce::Label::textColourId, juce::Colour(0xffdfe1e6));
     masterLabel.setJustificationType(juce::Justification::centred);
     masterLabel.addMouseListener(this, false);   // この上の右クリックでもメニューを出す
     addAndMakeVisible(masterLabel);
 
-    masterFader.setLookAndFeel(&laf);
     masterFader.setSliderStyle(juce::Slider::LinearVertical);
     masterFader.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     masterFader.setRange(minDb, maxDb, 0.1);
@@ -34,9 +107,9 @@ MasterPanel::MasterPanel()
     };
     addAndMakeVisible(masterFader);
 
-    gainLabel.setFont(juce::FontOptions(10.0f));
-    gainLabel.setColour(juce::Label::textColourId, AppColours::accent);
-    gainLabel.setJustificationType(juce::Justification::centred);
+    gainLabel.setFont(juce::FontOptions(15.0f, juce::Font::bold));
+    gainLabel.setColour(juce::Label::textColourId, orange);
+    gainLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(gainLabel);
     showGain();
 
@@ -48,6 +121,8 @@ MasterPanel::MasterPanel()
         b.onClick = std::move(click);
         addAndMakeVisible(b);
     };
+    collapseBtn.setComponentID("collapse");
+    peakResetBtn.setComponentID("reset");
     peakResetBtn.setButtonText("RESET");
     add(peakResetBtn, [this] { resetPeakHold(); });
     add(collapseBtn,  [this] { setCollapsed(!collapsed); });
@@ -56,7 +131,7 @@ MasterPanel::MasterPanel()
 
 MasterPanel::~MasterPanel()
 {
-    masterFader.setLookAndFeel(nullptr);
+    setLookAndFeel(nullptr);
     if (pluginChain) pluginChain->onChainChanged = nullptr;
 }
 
@@ -107,7 +182,10 @@ void MasterPanel::showState()
 void MasterPanel::setLevels(float pL, float pR, float vL, float vR, float hL, float hR)
 {
     const auto same = [](float a, float b) { return std::abs(a - b) < 0.3f; };   // 見て分からない差は描き直さない
-    if (same(pL, peakLdb) && same(pR, peakRdb) && same(vL, vuLdb) && same(vR, vuRdb) && same(hL, holdLdb) && same(hR, holdRdb))
+    // 小さな変化でも 0 dBFS をまたいだらクリップ表示を更新する。
+    const bool wasClipped = juce::jmax(holdLdb, holdRdb) >= MeterDraw::kRedDb;
+    const bool clipped = juce::jmax(hL, hR) >= MeterDraw::kRedDb;
+    if (wasClipped == clipped && same(pL, peakLdb) && same(pR, peakRdb) && same(vL, vuLdb) && same(vR, vuRdb) && same(hL, holdLdb) && same(hR, holdRdb))
         return;
     peakLdb = pL; peakRdb = pR;
     vuLdb   = vL; vuRdb   = vR;
@@ -137,46 +215,65 @@ void MasterPanel::resetPeakHold()
 
 MasterPanel::Column MasterPanel::column() const
 {
-    constexpr int labels = 24, bottom = 52, gap = 6;   // 「PEAK」と「L R」/ 数値と RESET / 「OK」との間
-    const int y    = (insertSlotsVisible ? insertsArea().getBottom() : kTop) + 8;
-    const int clip = getHeight() - bottom - kClipHeight;
-    return { y, y + labels, juce::jmax(40, clip - gap - y - labels), clip };
-}
-
-int MasterPanel::groupX(int group) const
-{
-    constexpr int pair = kMeterWidth * 2 + kMeterGap;
-    const int x = (getWidth() - (pair * 2 + kFaderWidth + kGroupGap * 2)) / 2;
-    return group == 0 ? x : group == 1 ? x + pair + kGroupGap : x + pair + kFaderWidth + kGroupGap * 2;
+    const int labels = (insertSlotsVisible ? insertsArea().getBottom() : kTop) + 14;
+    const int top = labels + 28;
+    return { labels, top, juce::jmax(1, getHeight() - kFooterHeight - 50 - top) };
 }
 
 void MasterPanel::resized()
 {
-    collapseBtn.setBounds(collapsed ? (getWidth() - 18) / 2 : 6, 6, 18, 18);
+    collapseBtn.setBounds(0, 0, collapsed ? getWidth() : 28, kTop - 1);
     if (chipsShown()) placeChips(insertsArea(), kInsertsHeight);
     else              hideChips();
     if (collapsed) return;
 
     const auto c = column();
-    masterLabel .setBounds(0, 4, getWidth(), 18);
-    masterFader .setBounds(groupX(1), c.top, kFaderWidth, c.height);
-    gainLabel   .setBounds(0, getHeight() - 50, getWidth(), 16);
-    peakResetBtn.setBounds(6, getHeight() - 26, getWidth() - 12, 20);
+    const int footer = getHeight() - kFooterHeight;
+    masterLabel.setBounds(28, 0, juce::jmax(0, getWidth() - 56), kTop);
+    // つまみの上下に半分ずつ余白を確保し、可動域をメーターの両端に合わせる
+    masterFader.setBounds(getWidth() - 8 - kFaderWidth, c.top - capHalf, kFaderWidth, c.height + capHalf * 2);
+    gainLabel.setBounds(getWidth() - 91, footer - 30, 83, 24);
+    peakResetBtn.setBounds(getWidth() - 62, footer + 1, 60, kFooterHeight - 2);
 }
 
 // ── 描画 ────────────────────────────────────────────────────────────
 
 void MasterPanel::paint(juce::Graphics& g)
 {
-    g.fillAll(AppColours::headerBg);
-    g.setColour(AppColours::separator);
-    g.drawLine(0.0f, 0.0f, 0.0f, (float) getHeight(), 1.0f);
+    g.fillAll(panel);
+    g.setColour(juce::Colour(0xff151619));
+    g.fillRect(0, 0, 1, getHeight());
+    g.fillRect(0, kTop - 1, getWidth(), 1);
 
     if (collapsed) { drawCollapsed(g); return; }
-    drawPair(g, "PEAK", groupX(0), peakLdb, peakRdb, holdLdb, holdRdb);
-    drawPair(g, "VU",   groupX(2), vuLdb, vuRdb, -96.0f, -96.0f);
+    if (insertSlotsVisible)
+    {
+        paintRack(g);
+        g.setColour(juce::Colour(0xff151619));
+        g.fillRect(0, insertsArea().getBottom() + 5, getWidth(), 1);
+    }
+
+    drawPair(g, "PEAK", 8, peakLdb, peakRdb, holdLdb, holdRdb);
+    drawPair(g, "VU", 49, vuLdb, vuRdb, -96.0f, -96.0f);
     drawClip(g);
-    if (insertSlotsVisible) paintRack(g);
+
+    const auto c = column();
+    const int x = masterFader.getX();
+    for (int db = (int) minDb; db <= (int) maxDb; ++db)
+    {
+        const bool major = db % 6 == 0;
+        if (! major && c.height < 150) continue;
+        const int y = masterFader.getY() + juce::roundToInt(masterFader.getPositionOfValue(db));
+        g.setColour(db == 0 ? juce::Colours::white : juce::Colour(major ? 0xff747981 : 0xff56595e));
+        g.fillRect(x, y, db == 0 ? 11 : major ? 6 : 3, 1);
+        if (! major || (db < -36 && db % 12 != 0)) continue;
+        if (c.height < 150 && db != 0 && db % 12 != 0) continue;
+        if (c.height < 80 && db != 0 && db != -60) continue;
+        if (c.height < 18) continue;
+        g.setColour(db == 0 ? juce::Colours::white : muted);
+        g.setFont(juce::FontOptions(10.5f, db == 0 ? juce::Font::bold : juce::Font::plain));
+        g.drawText(db > 0 ? "+6" : juce::String(db), x - 26, y - 6, 22, 12, juce::Justification::centredRight);
+    }
 }
 
 void MasterPanel::drawMeter(juce::Graphics& g, juce::Rectangle<int> b, float db, float holdDb)
@@ -188,9 +285,11 @@ void MasterPanel::drawPair(juce::Graphics& g, const char* title, int x, float le
 {
     const auto c = column();
     const int x2 = x + kMeterWidth + kMeterGap;
-    g.setColour(AppColours::textDim);
-    g.setFont(juce::FontOptions(9.0f));
-    g.drawText(title, x, c.labels, kMeterWidth * 2 + kMeterGap, 12, juce::Justification::centred);
+    g.setColour(juce::Colour(0xffced1d6));
+    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    g.drawText(title, x - 6, c.labels, kMeterWidth * 2 + kMeterGap + 12, 12, juce::Justification::centred);
+    g.setColour(muted);
+    g.setFont(juce::FontOptions(10.0f));
     g.drawText("L", x,  c.labels + 13, kMeterWidth, 9, juce::Justification::centred);
     g.drawText("R", x2, c.labels + 13, kMeterWidth, 9, juce::Justification::centred);
     drawMeter(g, { x,  c.top, kMeterWidth, c.height }, left,  holdLeft);
@@ -222,12 +321,17 @@ void MasterPanel::drawCollapsed(juce::Graphics& g)
 void MasterPanel::drawClip(juce::Graphics& g)
 {
     const bool clipped = juce::jmax(holdLdb, holdRdb) >= MeterDraw::kRedDb;
-    const juce::Rectangle<int> area(6, column().clip, getWidth() - 12, kClipHeight);
-    g.setColour(clipped ? AppColours::meterRed : AppColours::buttonBg);
-    g.fillRoundedRectangle(area.toFloat(), 2.0f);
-    g.setColour(clipped ? juce::Colours::white : AppColours::textDim);
-    g.setFont(juce::FontOptions(9.0f));
-    g.drawText(clipped ? "CLIP!" : "OK", area, juce::Justification::centred);
+    const int y = getHeight() - kFooterHeight;
+    g.setColour(juce::Colour(0xff151619));
+    g.fillRect(0, y, getWidth(), 1);
+    if (clipped)
+    {
+        g.setColour(AppColours::meterRed);
+        g.fillRoundedRectangle(6, (float) y + 6, 52, 23, 3);
+    }
+    g.setColour(clipped ? juce::Colours::white : juce::Colour(0xff89d3b8));
+    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+    g.drawText(clipped ? "CLIP!" : "OK", 11, y, 46, kFooterHeight, juce::Justification::centredLeft);
 }
 
 // ── マウス ──────────────────────────────────────────────────────────

@@ -96,11 +96,11 @@ private:
     void undoRedo(const char* what, const juce::String& before)
     {
         const auto after = state();
-        expect(before != after, juce::String(what) + ": nothing changed");
+        expect(before != after, juce::String::fromUTF8(what) + ": nothing changed");
         app->pressUndo();
-        expect(state() == before, juce::String(what) + ": undo " + firstDifference(before, state()));
+        expect(state() == before, juce::String::fromUTF8(what) + ": undo " + firstDifference(before, state()));
         app->pressRedo();
-        expect(state() == after, juce::String(what) + ": redo " + firstDifference(after, state()));
+        expect(state() == after, juce::String::fromUTF8(what) + ": redo " + firstDifference(after, state()));
         app->pressUndo();
         pump(20);
     }
@@ -109,7 +109,7 @@ private:
     {
         const auto before = state();
         open();
-        expect(Menu::choose(path), juce::String(what) + ": cannot be chosen");
+        expect(Menu::choose(path), juce::String::fromUTF8(what) + ": cannot be chosen");
         if (check) check();
         undoRedo(what, before);
     }
@@ -117,15 +117,15 @@ private:
     {
         open();
         const auto got = Menu::text();
-        expect(got == expected.joinIntoString("\n"), juce::String(what) + ": the menu has\n" + got);
+        expect(got == expected.joinIntoString("\n"), juce::String::fromUTF8(what) + ": the menu has\n" + got);
     }
     void noChange(const char* what, std::function<void()> action)
     {
         const auto before = state();
         const int undoable = app->undo().getNumActionsInCurrentTransaction();
         action();
-        expect(state() == before, juce::String(what) + ": changed " + firstDifference(before, state()));
-        expectEquals(app->undo().getNumActionsInCurrentTransaction(), undoable, juce::String(what) + ": an empty step in the undo history");
+        expect(state() == before, juce::String::fromUTF8(what) + ": changed " + firstDifference(before, state()));
+        expectEquals(app->undo().getNumActionsInCurrentTransaction(), undoable, juce::String::fromUTF8(what) + ": an empty step in the undo history");
     }
 
     // ── タイムラインのクリップ ──

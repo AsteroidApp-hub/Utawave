@@ -5,6 +5,54 @@
 
 #include "TimelineView.h"
 
+void TimelineView::ZoomButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    // 横は −/＋/全体表示、縦は ＋/−/等倍。各グループの外側だけを丸める。
+    const bool vertical = axis == ZoomAxis::amplitude;
+    const bool first = action == (vertical ? ZoomAction::in : ZoomAction::out);
+    const bool last = action == ZoomAction::reset;
+    juce::Path background;
+    background.addRoundedRectangle(0, 0, (float) getWidth(), (float) getHeight(), 3, 3,
+                                   first, vertical ? first : last, vertical ? last : first, last);
+    g.setColour(juce::Colour(down ? 0xffff9c56 : over ? 0xff4a4e54 : 0xff303236));
+    g.fillPath(background);
+    if (! first)
+    {
+        g.setColour(juce::Colour(0xff202124));
+        g.fillRect(0, 0, vertical ? getWidth() : 1, vertical ? 1 : getHeight());
+    }
+
+    juce::Path icon;
+    if (last)
+    {
+        for (float side : { -1.0f, 1.0f })
+        {
+            icon.startNewSubPath(7 * side, -5.5f);
+            icon.lineTo(7 * side, 5.5f);
+            icon.startNewSubPath(2 * side, -2.5f);
+            icon.lineTo(4.5f * side, 0);
+            icon.lineTo(2 * side, 2.5f);
+        }
+        icon.startNewSubPath(-4.5f, 0);
+        icon.lineTo(4.5f, 0);
+        if (vertical) icon.applyTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::halfPi));
+    }
+    else
+    {
+        icon.startNewSubPath(-5, 0);
+        icon.lineTo(5, 0);
+        if (action == ZoomAction::in)
+        {
+            icon.startNewSubPath(0, -5);
+            icon.lineTo(0, 5);
+        }
+    }
+    g.setColour(juce::Colour(down ? 0xff1b1b1b : over ? 0xffffaf73 : last ? 0xffe5e8eb : 0xffced1d6));
+    const auto centre = getLocalBounds().toFloat().getCentre();
+    g.strokePath(icon, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                 juce::AffineTransform::scale(16.0f / 18.0f).translated(centre.x, centre.y));
+}
+
 // 横の拡大率と位置を変える。ルーラーとスクロールバーも同じ値にそろえる
 void TimelineView::showAt(double newPixelsPerBeat, double newScrollX)
 {

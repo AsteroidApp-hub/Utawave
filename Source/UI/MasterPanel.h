@@ -55,18 +55,17 @@ public:
     std::function<void(double)>      onMasterGainChanged;
 
 private:
-    static constexpr int kTop { 28 };          // 「MASTER」の下
+    static constexpr int kTop { 31 };          // 「MASTER」の下
     static constexpr int kInsertsHeight { 130 };
-    static constexpr int kClipHeight { 16 };
-    static constexpr int kMeterWidth { 16 }, kMeterGap { 3 }, kFaderWidth { 28 }, kGroupGap { 8 };
+    static constexpr int kFooterHeight { 35 };
+    static constexpr int kMeterWidth { 11 }, kMeterGap { 3 }, kFaderWidth { 44 };
     static constexpr float minDb = -60.0f;
     static constexpr float maxDb =  6.0f;
 
     // メーターとフェーダーの縦の範囲。開閉しても高さが変わらないように、ここだけで計算する
-    struct Column { int labels, top, height, clip; };
+    struct Column { int labels, top, height; };
     Column column() const;
-    juce::Rectangle<int> insertsArea() const { return { 6, kTop, getWidth() - 12, kInsertsHeight }; }
-    int groupX(int group) const;               // 0 = PEAK / 1 = フェーダー / 2 = VU
+    juce::Rectangle<int> insertsArea() const { return { 2, kTop + 7, getWidth() - 4, kInsertsHeight }; }
     bool chipsShown() const { return insertSlotsVisible && !collapsed; }
 
     void showState();                          // 折りたたみと INS の表示を部品に反映する
@@ -77,7 +76,8 @@ private:
     void drawCollapsed(juce::Graphics&);
     void drawClip(juce::Graphics&);
 
-    UtawaveLookAndFeel laf;
+    class MasterLookAndFeel;
+    std::unique_ptr<MasterLookAndFeel> laf;
     juce::Slider        masterFader;
     juce::Label         masterLabel;
     juce::Label         gainLabel;

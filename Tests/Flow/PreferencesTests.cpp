@@ -14,6 +14,7 @@
  #include <CoreMIDI/CoreMIDI.h>   // JUCE より先に読む (Point などの名前が重なるため)
 #endif
 #include "FlowCommon.h"
+#include "../../Source/UI/AudioSettingsPage.h"
 #include "../../Source/UI/PianoRollEditor.h"
 #include "../../Source/VST/PluginChain.h"
 #include "../../Source/Audio/builtin/BuiltInCompressor.h"
@@ -103,7 +104,7 @@ struct PrefsWindow
             if (dynamic_cast<juce::ComboBox*>(&c) == nullptr && dynamic_cast<juce::Slider*>(&c) == nullptr) return;
             juce::Label* nearest = nullptr;
             for (auto* l : labels)
-                if (l->getY() <= c.getY() && (nearest == nullptr || l->getY() > nearest->getY())) nearest = l;
+                if (l->getParentComponent() == c.getParentComponent() && l->getY() <= c.getY() && (nearest == nullptr || l->getY() > nearest->getY())) nearest = l;
             out.push_back({ nearest != nullptr ? nearest->getText() : juce::String("?"), &c });
         });
         return out;
@@ -304,26 +305,64 @@ private:
             expect(want[i] == got[i], when + "\n    want " + want[i] + "\n    got  " + got[i]);
     }
 
-    void saveImage(PrefsWindow& w, const juce::String& name)
+    void saveImage(juce::Component& page, const juce::String& name)
     {
         const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_PREFS_IMAGE", {});
         if (dir.isEmpty()) return;
+        auto file = juce::File(dir).getChildFile(name + ".png");
+        file.getParentDirectory().createDirectory();
+        juce::FileOutputStream stream(file);
+        expect(stream.openedOk() && stream.setPosition(0) && stream.truncate().wasOk()
+               && juce::PNGImageFormat().writeImageToStream(page.createComponentSnapshot(page.getLocalBounds()), stream));
+    }
+
+    void checkSections(PrefsWindow& w)
+    {
+        int count = 0;
         eachChild(w.page(), [&](juce::Component& c)
         {
-            if (auto* v = dynamic_cast<juce::Viewport*>(&c))
-            {
-                auto* p = v->getViewedComponent();
-                juce::Image img(juce::Image::RGB, p->getWidth(), p->getHeight(), true);
-                juce::Graphics g(img);
-                g.fillAll(juce::Colour(0xff2a2a2a));
-                p->paintEntireComponent(g, false);
-                auto f = juce::File(dir).getChildFile(name + ".png");
-                f.getParentDirectory().createDirectory();
-                f.deleteFile();
-                juce::FileOutputStream os(f);
-                juce::PNGImageFormat().writeImageToStream(img, os);
-            }
+            if (c.getComponentID() != "category") return;
+            auto& button = dynamic_cast<juce::TextButton&>(c);
+            button.onClick();
+            expect(button.getToggleState());
+            int visible = 0;
+            for (auto& item : w.controls())
+                if (item.second->isShowing()) ++visible;
+            expect(visible > 0, button.getButtonText());
+            saveImage(w.page(), "category-" + juce::String(++count));
         });
+        expect(count >= 7);
+        w.button(u8"一般")->onClick();
+    }
+
+    void checkAudio(App& app)
+    {
+        beginTest("sample rate is locked only in the project");
+        auto* current = juce::LocalisedStrings::getCurrentMappings();
+        auto previous = current ? std::make_unique<juce::LocalisedStrings>(*current) : nullptr;
+        const juce::ScopeGuard restore { [&] { juce::LocalisedStrings::setCurrentMappings(previous.release()); } };
+        Localisation::install(Localisation::Language::Japanese);
+        for (auto mode : { AudioSettingsPage::Mode::startup, AudioSettingsPage::Mode::project })
+        {
+            AudioSettingsPage page(app.engine().getDeviceManager(), mode);
+            pump(30);
+            bool found = false;
+            eachChild(page, [&](juce::Component& c)
+            {
+                auto* box = dynamic_cast<juce::ComboBox*>(&c);
+                if (box == nullptr || ! box->getText().endsWithIgnoreCase("Hz")) return;
+                found = true;
+                expect(box->isEnabled() == (mode == AudioSettingsPage::Mode::startup));
+            });
+            expect(found);
+            saveImage(page, mode == AudioSettingsPage::Mode::startup ? "audio-startup" : "audio-project");
+            page.setSize(500, 320);
+            eachChild(page, [&](juce::Component& c)
+            {
+                if (auto* selector = dynamic_cast<juce::AudioDeviceSelectorComponent*>(&c))
+                    expect(selector->getWidth() <= selector->getParentWidth());
+            });
+        }
     }
 
     void runTest() override
@@ -345,6 +384,7 @@ private:
             app.saveTo(file);
             defaults = everySetting(app, scratch);
 
+            checkAudio(app);
             beginTest("every item on the screen is covered by this test");
             juce::StringArray defaultScreen;
             {
@@ -352,7 +392,7 @@ private:
                 expect(w.window != nullptr, "the window opens");
                 if (w.window == nullptr) return;
                 defaultScreen = w.shown();
-                saveImage(w, "default");
+                checkSections(w);
                 for (auto& [name, c] : w.controls())
                 {
                     bool known = checkedSeparately(name);
@@ -384,7 +424,7 @@ private:
                     pump(60);
                 }
                 changedScreen = w.shown();
-                saveImage(w, "changed");
+                saveImage(w.page(), "changed");
                 for (int i = 0; i < changedScreen.size(); ++i)
                     expect(changedScreen[i] != defaultScreen[i] || checkedSeparately(changedScreen[i]), "still the default: " + changedScreen[i]);
                 w.reopen();
@@ -535,7 +575,8 @@ private:
             expect(docs.createDirectory().wasOk() && docs.getChildFile("help.html").replaceWithText("<html></html>"));
             w.reopen();
             expect(shown(), "help, link");
-            saveImage(w, "with_help");
+            w.button(u8"配信")->onClick();
+            saveImage(w.page(), "with_help");
         }
         w.reopen();
         expect(! shown());

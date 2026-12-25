@@ -160,7 +160,10 @@ public:
                 if (p >= text.size() || text[p] != '(') continue;
                 ++p;
                 // 引数の最初の 200 文字に、かな/漢字を含む u8 リテラルがあるか
-                const auto arg = juce::String::fromUTF8(text.substr(p, juce::jmin<size_t>(200, text.size() - p)).c_str())
+                // UTF-8 の途中で切ると fromUTF8 の検証に失敗するので文字境界まで戻す
+                auto end = juce::jmin(p + 200, text.size());
+                while (end > p && end < text.size() && (text[end] & 0xc0) == 0x80) --end;
+                const auto arg = juce::String::fromUTF8(text.substr(p, end - p).c_str())
                                      .upToFirstOccurrenceOf(")", false, false);
                 if (! arg.contains("u8\"")) continue;
                 const auto lit = arg.fromFirstOccurrenceOf("u8\"", false, false).upToFirstOccurrenceOf("\"", false, false);

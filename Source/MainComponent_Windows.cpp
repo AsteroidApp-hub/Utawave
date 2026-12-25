@@ -196,12 +196,13 @@ void MainComponent::showShortcutsDialog()
 
 void MainComponent::showAudioSettings()
 {
-    auto* page = new AudioSettingsPage(audioEngine.getDeviceManager(), [safe = juce::Component::SafePointer<MainComponent>(this)]
+    auto* page = new AudioSettingsPage(audioEngine.getDeviceManager(), AudioSettingsPage::Mode::project, [safe = juce::Component::SafePointer<MainComponent>(this)]
     {
         if (safe == nullptr || safe->shuttingDown) return;
         // 機器を替えた結果、曲や音声ファイルのレートと合わなくなっていることがある
         safe->sampleRate.matchDeviceToSong();
         safe->sampleRate.warnIfMismatched();
     });
-    audioSettingsWindow = openDialog(page, "Audio Settings", AppColours::panelBg, true);
+    audioSettingsWindow = openDialog(page, tr(u8"オーディオI/F の設定"), AppColours::panelBg, true);
+    audioSettingsWindow->setResizeLimits(500, 320, 16384, 16384);
 }

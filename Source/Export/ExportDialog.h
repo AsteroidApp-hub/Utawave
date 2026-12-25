@@ -31,13 +31,14 @@ public:
         std::vector<TrackInfo> tracks;
     };
 
-    ExportDialog(const Context& ctx);
+    explicit ExportDialog(const Context& ctx);
+    ~ExportDialog() override;
 
     std::function<void(const ExportEngine::Options&)> onExport;
     std::function<void()> onCancel;
 
     void resized() override;
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff1a1a1a)); }
+    void paint(juce::Graphics&) override;
 
 private:
     // 画面の部品の準備 (まとまりごと)
@@ -47,25 +48,29 @@ private:
     void setUpTargets();
     void setUpFolder();
 
+    void updateSummary();
+    void resetSettings();
     void formatChanged();
     void bitDepthChanged();
     void showUsedFields();    // 範囲とモードの選択に合わせて、使う欄だけを出す
 
     // 画面の内容を options へ。使えない内容なら案内を出して false
     void doExport();
-    bool readRange (ExportEngine::Options&) const;
+    bool readRange (ExportEngine::Options&, bool warn) const;
     bool readFolder(ExportEngine::Options&) const;
     bool readTracks(ExportEngine::Options&) const;
     void readFormat(ExportEngine::Options&) const;
     void chooseFolder();
 
     Context context;
+    std::unique_ptr<juce::LookAndFeel> theme;
 
     // このダイアログは独立した DialogWindow として表示されるため、MainComponent 側の
     // TooltipWindow は届かない。ダイアログ内の setTooltip を機能させるため自前で持つ。
     juce::TooltipWindow tooltipWindow { this };
 
-    juce::Label      titleLabel;
+    juce::Label      titleLabel, settingsLabel, modeHint, summaryLabel, detailLabel, extensionLabel;
+    juce::TextButton resetBtn { tr(u8"リセット") };
 
     juce::Label      rangeLabel;
     juce::TextButton rangeProjectBtn { tr(u8"プロジェクト全体") };
@@ -76,7 +81,8 @@ private:
     juce::TextEditor barStartEditor, barEndEditor;
 
     juce::Label      formatLabel, mp3BitrateLabel, sampleRateLabel, bitDepthLabel;
-    juce::ComboBox   formatBox, mp3BitrateBox, sampleRateBox, bitDepthBox;
+    juce::TextButton wavBtn { "WAV" }, aiffBtn { "AIFF" }, mp3Btn { "MP3" };
+    juce::ComboBox   mp3BitrateBox, sampleRateBox, bitDepthBox;
     bool             floatDepthBeforeAiff = false;   // AIFF を選んで 32bit float から 24bit に変わったか
 
     juce::ToggleButton ditherBtn      { tr(u8"TPDFディザ (16/24bit)") };

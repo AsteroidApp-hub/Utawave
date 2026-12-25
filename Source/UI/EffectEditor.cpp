@@ -233,18 +233,14 @@ void EffectEditor::paint(juce::Graphics& g)
 {
     g.setGradientFill({ juce::Colour(0xff32343a), 0, 0, juce::Colour(0xff202126), 0, (float) getHeight(), false });
     g.fillAll();
-    g.setColour(ember);
-    const int heights[] = { 7, 16, 22, 14, 8 };
-    for (int i = 0; i < 5; ++i)
-        g.fillRoundedRectangle(19.0f + 5.0f * (float) i, 31.0f - (float) heights[i] / 2, 3, (float) heights[i], 1.5f);
     g.setColour(juce::Colours::white);
     g.setFont(juce::FontOptions(17.0f, juce::Font::bold));
-    g.drawText("Utawave", 50, 0, 74, 62, juce::Justification::centredLeft);
+    g.drawText("Utawave", 19, 0, 74, 62, juce::Justification::centredLeft);
     g.setColour(muted.withAlpha(0.35f));
-    g.fillRect(131, 21, 1, 20);
+    g.fillRect(100, 21, 1, 20);
     g.setColour(juce::Colours::white);
     g.setFont(juce::FontOptions(19.0f, juce::Font::bold));
-    g.drawText(title, 146, 0, 155, 62, juce::Justification::centredLeft);
+    g.drawText(title, 115, 0, 186, 62, juce::Justification::centredLeft);
 
     if (graph.isEmpty()) return;
     g.setColour(juce::Colours::white.withAlpha(0.10f));

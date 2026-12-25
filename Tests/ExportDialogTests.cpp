@@ -51,7 +51,7 @@ public:
         auto* tick   = findButton<juce::ToggleButton>(dlg, "Track-2");
         auto* mix    = findButton<juce::TextButton>(dlg, tr(u8"ミックスダウン"));
         auto* stems  = findButton<juce::TextButton>(dlg, tr(u8"トラック書き出し"));
-        auto* go     = findButton<juce::TextButton>(dlg, tr(u8"書き出し"));
+        auto* go     = dynamic_cast<juce::TextButton*>(dlg.findChildWithID("export"));
         expect(tick != nullptr && mix != nullptr && stems != nullptr && go != nullptr, "buttons exist");
         if (tick == nullptr || mix == nullptr || stems == nullptr || go == nullptr) return;
 
@@ -64,10 +64,80 @@ public:
         go->onClick();
         expect(got == std::vector<int> { 0, 2, 3 }, "2-mix uses every track");
         expectEquals(calls, 2);
+        testLayout();
         testTrackList();
         testAiffDepth();
         testFileNames();
         testJobs();
+    }
+
+    void testLayout()
+    {
+        beginTest("Studio: mode changes the right column and the estimate follows the output");
+        ExportDialog::Context ctx;
+        ctx.defaultBaseName = "Midnight Wave";
+        ctx.defaultFolder = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Music/Utawave/Exports");
+        ctx.projectEndSec = 192;
+        ctx.projectEndBar = 96;
+        ctx.projectBits = 24;
+        ctx.barToSec = [](int bar) { return (bar - 1) * 2.0; };
+        for (const auto* name : { "Lead Vocal", "Harmony L", "Harmony R", "Chorus", "Piano", "Guitar", "Bass", "Drums" })
+        {
+            const int i = (int) ctx.tracks.size();
+            ctx.tracks.push_back({ i, name, juce::Colour::fromHSV((float) i / 8, 0.5f, 1.0f, 1.0f), i >= 5 });
+        }
+        ExportDialog dlg(ctx);
+        auto* summary = dynamic_cast<juce::Label*>(dlg.findChildWithID("summary"));
+        auto* go = dynamic_cast<juce::TextButton*>(dlg.findChildWithID("export"));
+        auto* stems = findButton<juce::TextButton>(dlg, tr(u8"トラック書き出し"));
+        auto* bars = findButton<juce::TextButton>(dlg, tr(u8"小節範囲"));
+        auto* mp3 = findButton<juce::TextButton>(dlg, "MP3");
+        ExportTrackList* list = nullptr;
+        for (auto* child : dlg.getChildren())
+            if (auto* l = dynamic_cast<ExportTrackList*>(child)) list = l;
+        expect(summary && go && stems && bars && mp3 && list);
+        if (! summary || ! go || ! stems || ! bars || ! mp3 || ! list) return;
+        const auto snapshot = [&](const juce::String& name)
+        {
+            const auto image = dlg.createComponentSnapshot(dlg.getLocalBounds());
+            expect(image.isValid());
+            if (auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_EXPORT_SNAPSHOTS", {}); dir.isNotEmpty())
+            {
+                juce::FileOutputStream stream(juce::File(dir).getChildFile(name + ".png"));
+                expect(stream.openedOk() && stream.setPosition(0) && stream.truncate().wasOk()
+                       && juce::PNGImageFormat().writeImageToStream(image, stream));
+            }
+        };
+        expect(! list->isVisible() && stems->getX() > dlg.getWidth() / 2);
+        expect(summary->getText().contains("03:12") && summary->getText().contains("55.3 MB"));
+        snapshot("mix");
+        stems->setToggleState(true, juce::sendNotificationSync);
+        expect(list->isVisible() && list->getY() > stems->getBottom());
+        expect(summary->getText().contains("304.1 MB") && go->getButtonText().contains("8"));
+        snapshot("tracks");
+        list->tickAll(false);
+        expect(! go->isEnabled());
+        list->tickAll(true);
+        list->getRow(0).stereo.setToggleState(true, juce::sendNotificationSync);
+        expect(go->isEnabled() && summary->getText().contains("331.8 MB"));
+        mp3->setToggleState(true, juce::sendNotificationSync);
+        expect(summary->getText().contains("36.9 MB"));
+        bars->setToggleState(true, juce::sendNotificationSync);
+        dlg.setSize(720, 530);
+        for (auto* c : dlg.getChildren())
+            if (c->isVisible()) expect(! c->getBounds().isEmpty() && dlg.getLocalBounds().contains(c->getBounds()));
+        snapshot("compact");
+        auto* endBar = dynamic_cast<juce::TextEditor*>(dlg.findChildWithID("endBar"));
+        expect(endBar != nullptr);
+        if (endBar != nullptr)
+        {
+            endBar->setText("0", false);
+            endBar->onTextChange();
+            expect(! go->isEnabled());
+            endBar->setText("8", false);
+            endBar->onTextChange();
+            expect(go->isEnabled() && summary->getText().contains("00:16"));
+        }
     }
 
     // トラックの一覧: チェックをなぞる・すべて選択・トラックごとの設定
@@ -234,38 +304,39 @@ public:
         ExportDialog dlg(ctx);
         ExportEngine::Options got;
         dlg.onExport = [&] (const ExportEngine::Options& o) { got = o; };
-        auto* go = findButton<juce::TextButton>(dlg, tr(u8"書き出し"));
-        juce::ComboBox *format = nullptr, *depth = nullptr;
+        auto* go = dynamic_cast<juce::TextButton*>(dlg.findChildWithID("export"));
+        auto* wav = findButton<juce::TextButton>(dlg, "WAV");
+        auto* aiff = findButton<juce::TextButton>(dlg, "AIFF");
+        juce::ComboBox* depth = nullptr;
         std::function<void(juce::Component&)> visit = [&] (juce::Component& c)
         {
             for (auto* k : c.getChildren())
             {
                 if (auto* b = dynamic_cast<juce::ComboBox*>(k))
                 {
-                    if (b->getNumItems() > 1 && b->getItemText(1) == "AIFF") format = b;
                     if (b->indexOfItemId(24) >= 0 && b->indexOfItemId(32) >= 0) depth = b;
                 }
                 visit(*k);
             }
         };
         visit(dlg);
-        expect(go != nullptr && format != nullptr && depth != nullptr, "controls exist");
-        if (go == nullptr || format == nullptr || depth == nullptr) return;
+        expect(go != nullptr && wav != nullptr && aiff != nullptr && depth != nullptr, "controls exist");
+        if (go == nullptr || wav == nullptr || aiff == nullptr || depth == nullptr) return;
 
         go->onClick();
         expectEquals(got.bitDepth, 32);
-        format->setSelectedId(2, juce::sendNotificationSync);
+        aiff->setToggleState(true, juce::sendNotificationSync);
         go->onClick();
         expectEquals(got.bitDepth, 24);
         expect(got.dither, "dither is on again for 24 bit");
         expect(! depth->isItemEnabled(32), "32 cannot be picked for AIFF");
-        format->setSelectedId(1, juce::sendNotificationSync);
+        wav->setToggleState(true, juce::sendNotificationSync);
         go->onClick();
         expectEquals(got.bitDepth, 32);
         expect(! got.dither, "no dither for float");
-        format->setSelectedId(2, juce::sendNotificationSync);
+        aiff->setToggleState(true, juce::sendNotificationSync);
         depth->setSelectedId(16, juce::sendNotificationSync);   // 自分で選んだ値は戻さない
-        format->setSelectedId(1, juce::sendNotificationSync);
+        wav->setToggleState(true, juce::sendNotificationSync);
         go->onClick();
         expectEquals(got.bitDepth, 16);
     }

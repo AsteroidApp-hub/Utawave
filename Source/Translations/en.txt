@@ -815,3 +815,14 @@ countries: us gb
 "ルーム" = "Room"
 "ホール" = "Hall"
 "薄く" = "Subtle"
+"書き出し設定" = "Export settings"
+"選んだトラックを1つずつ別のファイルに保存します。" = "Save each selected track as a separate file."
+"ミュート中のトラックを除き、1つのファイルにまとめます。" = "Mix all unmuted tracks into one file."
+"書き出し設定を初期状態に戻しますか？" = "Reset all export settings to their defaults?"
+"{N}件を書き出す" = "Export ({N})"
+
+"一般" = "General"
+"保存と音量" = "Saving & Levels"
+
+"最近使ったプロジェクトはありません" = "No recent projects"
+"ダブルクリックまたは Enter で開く" = "Double-click or press Enter to open"

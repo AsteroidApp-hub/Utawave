@@ -7,6 +7,7 @@
 #include "../Audio/AudioDeviceSettings.h"
 #include "../Project/UpdateChecker.h"
 #include "AdPanel.h"
+#include "SettingsLookAndFeel.h"
 
 // 円形リフレッシュ (2 本矢印) アイコンボタン。「保存先を既定に戻す」用。TextButton を継承して
 // 背景は LookAndFeel を再利用 (隣の「…」ボタンと統一感)、上に 2 本の弧 + 矢尻を自前描画する。
@@ -20,7 +21,7 @@ public:
 
         auto bnd = getLocalBounds().toFloat();
         const float cx = bnd.getCentreX(), cy = bnd.getCentreY();
-        const float r  = juce::jmin (bnd.getWidth(), bnd.getHeight()) * 0.28f;
+        const float r  = juce::jmin (bnd.getWidth(), bnd.getHeight()) * 0.22f;
         const float thick = juce::jmax (1.6f, r * 0.26f);
         const float hlen  = r * 0.85f;   // 矢尻の長さ (前方)
         const float hw    = r * 0.62f;   // 矢尻の半幅
@@ -80,6 +81,8 @@ public:
     int getNumRows() override;
     void paintListBoxItem(int rowNumber, juce::Graphics& g,
                           int width, int height, bool rowIsSelected) override;
+    juce::String getTooltipForRow(int row) override;
+    void returnKeyPressed(int row) override;
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
 
 private:
@@ -96,6 +99,7 @@ private:
     static juce::File defaultProjectLocation();
     void persistProjectLocation(const juce::String& path);   // 空 = 既定へリセット
     void browseExisting();
+    void openRecent(int row);
     void createNewProject();
     void refreshRecents();
     void showDeviceDialog();
@@ -117,7 +121,7 @@ private:
     // 文字以外がクリック対象にならないよう、ヒット領域をテキスト幅に限定する。
     void layoutUpdateBanner();
 
-    // 3 カラム (左:新規 / 中央:最近 / 右:広告) の枠 (角丸カード) を算出する。
+    // 3 カラム (左:新規 / 中央:最近 / 右:広告) の領域を算出する。
     // 広告無効時は ad が空で、左右 2 カラムになる。paint / resized で共用。
     struct Columns { juce::Rectangle<int> newCol, recentsCol, adCol; };
     Columns computeColumns() const;
@@ -125,8 +129,7 @@ private:
     const bool adsEnabled;
 
     // 左カラム（新規）
-    juce::Label    titleLabel;
-    juce::Label    subtitleLabel;
+    SettingsLookAndFeel theme;
     juce::Label    newSectionLabel;
     juce::Label    nameLabel, locationLabel, sampleRateLabel, bitDepthLabel, deviceLabel;
     juce::TextEditor nameEditor;
@@ -159,7 +162,7 @@ private:
     juce::Array<juce::File> recents;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
-    // アップデート通知 (新しい版がある時だけ可視・右寄せの赤いリンクテキスト)
+    // アップデート通知 (新しい版がある時だけ可視・右寄せのリンクテキスト)
     juce::HyperlinkButton     updateBanner;
     juce::Rectangle<int>      updateBannerArea;   // リンクを右寄せ配置する領域 (右端基準)
     UpdateChecker::CancelFlag updateCancel;

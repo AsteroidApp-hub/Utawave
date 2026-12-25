@@ -29,8 +29,6 @@ namespace MeterDraw
     {
         g.setColour(AppColours::meterBg);
         g.fillRect(b);
-        g.setColour(AppColours::separator);
-        g.drawRect(b, 1);
 
         const float norm = dbToNorm(db, minDb, maxDb);
         const int   fillH = (int)(b.getHeight() * norm);
@@ -50,7 +48,8 @@ namespace MeterDraw
                 const int top = juce::jmax(fillTopY, yellowY);
                 if (top < b.getBottom())
                 {
-                    g.setColour(AppColours::meterGreen);
+                    g.setGradientFill({ juce::Colour(0xff75c5a8), 0, (float) yellowY,
+                                        juce::Colour(0xff45876e), 0, (float) b.getBottom(), false });
                     g.fillRect(b.getX(), top, b.getWidth(), b.getBottom() - top);
                 }
             }
@@ -72,6 +71,12 @@ namespace MeterDraw
             }
         }
 
+        if (maxDb > 0.0f && minDb < 0.0f)
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.55f));
+            g.fillRect(b.getX(), b.getBottom() - juce::roundToInt(b.getHeight() * dbToNorm(0, minDb, maxDb)), b.getWidth(), 1);
+        }
+
         // 0 VU 基準線（破線風: 短い線分を 2 本）
         if (vuReferenceLevel > minDb && vuReferenceLevel < maxDb)
         {
@@ -89,7 +94,7 @@ namespace MeterDraw
         {
             const float hNorm = dbToNorm(holdDb, minDb, maxDb);
             const int   hy    = b.getBottom() - (int)(b.getHeight() * hNorm);
-            g.setColour(juce::Colours::white.withAlpha(0.75f));
+            g.setColour(holdDb >= kRedDb ? AppColours::meterRed : juce::Colour(0xfff6ca95));
             g.drawHorizontalLine(hy, (float) b.getX(), (float) b.getRight());
         }
     }

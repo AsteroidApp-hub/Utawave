@@ -228,8 +228,21 @@ private:
     static constexpr int kBarSpace { 18 };
     TimelineRuler    ruler;
     juce::ScrollBar  hScrollBar { false }, vScrollBar { true };
-    juce::TextButton hZoomOutBtn { tr(u8"−") }, hZoomInBtn { "+" }, hZoomResetBtn { tr(u8"↺") };
-    juce::TextButton vZoomOutBtn { tr(u8"−") }, vZoomInBtn { "+" }, vZoomResetBtn { tr(u8"↺") };
+    enum class ZoomAxis { time, amplitude };
+    enum class ZoomAction { out, in, reset };
+    struct ZoomButton final : juce::Button
+    {
+        ZoomButton(ZoomAxis a, ZoomAction z) : juce::Button(juce::String()), axis(a), action(z) {}
+        void paintButton(juce::Graphics&, bool over, bool down) override;
+        const ZoomAxis axis;
+        const ZoomAction action;
+    };
+    ZoomButton hZoomOutBtn   { ZoomAxis::time, ZoomAction::out };
+    ZoomButton hZoomInBtn    { ZoomAxis::time, ZoomAction::in };
+    ZoomButton hZoomResetBtn { ZoomAxis::time, ZoomAction::reset };
+    ZoomButton vZoomOutBtn   { ZoomAxis::amplitude, ZoomAction::out };
+    ZoomButton vZoomInBtn    { ZoomAxis::amplitude, ZoomAction::in };
+    ZoomButton vZoomResetBtn { ZoomAxis::amplitude, ZoomAction::reset };
 
     TimelinePainter       painter { scene };
     TimelineGestures::Ptr gesture;                 // 今の操作 (無ければ空)

@@ -12,6 +12,7 @@ ExportTrackList::Row::Row(const TrackInfo& info)
 {
     tick.setToggleState(true, juce::dontSendNotification);
     tick.setColour(juce::ToggleButton::textColourId, info.colour.brighter(0.4f));
+    tick.setTooltip(info.name);
     tick.setClickingTogglesState(false);   // 一覧の mouseDown / mouseDrag が切り替える
     SegmentButtons::setUp({ &pre, &post }, 1);
     SegmentButtons::setUp({ &mono, &stereo }, 2);
@@ -24,11 +25,11 @@ ExportTrackList::Row::Row(const TrackInfo& info)
 
 void ExportTrackList::Row::resized()
 {
-    auto r = getLocalBounds().withTrimmedLeft(12).withTrimmedRight(8).reduced(0, 4);
-    SegmentButtons::layOut({ &mono, &stereo }, r.removeFromRight(128));
-    r.removeFromRight(10);
-    SegmentButtons::layOut({ &pre, &post }, r.removeFromRight(104));
-    r.removeFromRight(10);
+    auto r = getLocalBounds().withTrimmedLeft(6).withTrimmedRight(5).reduced(0, 4);
+    SegmentButtons::layOut({ &mono, &stereo }, r.removeFromRight(110));
+    r.removeFromRight(5);
+    SegmentButtons::layOut({ &pre, &post }, r.removeFromRight(78));
+    r.removeFromRight(5);
     tick.setBounds(r);
 }
 
@@ -106,7 +107,7 @@ void ExportTrackList::resized()
 
 void ExportTrackList::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff222428));
+    g.setColour(juce::Colour(0xff181a1f));
     g.fillRoundedRectangle(frame().toFloat(), kCorner);
 }
 
@@ -118,7 +119,7 @@ void ExportTrackList::paintOverChildren(juce::Graphics& g)
     corners.setUsingNonZeroWinding(false);
     corners.addRectangle(f.expanded(1.0f));
     corners.addRoundedRectangle(f, kCorner);
-    g.setColour(juce::Colour(0xff1a1a1a));
+    g.setColour(juce::Colour(0xff26282e));
     g.fillPath(corners);
     g.setColour(juce::Colour(0xff3a3d42));
     g.drawRoundedRectangle(f, kCorner, 1.0f);

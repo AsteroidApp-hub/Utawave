@@ -109,6 +109,7 @@ void InsertRack::styleMissing(juce::TextButton& chip, int slot)
 void InsertRack::styleEmpty(juce::TextButton& chip, int slot)
 {
     chip.setButtonText("+");
+    if (source == kMaster) chip.setComponentID(juce::String(slot + 1).paddedLeft('0', 2));
     colours(chip, juce::Colour(0x00000000), juce::Colour(0x30ffffff), AppColours::textDim.withAlpha(0.55f));
     chip.setTooltip(platformShortcutText(tr(u8"クリックでプラグイン追加（Cmd+クリックでバイパス）")));
     chip.onClick = [this, slot] { callCopied(onPluginAddRequest, slot); };
@@ -150,18 +151,27 @@ void InsertRack::hideChips()
 void InsertRack::paintRack(juce::Graphics& g) const
 {
     const auto f = rackFrame;
-    g.setColour(juce::Colour(0xff1c1f24));
-    g.fillRoundedRectangle(f.toFloat(), 4.0f);
-    g.setColour(juce::Colour(0xff3a3d42));
-    g.drawRoundedRectangle(f.toFloat().reduced(0.5f), 4.0f, 1.0f);
+    if (source == kMaster)
+    {
+        g.setColour(juce::Colour(0xffb8bdc5));
+        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        g.drawText("INSERTS", f.getX() + kPad, f.getY(), f.getWidth() - kPad * 2, kTitleH, juce::Justification::centredLeft);
+    }
+    else
+    {
+        g.setColour(juce::Colour(0xff1c1f24));
+        g.fillRoundedRectangle(f.toFloat(), 4.0f);
+        g.setColour(juce::Colour(0xff3a3d42));
+        g.drawRoundedRectangle(f.toFloat().reduced(0.5f), 4.0f, 1.0f);
 
-    g.setColour(AppColours::textDim.withAlpha(0.7f));
-    g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
-    g.drawText("INSERTS", f.getX() + kPad, f.getY() + 1, f.getWidth() - kPad * 2, 12, juce::Justification::centredLeft);
+        g.setColour(AppColours::textDim.withAlpha(0.7f));
+        g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+        g.drawText("INSERTS", f.getX() + kPad, f.getY() + 1, f.getWidth() - kPad * 2, 12, juce::Justification::centredLeft);
 
-    g.setColour(juce::Colour(0xff2a2d31));
-    for (int i = 1; i < slotCount; ++i)
-        g.fillRect(chipArea(i).translated(0, -1).withHeight(1));
+        g.setColour(juce::Colour(0xff2a2d31));
+        for (int i = 1; i < slotCount; ++i)
+            g.fillRect(chipArea(i).translated(0, -1).withHeight(1));
+    }
 
     if (dropSlot < 0) return;
     const auto area = chipArea(dropSlot).expanded(2, 0).toFloat();

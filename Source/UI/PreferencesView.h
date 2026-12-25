@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #pragma once
-#include <JuceHeader.h>
+#include "SettingsLookAndFeel.h"
 #include <functional>
 #include <memory>
 #include <utility>
@@ -19,10 +19,9 @@ public:
     PreferencesView();
     ~PreferencesView() override;
 
-    void addHeading(const juce::String& text);                    // 前に広めの余白 + 見出し
+    void addHeading(const juce::String& text);                    // 新しいカテゴリを開始
     void addHeading(const juce::String& text, const juce::String& linkText,
                     std::function<void()> onLink);                // 見出しの右にリンク (onLink が空ならリンクを出さない)
-    void addSectionGap();                                         // 見出しの無い区切り
 
     void addToggle(const juce::String& text, std::function<bool()> get,
                    std::function<void(bool)> set, const juce::String& tooltip = {});
@@ -59,14 +58,23 @@ private:
     template <typename T> T& add(std::unique_ptr<T>);
     juce::Label&    makeLabel(const juce::String&);
     juce::ComboBox& makeCombo();
-    void addRow(juce::Component&, int height, int gapAfter);
+    void addSwitchRow(juce::ToggleButton&);
+    void addField(const juce::String&, juce::Component&);
+    void selectSection(size_t index);
     void confirmReset();
 
+    struct Section : juce::Component
+    {
+        juce::TextButton button;
+        std::vector<int> dividers;
+        std::vector<std::function<int(int, int)>> rows;
+        void paint(juce::Graphics&) override;
+    };
+    SettingsLookAndFeel theme;
+    std::vector<std::unique_ptr<Section>> sections;
     std::vector<std::unique_ptr<juce::Component>> controls;
-    std::vector<std::function<int(int y, int width)>> rows;   // 置いて、次の行の y を返す
     std::vector<std::function<void()>> syncs;
-
-    juce::Viewport   viewport;   // 項目は縦に長いのでスクロールする。下の 2 つのボタンは常に見える
-    juce::Component  content;
+    juce::Component content, sidebar;
+    juce::Viewport viewport, navigation;
     juce::TextButton closeBtn, resetBtn;
 };

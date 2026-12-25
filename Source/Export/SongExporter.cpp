@@ -148,7 +148,12 @@ void SongExporter::openDialog()
     }
 
     auto* dialog = new ExportDialog(describeSong());
-    dialog->setSize(560, 680);
+    if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForPoint(juce::Desktop::getMousePosition().toFloat()))
+    {
+        const auto usable = display->userBounds.toNearestInt().reduced(16, 32);
+        dialog->setSize(juce::jlimit(720, dialog->getWidth(), usable.getWidth()),
+                        juce::jlimit(530, dialog->getHeight(), usable.getHeight()));
+    }
     auto* window = ::openDialog(dialog, tr(u8"書き出し"), juce::Colour(0xff1a1a1a));
     dialog->onCancel = [window] { if (window != nullptr) window->exitModalState(0); };
     dialog->onExport = [this, window](const ExportEngine::Options& chosen)

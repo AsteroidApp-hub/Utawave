@@ -76,6 +76,63 @@ public:
             expect(changes == 1 && std::abs(gain - 0.5012) < 0.001, "moving the fader reports the gain");
         }
 
+        beginTest("master strip: right fader, full travel, peak reset and compact modes");
+        {
+            PluginChain chain;
+            MasterPanel panel;
+            panel.setSize(155, 812);
+            panel.setPluginChain(&chain);
+            juce::Slider* fader = nullptr;
+            juce::TextButton* reset = nullptr;
+            forEachChild(panel, [&](juce::Component& c)
+            {
+                if (auto* s = dynamic_cast<juce::Slider*>(&c)) fader = s;
+                if (auto* b = dynamic_cast<juce::TextButton*>(&c); b && b->getButtonText() == "RESET") reset = b;
+            });
+            expect(fader != nullptr && reset != nullptr);
+            if (fader == nullptr || reset == nullptr) return;
+            expect(fader->getX() > panel.getWidth() / 2);
+            expect(fader->getMinimum() == -60 && fader->getMaximum() == 6);
+            expect(fader->getPositionOfValue(6) >= 18 && fader->getPositionOfValue(-60) <= fader->getHeight() - 18);
+            expect(fader->isDoubleClickReturnEnabled() && fader->getDoubleClickReturnValue() == 0);
+            auto snapshot = [&](const juce::String& name)
+            {
+                auto image = panel.createComponentSnapshot(panel.getLocalBounds(), true, 2.0f);
+                expect(image.isValid());
+                const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_MASTER_IMAGE", {});
+                if (dir.isNotEmpty())
+                {
+                    juce::FileOutputStream out(juce::File(dir).getChildFile(name + ".png"));
+                    expect(out.openedOk() && out.setPosition(0) && out.truncate().wasOk()
+                           && juce::PNGImageFormat().writeImageToStream(image, out));
+                }
+                return image;
+            };
+            snapshot("silent");
+            panel.setLevels(-8, -11, -19, -21, -2, -3);
+            snapshot("master");
+            panel.setGainDb(-6.0);
+            panel.setLevels(-8, -11, -19, -21, -0.1f, -3);
+            panel.setLevels(-8, -11, -19, -21, 0, -3);
+            const auto clip = snapshot("clip");
+            int resets = 0;
+            panel.onResetPeakHold = [&] { ++resets; };
+            reset->onClick();
+            const auto cleared = snapshot("cleared");
+            expectEquals(resets, 1);
+            expect(clip.getPixelAt(18, clip.getHeight() - 36) != cleared.getPixelAt(18, cleared.getHeight() - 36));
+            const int previous = fader->getHeight();
+            panel.setInsertSlotsVisible(false);
+            expect(fader->getHeight() > previous);
+            panel.setSize(155, 400);
+            panel.setGainDb(6.0);
+            snapshot("compact");
+            panel.setCollapsed(true);
+            panel.setSize(MasterPanel::kCollapsedWidth, 400);
+            expect(! fader->isVisible() && ! reset->isVisible());
+            snapshot("collapsed");
+        }
+
         beginTest("insert slots stay hidden while the master panel is collapsed");
         {
             PluginChain chain;
