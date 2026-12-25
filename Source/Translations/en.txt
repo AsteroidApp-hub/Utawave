@@ -118,7 +118,6 @@ countries: us gb
 "プロジェクト名" = "Project name"
 "保存先" = "Location"
 "保存先フォルダを選択" = "Choose destination folder"
-"デフォルト" = "Default"
 "環境設定" = "Preferences"
 "参照..." = "Browse..."
 
@@ -826,3 +825,6 @@ countries: us gb
 
 "最近使ったプロジェクトはありません" = "No recent projects"
 "ダブルクリックまたは Enter で開く" = "Double-click or press Enter to open"
+
+"保存先を参照" = "Browse for a project folder"
+"保存先を既定に戻す" = "Restore the default project folder"

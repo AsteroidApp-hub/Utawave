@@ -20,8 +20,8 @@ namespace peek
     STARTUP_EXPOSE(bitDepthBox,      juce::ComboBox StartupComponent::*)
     STARTUP_EXPOSE(createBtn,        juce::TextButton StartupComponent::*)
     STARTUP_EXPOSE(openBtn,          juce::TextButton StartupComponent::*)
-    STARTUP_EXPOSE(browseLocBtn,     juce::TextButton StartupComponent::*)
-    STARTUP_EXPOSE(defaultLocBtn,    ResetIconButton StartupComponent::*)
+    STARTUP_EXPOSE(browseLocBtn,     ProjectLocationButton StartupComponent::*)
+    STARTUP_EXPOSE(defaultLocBtn,    ProjectLocationButton StartupComponent::*)
     STARTUP_EXPOSE(deviceChangeBtn,  juce::TextButton StartupComponent::*)
     STARTUP_EXPOSE(deviceSummaryLabel, juce::Label StartupComponent::*)
     STARTUP_EXPOSE(recents,          juce::Array<juce::File> StartupComponent::*)
@@ -129,6 +129,12 @@ private:
         expectEquals(SU(s, bitDepthBox).getSelectedId(), 32);
         expect(s.device().isNotEmpty(), "the device is shown");
         expect(s.recents().isEmpty());
+        auto& browse = SU(s, browseLocBtn);
+        auto& reset = SU(s, defaultLocBtn);
+        expectEquals(browse.getRight(), reset.getX());
+        expectEquals(browse.getY(), reset.getY());
+        expectEquals(browse.getTooltip(), j(u8"保存先を参照"));
+        expectEquals(reset.getTooltip(), j(u8"保存先を既定に戻す"));
         expect(! SU(s, updateBanner).isVisible());
         expect(SU(s, tooltipWindow) != nullptr);
     }
@@ -289,7 +295,7 @@ private:
        #if JUCE_MAC   // OS の選ぶ画面は、出る前に取りやめる
         beginTest("the two buttons that ask for a file or folder");
         Start again;
-        for (auto* b : { &SU(again, openBtn), &SU(again, browseLocBtn) })
+        for (auto* b : { &SU(again, openBtn), static_cast<juce::TextButton*>(&SU(again, browseLocBtn)) })
         {
             b->onClick();
             expect(SU(again, fileChooser) != nullptr);

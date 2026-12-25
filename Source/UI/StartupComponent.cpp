@@ -9,6 +9,65 @@
 #include "../Project/AppPreferences.h"
 #include "OpenDialog.h"
 
+ProjectLocationButton::ProjectLocationButton(Action a)
+    : juce::TextButton(a == Action::browse ? tr(u8"保存先を参照") : tr(u8"保存先を既定に戻す")), action(a)
+{
+    setTooltip(getButtonText());
+}
+
+void ProjectLocationButton::paintButton(juce::Graphics& g, bool over, bool down)
+{
+    const bool left = action == Action::browse;
+    const auto bounds = getLocalBounds().toFloat();
+    // 外側の角だけを丸め、中央は両側の半ピクセルの枠を合わせる。
+    juce::Path background;
+    background.addRoundedRectangle(left ? 0.5f : 0.0f, 0.5f, bounds.getWidth() - 0.5f, bounds.getHeight() - 1,
+                                   6, 6, left, !left, left, !left);
+    g.setColour(juce::Colour(down ? 0xff202125 : over ? 0xff3b3e45 : 0xff303239));
+    g.fillPath(background);
+    g.setColour(SettingsLookAndFeel::border);
+    g.strokePath(background, juce::PathStrokeType(1));
+    if (hasKeyboardFocus(false))
+    {
+        g.setColour(SettingsLookAndFeel::orange);
+        g.drawRoundedRectangle(bounds.reduced(1), 5, 1);
+    }
+
+    juce::Path icon;
+    if (left)
+    {
+        icon.startNewSubPath(2, 6);
+        icon.quadraticTo(2, 4, 4, 4);
+        icon.lineTo(9, 4);
+        icon.lineTo(12, 7);
+        icon.lineTo(20, 7);
+        icon.quadraticTo(22, 7, 22, 9);
+        icon.lineTo(22, 18);
+        icon.quadraticTo(22, 20, 20, 20);
+        icon.lineTo(4, 20);
+        icon.quadraticTo(2, 20, 2, 18);
+        icon.closeSubPath();
+    }
+    else
+    {
+        icon.startNewSubPath(3, 10.5f);
+        icon.lineTo(12, 3);
+        icon.lineTo(21, 10.5f);
+        icon.startNewSubPath(5, 9);
+        icon.lineTo(5, 20.5f);
+        icon.lineTo(10, 20.5f);
+        icon.lineTo(10, 13.5f);
+        icon.lineTo(14, 13.5f);
+        icon.lineTo(14, 20.5f);
+        icon.lineTo(19, 20.5f);
+        icon.lineTo(19, 9);
+    }
+    const auto centre = bounds.getCentre();
+    g.setColour(over || down ? SettingsLookAndFeel::orange : SettingsLookAndFeel::text);
+    g.strokePath(icon, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                 juce::AffineTransform::scale(0.75f).translated(centre.x - 9, centre.y - 9));
+}
+
 StartupComponent::StartupComponent(bool showAds)
     : adsEnabled(showAds)
 {
@@ -91,11 +150,8 @@ void StartupComponent::setUpNewProject()
     };
     showLocation(juce::File::isAbsolutePath(prefs.lastProjectLocation) ? juce::File(prefs.lastProjectLocation) : defaultProjectLocation());
     addAndMakeVisible(locationEditor);
-    browseLocBtn.setButtonText(juce::String::fromUTF8(u8"…"));   // 保存先の欄を広く取るため、記号だけにする
-    browseLocBtn.setTooltip(tr(u8"参照..."));
     browseLocBtn.onClick = [this] { chooseLocation(); };
     addAndMakeVisible(browseLocBtn);
-    defaultLocBtn.setTooltip(tr(u8"デフォルト"));
     defaultLocBtn.onClick = [this, showLocation]
     {
         showLocation(defaultProjectLocation());
@@ -305,9 +361,8 @@ void StartupComponent::layoutNewProject(juce::Rectangle<int> area)
     nameEditor.setBounds(labelled(nameLabel, nextRow()));
 
     auto location = labelled(locationLabel, nextRow());
-    defaultLocBtn.setBounds(location.removeFromRight(36));
-    location.removeFromRight(6);
-    browseLocBtn.setBounds(location.removeFromRight(36));
+    defaultLocBtn.setBounds(location.removeFromRight(39));
+    browseLocBtn.setBounds(location.removeFromRight(39));
     location.removeFromRight(6);
     locationEditor.setBounds(location);
 
