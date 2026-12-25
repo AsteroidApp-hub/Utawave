@@ -417,7 +417,7 @@ countries: us gb
 "保存先エラー" = "Destination error"
 "保存先フォルダを作成できませんでした" = "Could not create the destination folder"
 "プロジェクトのフォルダを作成できませんでした。別の名前か保存先を指定してください" = "Could not create the project folder. Please choose a different name or location."
-"保存先のフォルダを正しく指定してください (右の「…」ボタンから選べます)" = "Please choose a valid destination folder (use the … button on the right)"
+"保存先のフォルダを正しく指定してください (右のフォルダのボタンから選べます)" = "Please choose a valid destination folder (use the folder button on the right)"
 "プロジェクトの保存に失敗しました: " = "Failed to save the project: "
 "読み込み失敗" = "Load failed"
 "プロジェクトを読み込めませんでした: " = "Could not load the project: "

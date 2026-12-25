@@ -453,7 +453,7 @@ void StartupComponent::createNewProject()
     const auto locText = locationEditor.getText().trim();
     if (! juce::File::isAbsolutePath(locText))
     {
-        Notice::warn(tr(u8"保存先エラー"), tr(u8"保存先のフォルダを正しく指定してください (右の「…」ボタンから選べます)"));
+        Notice::warn(tr(u8"保存先エラー"), tr(u8"保存先のフォルダを正しく指定してください (右のフォルダのボタンから選べます)"));
         return;
     }
     juce::File loc(locText);
