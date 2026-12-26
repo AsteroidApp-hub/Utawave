@@ -356,7 +356,9 @@ private:
         const auto first = saved.getSize();
         expect(first > 1000, "waveforms are saved");
         for (int i = 0; i < 5; ++i) take();
-        expect(saved.getSize() < first + 500, "five more takes do not add up");   // 取り消した最後の 1 つ分 (約 530 バイト) の長さの差だけ
+        // 取り消した最後の 1 つ分 (約 530 バイト) は、保存に間に合ったかどうかで入ったり入らなかったりする。
+        // 増え続けていれば 4 つ分 (約 2100 バイト) 以上の差になる
+        expect(saved.getSize() < first + 1000, "five more takes do not add up: " + juce::String(first) + " > " + juce::String(saved.getSize()));
     }
 
     void tidy()
