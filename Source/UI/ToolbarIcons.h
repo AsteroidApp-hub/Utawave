@@ -98,12 +98,21 @@ namespace ToolbarIcons
             juce::Path p;
             switch (icon)
             {
-                case Icon::loop:    // 重なった 2 つの円 (∞)
+                case Icon::loop:    // 上下に向きの異なるリピート矢印
                 {
-                    const float r = juce::jmin(area.getWidth() * 0.22f, area.getHeight() * 0.32f), apart = r * 0.85f;
-                    p.addEllipse(cx - apart - r, cy - r, r * 2.0f, r * 2.0f);
-                    p.addEllipse(cx + apart - r, cy - r, r * 2.0f, r * 2.0f);
-                    g.strokePath(p, juce::PathStrokeType(1.8f));
+                    for (float side : { 1.0f, -1.0f })
+                    {
+                        p.startNewSubPath(-9 * side, -side);
+                        p.lineTo(-9 * side, -3 * side);
+                        p.quadraticTo(-9 * side, -6 * side, -6 * side, -6 * side);
+                        p.lineTo(7 * side, -6 * side);
+                        p.startNewSubPath(3.5f * side, -9.5f * side);
+                        p.lineTo(7 * side, -6 * side);
+                        p.lineTo(3.5f * side, -2.5f * side);
+                    }
+                    const float scale = juce::jmin(area.getWidth(), area.getHeight()) / 32.0f;
+                    g.strokePath(p, juce::PathStrokeType(2.1f * scale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                                 juce::AffineTransform::scale(scale).translated(cx, cy));
                     break;
                 }
                 case Icon::arrow:   // 矢印のカーソル
@@ -113,11 +122,22 @@ namespace ToolbarIcons
                     p.closeSubPath();
                     g.fillPath(p);
                     break;
-                case Icon::chain:   // つながった鎖
-                    g.drawEllipse(cx - 6.0f, cy - 3.0f, 5.0f, 6.0f, 1.6f);
-                    g.drawEllipse(cx + 1.0f, cy - 3.0f, 5.0f, 6.0f, 1.6f);
-                    g.fillRect(cx - 1.0f, cy - 0.75f, 2.0f, 1.5f);
+                case Icon::chain:   // 両端の開いた輪と中央の線をまとめて右上がりにする
+                {
+                    for (float side : { 1.0f, -1.0f })
+                    {
+                        p.startNewSubPath(3 * side, -5);
+                        p.lineTo(5 * side, -5);
+                        p.cubicTo(11.67f * side, -5, 11.67f * side, 5, 5 * side, 5);
+                        p.lineTo(3 * side, 5);
+                    }
+                    p.startNewSubPath(-4.5f, 0);
+                    p.lineTo(4.5f, 0);
+                    const float scale = juce::jmin(area.getWidth(), area.getHeight()) / 30.0f;
+                    g.strokePath(p, juce::PathStrokeType(2.5f * scale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                                 juce::AffineTransform::rotation(-juce::MathConstants<float>::pi / 4).scaled(scale).translated(cx, cy));
                     break;
+                }
                 case Icon::beam:    // 範囲選択のカーソル (I の形)
                     g.fillRect(cx - 0.75f, cy - 6.0f, 1.5f, 12.0f);
                     g.fillRect(cx - 4.5f,  cy - 6.0f, 9.0f, 1.5f);

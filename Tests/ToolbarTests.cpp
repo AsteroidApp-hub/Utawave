@@ -8,6 +8,7 @@
 
 #include <JuceHeader.h>
 #include "../Source/UI/Toolbar.h"
+#include "../Source/Localisation.h"
 #include "../Source/UI/MasterPanel.h"
 #include "../Source/VST/PluginChain.h"
 
@@ -58,6 +59,48 @@ public:
             expectEquals(label->getText(), juce::String("120 BPM"), "whole numbers have no decimals");
             bar.setBpm(100.0);
             expectEquals(label->getText(), juce::String("100 BPM"), "trailing zeros of a whole number stay");
+        }
+
+        beginTest("loop and linked tools have independent states");
+        {
+            TransportBar bar;
+            bar.setSize(1400, 56);
+            juce::TextButton* loop = nullptr;
+            juce::TextButton* link = nullptr;
+            forEachChild(bar, [&](juce::Component& c)
+            {
+                if (auto* b = dynamic_cast<juce::TextButton*>(&c))
+                {
+                    if (b->getTooltip() == tr(u8"ループ再生のオン/オフ")) loop = b;
+                    if (b->getTooltip() == tr(u8"リンク: 両方のツールを併用（スマートツール）")) link = b;
+                }
+            });
+            expect(loop && link);
+            if (! loop || ! link) return;
+            auto snapshot = [&](const juce::String& name)
+            {
+                const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_TRANSPORT_IMAGE", {});
+                if (dir.isEmpty()) return;
+                const auto area = bar.getLocalBounds().withLeft(loop->getX() - 154).withRight(link->getRight() + 122);
+                juce::FileOutputStream out(juce::File(dir).getChildFile(name + ".png"));
+                expect(out.openedOk() && out.setPosition(0) && out.truncate().wasOk()
+                       && juce::PNGImageFormat().writeImageToStream(bar.createComponentSnapshot(area, false, 2.0f), out));
+            };
+            expect(! loop->getToggleState() && link->getToggleState());
+            snapshot("default");
+            bar.setLoopActive(true);
+            expect(loop->getToggleState() && link->getToggleState());
+            snapshot("on");
+            bar.setToolMode(1);
+            expect(loop->getToggleState() && ! link->getToggleState());
+            bar.setLoopActive(false);
+            bar.setToolMode(0);
+            expect(! loop->getToggleState() && ! link->getToggleState());
+            snapshot("off");
+            int mode = -1;
+            bar.onToolModeChanged = [&](int value) { mode = value; };
+            link->onClick();
+            expectEquals(mode, 2);
         }
 
         beginTest("loading the master volume updates the panel without reporting a change");
