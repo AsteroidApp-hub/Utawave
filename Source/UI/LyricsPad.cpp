@@ -7,7 +7,7 @@
 void LyricsPad::open()
 {
     if (window != nullptr) { window->toFront(true); return; }
-    window = std::make_unique<LyricsWindow>(getText(), prefs.lyricsFontSize, prefs.lyricsWindowState);
+    window = std::make_unique<LyricsWindow>(getText(), prefs.lyricsFontSize, prefs.lyricsWindowState, mainScreen);
     window->onClose = [this] { close(); };
     auto& view = *window->getView();
     view.setLocked(prefs.lyricsLocked);

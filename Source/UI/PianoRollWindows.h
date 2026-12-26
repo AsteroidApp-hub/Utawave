@@ -8,6 +8,8 @@
 class PianoRollWindows
 {
 public:
+    explicit PianoRollWindows(juce::Component& main) : mainScreen(main) {}
+
     // すでに開いていれば手前に出して nullptr。新しく開いたら、つなぐために中身を返す。
     // playhead = 曲の中の再生位置 (クリップの中にあれば、そこを見せる)
     PianoRollEditor* open(MidiClip&, const juce::String& name, double bpm, double playhead);
@@ -22,5 +24,6 @@ public:
     PianoRollEditor* findStepInput(MidiClip** clip = nullptr);
 
 private:
+    juce::Component& mainScreen;
     juce::OwnedArray<PianoRollWindow> windows;
 };

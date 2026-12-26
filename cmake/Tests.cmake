@@ -105,6 +105,7 @@ utawave_console(UtawaveTests
         Tests/VocalCoreTests.cpp
         Tests/WaveformImageBudgetTests.cpp
         $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
+        $<$<PLATFORM_ID:Windows>:Tests/TestWindows_win.cpp>
         Source/Audio/vocalcore/VocalCore.cpp
         ${UTAWAVE_CORE_SOURCES} ${UTAWAVE_TIMELINE_SOURCES} ${UTAWAVE_PANEL_SOURCES} ${UTAWAVE_SONG_SOURCES}
     DEFS
@@ -143,6 +144,7 @@ utawave_console(UtawaveFlowTests
         Tests/Flow/StartupTests.cpp
         Tests/Flow/TempoDialogTests.cpp
         $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
+        $<$<PLATFORM_ID:Windows>:Tests/TestWindows_win.cpp>
         ${_flow_sources}
     DEFS
         ${UTAWAVE_ARA_DEFS}

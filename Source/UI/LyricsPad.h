@@ -10,7 +10,7 @@ class AppPreferences;
 class LyricsPad
 {
 public:
-    explicit LyricsPad(AppPreferences& p) : prefs(p) {}
+    LyricsPad(AppPreferences& p, juce::Component& main) : prefs(p), mainScreen(main) {}
 
     std::function<juce::String()>            getText;         // 今の曲の歌詞
     std::function<void(const juce::String&)> onTextChanged;
@@ -21,6 +21,7 @@ public:
     void showSong();                 // 別の曲を開いた時、中身を替える
 
 private:
-    AppPreferences& prefs;
+    AppPreferences&  prefs;
+    juce::Component& mainScreen;
     std::unique_ptr<LyricsWindow> window;
 };

@@ -11,12 +11,26 @@
 #include "../../Source/UI/TapTempoDialog.h"
 #include "../../Source/UI/PluginManagerDialog.h"
 #include "../../Source/MIDI/MidiImportDialog.h"
+#include "../../Source/Audio/builtin/BuiltInFactory.h"
+
+#if JUCE_MAC   // TestWindows.mm
+bool isFloatingNativeWindow(void* view);
+int  orderOfNativeWindow(void* view);
+int  foreignWindowsBetween(void* upper, void* lower);
+void pretendAppIsActive(bool);
+#elif JUCE_WINDOWS   // TestWindows_win.cpp
+bool isOwnedNativeWindow(void* window, void* owner);
+bool isFloatingNativeWindow(void* window);
+bool isOnTaskbar(void* window);
+#endif
 
 namespace peek
 {
     FLOW_EXPOSE(statusBar,          StatusBar MainComponent::*)
     FLOW_EXPOSE(masterPanel,        MasterPanel MainComponent::*)
     FLOW_EXPOSE(pluginManager,      PluginManager MainComponent::*)
+    FLOW_EXPOSE(pluginWindows,      PluginWindows MainComponent::*)
+    FLOW_EXPOSE(lyricsPad,          LyricsPad MainComponent::*)
     FLOW_EXPOSE(menuItemSelected,   void (MainComponent::*)(int, int))
 }
 
@@ -33,6 +47,7 @@ public:
         add("notices", &SmallWindowTests::testNotices);
         add("status bar", &SmallWindowTests::testStatusBar);
         add("master level numbers", &SmallWindowTests::testMasterNumbers);
+        add("windows in front", &SmallWindowTests::testWindowOrder);
         add("lyrics pad", &SmallWindowTests::testLyrics);
         add("tap tempo", &SmallWindowTests::testTapTempo);
         add("plugin manager", &SmallWindowTests::testPluginManager);
@@ -182,6 +197,66 @@ private:
     }
 
     // ── 歌詞パッド ──
+    // プラグインの画面と歌詞パッドは、メイン画面より手前・ほかのアプリを出したら一緒に後ろ
+    void testWindowOrder()
+    {
+        beginTest("plugin windows: in front of the main screen, but not of other apps");
+        App a; create(a, projectPath("Order"));
+        a.mc.setSize(900, 600);
+        a.mc.addToDesktop(juce::ComponentPeer::windowHasTitleBar | juce::ComponentPeer::windowAppearsOnTaskbar);
+        a.mc.setVisible(true);
+        auto eq = BuiltInFactory::create("utawave.eq"), comp = BuiltInFactory::create("utawave.comp");
+        auto& windows = FLOW_GET(a.mc, pluginWindows);
+        auto* first = windows.open(*eq); auto* second = windows.open(*comp);
+        FLOW_GET(a.mc, lyricsPad).open(); pump(100);
+        juce::Component* lyrics = nullptr;
+        for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+            if (auto* w = dynamic_cast<LyricsWindow*>(juce::TopLevelWindow::getTopLevelWindow(i))) lyrics = w;
+        expect(first != nullptr && second != nullptr && lyrics != nullptr);
+        if (first == nullptr || second == nullptr || lyrics == nullptr) return;
+        const auto native = [](juce::Component* c) { return c->getPeer()->getNativeHandle(); };
+
+       #if JUCE_MAC
+        const auto check = [&](bool active)
+        {
+            const juce::String when = active ? " (this app in use)" : " (another app in use)";
+            std::vector<int> order;
+            for (auto* c : std::initializer_list<juce::Component*> { first, second, lyrics })
+            {
+                expect(isFloatingNativeWindow(native(c)) == active, "kept in front of other apps only while in use" + when);
+                if (! active) expectEquals(foreignWindowsBetween(native(c), native(&a.mc)), 0, "goes behind other apps together with the main screen");
+                order.push_back(orderOfNativeWindow(native(c)));
+                expect(order.back() >= 0 && order.back() < orderOfNativeWindow(native(&a.mc)), "in front of the main screen" + when);
+            }
+            return order;
+        };
+        pretendAppIsActive(true);  const auto before = check(true);
+        const auto sorted = [](const std::vector<int>& v) { return std::vector<bool> { v[0] < v[1], v[1] < v[2], v[0] < v[2] }; };
+        pretendAppIsActive(false); expect(sorted(check(false)) == sorted(before), "the order among them stays");
+        pretendAppIsActive(false); check(false);
+        pretendAppIsActive(true);  expect(sorted(check(true)) == sorted(before), "also when coming back");
+       #elif JUCE_WINDOWS
+        for (auto* c : std::initializer_list<juce::Component*> { first, second, lyrics })
+        {
+            expect(isOwnedNativeWindow(native(c), native(&a.mc)), "Windows keeps it above the main screen");
+            expect(! isFloatingNativeWindow(native(c)), "not above other apps");
+            expect(isOnTaskbar(native(c)), "still on the taskbar, so a minimised one can be found");
+        }
+       #endif
+
+        beginTest("plugin windows: closing one, then the rest");
+        windows.closeFor(eq.get()); pump(30);
+       #if JUCE_MAC
+        pretendAppIsActive(false); pretendAppIsActive(true);
+       #endif
+        expect(second->isVisible() && lyrics->isVisible());
+        windows.closeAll(); FLOW_GET(a.mc, lyricsPad).close(); pump(30);
+       #if JUCE_MAC
+        pretendAppIsActive(false);
+       #endif
+        a.mc.removeFromDesktop();
+    }
+
     void testMasterNumbers()
     {
         beginTest("master: the numbers under the meters follow the sound and go away with it");

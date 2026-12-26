@@ -4,11 +4,22 @@
 #include "FloatingWindows.h"
 #include "../Localisation.h"
 
-FloatingWindow::FloatingWindow(const juce::String& title, int buttons)
-    : DocumentWindow(title, juce::Colour(0xff1a1a1a), buttons)
+FloatingWindow::FloatingWindow(const juce::String& title, int buttons, juce::Component& mainScreen)
+    : DocumentWindow(title, juce::Colour(0xff1a1a1a), buttons), order(*this, mainScreen)
 {
     setUsingNativeTitleBar(true);
-    setAlwaysOnTop(true);
+}
+
+void FloatingWindow::parentHierarchyChanged()
+{
+    DocumentWindow::parentHierarchyChanged();
+    order.update();
+}
+
+void FloatingWindow::visibilityChanged()
+{
+    DocumentWindow::visibilityChanged();
+    order.update();
 }
 
 void FloatingWindow::closeButtonPressed()
@@ -34,8 +45,8 @@ bool FloatingWindow::placeAt(const juce::String& savedState)
 
 // ── プラグインの画面 ────────────────────────────────────────────────
 
-PluginEditorWindow::PluginEditorWindow(juce::AudioPluginInstance& p)
-    : FloatingWindow(p.getName(), closeButton | minimiseButton), plugin(p)
+PluginEditorWindow::PluginEditorWindow(juce::AudioPluginInstance& p, juce::Component& mainScreen)
+    : FloatingWindow(p.getName(), closeButton | minimiseButton, mainScreen), plugin(p)
 {
     editor = plugin.createEditorAndMakeActive();
     if (editor != nullptr)
@@ -80,8 +91,8 @@ juce::BorderSize<int> PluginEditorWindow::Constrainer::getAdditionalBorder() con
 
 // ── ピアノロール ────────────────────────────────────────────────────
 
-PianoRollWindow::PianoRollWindow(MidiClip& c, const juce::String& name, double bpm, double firstShown)
-    : FloatingWindow("Piano Roll - " + name, closeButton | minimiseButton),
+PianoRollWindow::PianoRollWindow(MidiClip& c, const juce::String& name, double bpm, double firstShown, juce::Component& mainScreen)
+    : FloatingWindow("Piano Roll - " + name, closeButton | minimiseButton, mainScreen),
       clip(c), editor(std::make_unique<PianoRollEditor>(c, bpm, firstShown))
 {
     setResizable(true, false);
@@ -99,8 +110,8 @@ PianoRollWindow::~PianoRollWindow()
 
 // ── 歌詞パッド ──────────────────────────────────────────────────────
 
-LyricsWindow::LyricsWindow(const juce::String& text, int fontSize, const juce::String& savedState)
-    : FloatingWindow(tr(u8"歌詞パッド"), allButtons), view(std::make_unique<LyricsView>(text, fontSize))
+LyricsWindow::LyricsWindow(const juce::String& text, int fontSize, const juce::String& savedState, juce::Component& mainScreen)
+    : FloatingWindow(tr(u8"歌詞パッド"), allButtons, mainScreen), view(std::make_unique<LyricsView>(text, fontSize))
 {
     setResizable(true, false);
     view->setSize(460, 640);

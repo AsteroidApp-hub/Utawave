@@ -172,6 +172,8 @@ set(UTAWAVE_MAIN_SOURCES
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Source/Mac/GlobalKeyMonitor_stub.cpp>
     Source/UI/AdPanel.cpp
     Source/UI/FloatingWindows.cpp
+    $<$<PLATFORM_ID:Darwin>:Source/UI/ToolWindowOrder_mac.mm>
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:Source/UI/ToolWindowOrder_win.cpp>
     Source/UI/HelpGuide.cpp
     Source/UI/LyricsPad.cpp
     Source/UI/PianoRollWindows.cpp

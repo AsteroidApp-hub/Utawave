@@ -231,9 +231,9 @@ private:
     StatusBar        statusBar;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;     // 説明を出さない設定の間は無い
 
-    PluginWindows    pluginWindows { *commandManager.getKeyMappings() };
-    PianoRollWindows pianoRolls;
-    LyricsPad        lyricsPad     { appPrefs };
+    PluginWindows    pluginWindows { *commandManager.getKeyMappings(), *this };
+    PianoRollWindows pianoRolls    { *this };
+    LyricsPad        lyricsPad     { appPrefs, *this };
     MetronomeDialog  metronomeDialog;
     std::unique_ptr<juce::DialogWindow> shortcutsWindow;    // もう一度押すと閉じる
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow, pluginManagerWindow;   // 機器や検索を使うので、先に閉じる

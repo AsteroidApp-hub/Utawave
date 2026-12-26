@@ -8,8 +8,8 @@
 class PluginWindows
 {
 public:
-    // どの画面を押した後でも効かせるキー
-    explicit PluginWindows(juce::KeyListener& k) : keys(k) {}
+    // k = どの画面を押した後でも効かせるキー
+    PluginWindows(juce::KeyListener& k, juce::Component& main) : keys(k), mainScreen(main) {}
 
     // すでに開いていれば手前に出す。開けなければ案内を出して nullptr
     PluginEditorWindow* open(juce::AudioPluginInstance&);
@@ -21,5 +21,6 @@ private:
     static void warnAboutError(const juce::AudioPluginInstance&);
 
     juce::KeyListener& keys;
+    juce::Component&   mainScreen;
     juce::OwnedArray<PluginEditorWindow> windows;
 };

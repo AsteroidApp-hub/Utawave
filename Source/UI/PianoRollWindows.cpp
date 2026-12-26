@@ -9,7 +9,7 @@ PianoRollEditor* PianoRollWindows::open(MidiClip& clip, const juce::String& name
         if (w->getClip() == &clip) { w->toFront(true); return nullptr; }
 
     const double inClip = playhead - clip.getStartPosition();
-    auto* window = windows.add(new PianoRollWindow(clip, name, bpm, inClip >= 0.0 && inClip <= clip.getDuration() ? inClip : 0.0));
+    auto* window = windows.add(new PianoRollWindow(clip, name, bpm, inClip >= 0.0 && inClip <= clip.getDuration() ? inClip : 0.0, mainScreen));
     window->onClose = [this, window] { windows.removeObject(window); };
     return window->getEditor();
 }

@@ -14,7 +14,7 @@ PluginEditorWindow* PluginWindows::open(juce::AudioPluginInstance& plugin)
     PluginEditorWindow* window = nullptr;
     try
     {
-        window = windows.add(new PluginEditorWindow(plugin));
+        window = windows.add(new PluginEditorWindow(plugin, mainScreen));
         window->onClose = [this, window] { windows.removeObject(window); };
         window->setVisible(true);
     }

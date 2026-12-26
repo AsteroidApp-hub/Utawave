@@ -11,6 +11,7 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <cstdlib>
+#include <unistd.h>
 
 @interface NSWindow (UtawaveTestWindows)
 @end
@@ -54,4 +55,41 @@ __attribute__((constructor)) static void hideTestWindows()
                 @selector(ut_initWithContentRect:styleMask:backing:defer:));
     swapMethods(@selector(setAlphaValue:), @selector(ut_setAlphaValue:));
     swapMethods(@selector(setIgnoresMouseEvents:), @selector(ut_setIgnoresMouseEvents:));
+}
+
+// ── 窓の前後関係を確かめる (SmallWindowTests) ──
+
+bool isFloatingNativeWindow(void* view) { return [[(NSView*) view window] level] > NSNormalWindowLevel; }
+
+// 手前から何枚目か。画面に出ていなければ -1
+int orderOfNativeWindow(void* view)
+{
+    const auto index = [[NSWindow windowNumbersWithOptions: NSWindowNumberListAllSpaces]
+                           indexOfObject: @([[(NSView*) view window] windowNumber])];
+    return index == NSNotFound ? -1 : (int) index;
+}
+
+// upper から lower までの間に、ほかのアプリの窓が挟まっている数 (ほかのアプリも含めた、画面全体の並び)
+int foreignWindowsBetween(void* upper, void* lower)
+{
+    const auto from = [[(NSView*) upper window] windowNumber], to = [[(NSView*) lower window] windowNumber];
+    NSArray* list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+    int foreign = 0;
+    bool inside = false;
+    for (NSDictionary* w in list)
+    {
+        const auto number = [w[(id) kCGWindowNumber] integerValue];
+        if (number == from) { inside = true; continue; }
+        if (number == to) return inside ? foreign : -1;
+        if (inside && [w[(id) kCGWindowOwnerPID] intValue] != getpid() && [w[(id) kCGWindowIsOnscreen] boolValue]) ++foreign;
+    }
+    return -1;
+}
+
+// ほかのアプリとの切り替えの代わり
+void pretendAppIsActive(bool active)
+{
+    [[NSNotificationCenter defaultCenter] postNotificationName: active ? NSApplicationDidBecomeActiveNotification
+                                                                       : NSApplicationDidResignActiveNotification
+                                                        object: NSApp];
 }
