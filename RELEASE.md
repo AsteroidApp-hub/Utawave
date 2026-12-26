@@ -90,6 +90,7 @@ arm64 の 1 つの `.app`) で、CI が arm64 ランナー上から `-DUTAWAVE_M
    - `Utawave-<version>-Windows-Setup`（**未署名インストーラ** `Utawave-<version>-Setup.exe`。デスクトップ/スタートの
      ショートカット + `.uta` 関連付け + アンインストーラ。**GitHub Release に添付するだけ** (サイトからはリンクしない)）
    - `utawave-unsigned`（署名対象の `Utawave.exe`）/ `Utawave-<version>-Windows-x64-pdb`（`Utawave.pdb`・手元保管）
+   - `Utawave-<version>-macOS-dSYM`（Mac 版の関数名と行番号・手元保管）
 
 ## 2.5. Windows exe をローカルで署名する (Certum) — 現状は省略
 
@@ -119,6 +120,9 @@ exe (`Utawave-<version>-Setup.exe`)** なので、**インストーラの署名�
 > （引数省略時は `CMakeLists.txt` の版を使う）。クラッシュレポートのスタックトレース
 > （`Utawave.exe + 0x<RVA>` 形式）を関数・行番号へ解決するのに必要（手順は `Docs/CRASH_REPORT_SETUP.md`）。
 > RVA はビルドごとに変わるため、該当バージョンの PDB が無いと解決できない。
+>
+> **Mac の dSYM も同じ**: 配布するアプリからは関数名を外してあるので、artifact **`Utawave-<version>-macOS-dSYM`** が
+> 無いとクラッシュレポートを解決できない。上のスクリプトが `Symbols/Utawave-<version>-macOS/` へ一緒に保管する。
 
 ## 3. ユニットテスト（任意・推奨）
 

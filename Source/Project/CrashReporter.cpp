@@ -10,6 +10,9 @@
  #include <dbghelp.h>   // dbghelp.lib は juce_core が #pragma comment でリンク済み
 #else
  #include <csignal>
+ #include <dlfcn.h>
+ #include <execinfo.h>
+ #include <mach-o/loader.h>
 #endif
 
 namespace
@@ -169,6 +172,66 @@ namespace
             default:      return "";
         }
     }
+
+    juce::String macBacktrace();
+
+    // 自分の実行ファイルの情報。配布版は関数名を外してあるので、その時は saddr が一致しない
+    Dl_info ownImage()
+    {
+        Dl_info info {};
+        dladdr(reinterpret_cast<const void*>(&macBacktrace), &info);
+        return info;
+    }
+
+    // 関数名の入った dSYM と、落ちた実行ファイルが同じビルドかを見分ける番号 (dwarfdump --uuid と同じ書き方)。
+    // テスト版は版の番号がどれも同じなので、番号だけでは見分けられない
+    juce::String ownBuildId()
+    {
+        const auto* header = static_cast<const mach_header_64*>(ownImage().dli_fbase);
+        if (header == nullptr) return {};
+        auto* p = reinterpret_cast<const char*>(header + 1);
+        for (juce::uint32 i = 0; i < header->ncmds; ++i)
+        {
+            const auto* command = reinterpret_cast<const load_command*>(p);
+            if (command->cmd == LC_UUID)
+                return juce::Uuid(reinterpret_cast<const uuid_command*>(command)->uuid).toDashedString().toUpperCase();
+            p += command->cmdsize;
+        }
+        return {};
+    }
+
+    // Windows と同じ「モジュール名 + 位置」の形。関数名を外した実行ファイルでは、OS が返す名前は
+    // たまたま近くに残った別の関数なので書かない (位置から atos で解決する)
+    juce::String macBacktrace()
+    {
+        void* stack[128];
+        const int frames = backtrace(stack, 128);
+        const auto own = ownImage();
+        const bool ownNamesKept = own.dli_saddr == reinterpret_cast<const void*>(&macBacktrace);
+
+        juce::StringArray lines;
+        for (int i = 0; i < frames; ++i)
+        {
+            Dl_info info {};
+            const auto address = (juce::pointer_sized_uint) stack[i];
+            juce::String line;
+            if (dladdr(stack[i], &info) == 0 || info.dli_fname == nullptr)
+                line << "0x" << juce::String::toHexString((juce::int64) address);
+            else
+            {
+                line << juce::String::fromUTF8(info.dli_fname).fromLastOccurrenceOf("/", false, false) << " + 0x"
+                     << juce::String::toHexString((juce::int64) (address - (juce::pointer_sized_uint) info.dli_fbase));
+                if (info.dli_sname != nullptr && (ownNamesKept || info.dli_fbase != own.dli_fbase))
+                    line << " (" << info.dli_sname << " + 0x"
+                         << juce::String::toHexString((juce::int64) (address - (juce::pointer_sized_uint) info.dli_saddr)) << ")";
+                // ここまでは、この記録を書いている処理そのもの。落ちた所から始める
+                if (info.dli_sname != nullptr && juce::String(info.dli_sname) == "_sigtramp") { lines.clear(); continue; }
+            }
+            lines.add(line);
+        }
+        for (int i = 0; i < lines.size(); ++i) lines.set(i, juce::String(i) + ": " + lines[i]);
+        return lines.joinIntoString("\n") + "\n";
+    }
    #endif
 
     // クラッシュ時に呼ばれる。シグナルハンドラ内での確保は厳密には async-signal-safe では
@@ -204,8 +267,14 @@ namespace
         log << "signal: " << sig;
         if (signalName(sig)[0] != 0)
             log << " (" << signalName(sig) << ")";
-        log << "\n\n--- stack backtrace ---\n"
-            << juce::SystemStats::getStackBacktrace();
+       #if defined(__arm64__)
+        const char* const arch = "arm64";
+       #else
+        const char* const arch = "x86_64";
+       #endif
+        log << "\nbuild: " << ownBuildId() << " " << arch << "\n"
+            << "\n--- stack backtrace ---\n"
+            << macBacktrace();
        #endif
 
         file.replaceWithText(log);
@@ -222,6 +291,11 @@ namespace
     }
    #endif
 } // namespace
+
+#if ! JUCE_WINDOWS
+juce::String CrashReporter::backtraceText() { return macBacktrace(); }
+juce::String CrashReporter::buildId()       { return ownBuildId(); }
+#endif
 
 void CrashReporter::install()
 {

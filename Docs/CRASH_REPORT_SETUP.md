@@ -13,7 +13,8 @@
      「モジュール名 + RVA」形式**（例 `Utawave.exe + 0x1a2b3c` / `SomePlugin.vst3 + 0x...`）で
      出力するため、シンボルが無くても本体かプラグイン DLL かを即判別でき、保管した PDB で
      関数・行番号へオフライン解決できる（下記「PDB の保管と解決」）
-   - **macOS / Linux**: シグナル番号（例 `signal: 11 (SIGSEGV)`）を記録
+   - **macOS**: シグナル番号（例 `signal: 11 (SIGSEGV)`）と、どのビルドかの番号（`build: <UUID> arm64`）を記録。
+     バックトレースは Windows と同じ「モジュール名 + 位置」形式（例 `Utawave + 0x1a2b3c`）
 3. **次回起動時**に未処理ログを検出すると同意ダイアログを表示
    - 「送信する」→ JSON を POST（成功・失敗ともログはローカルに残る）
    - 「送信しない」→ 送信せず `.handled` にリネーム（再プロンプトしない）
@@ -65,6 +66,20 @@ llvm-symbolizer --obj=Utawave.exe --relative-address 0x1a2b3c
 （Visual Studio / WinDbg でも可。プラグイン DLL 内のフレーム（例 `SomePlugin.vst3 + 0x...`）は
 プラグインベンダーのシンボルが無い限り解決できないが、「プラグイン内で落ちた」事実は
 モジュール名だけで確定する）
+
+## dSYM の保管と解決（macOS）
+
+配布する Mac 版からは関数名を外してある（容量を減らすため）。関数名と行番号は dSYM に分け、
+CI が **`Utawave-<version>-macOS-dSYM`** という artifact として上げる。`./scripts/save-symbols.sh <version>` で
+`Symbols/Utawave-<version>-macOS/` へ保管する。
+
+ログの `build:` の番号と dSYM の番号が同じことを確かめてから、`Utawave + 0x<位置>` を解決する
+（`-arch` は `build:` の行の最後に書いてある方）:
+
+```sh
+dwarfdump --uuid Utawave.dSYM
+atos -o Utawave.dSYM/Contents/Resources/DWARF/Utawave -arch arm64 -offset 0x1a2b3c 0x4d5e6f
+```
 
 ## 動作確認
 

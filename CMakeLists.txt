@@ -228,6 +228,9 @@ if(MSVC)
     # 無効化するリンカ最適化を Release 相当に戻す指定。
     target_compile_options(Utawave PRIVATE $<$<CONFIG:Release>:/Zi>)
     target_link_options(Utawave PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+elseif(APPLE)
+    # Mac も同じ: 関数名と行番号は dSYM へ分け、配布する実行ファイルからは外す (release-build.yml)。出来上がる命令は変わらない
+    target_compile_options(Utawave PRIVATE $<$<CONFIG:Release>:-gline-tables-only>)
 endif()
 
 # ── Windows: ASIO SDK が置かれていれば自動的に ASIO サポートを有効化 ──

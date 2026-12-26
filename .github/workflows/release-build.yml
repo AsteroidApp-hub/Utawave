@@ -39,6 +39,34 @@ jobs:
         id: app
         run: echo "path=$(find build -type d -name 'Utawave.app' | head -1)" >> "$GITHUB_OUTPUT"
 
+      # 関数名と行番号を dSYM に分けて保管し、配布するアプリからは外す (小さくなる・動作は同じ)。
+      # クラッシュレポートの「Utawave + 0x<位置>」を後から解決するのに必要。手順は Docs/CRASH_REPORT_SETUP.md。
+      # 署名は実行ファイルの中身に掛かるので、必ず署名の前に行う
+      - name: Move symbols out of the app
+        run: |
+          EXE="${{ steps.app.outputs.path }}/Contents/MacOS/Utawave"
+          mkdir -p symbols
+          dsymutil "$EXE" -o symbols/Utawave.dSYM
+          strip "$EXE"
+          codesign --force --sign - "${{ steps.app.outputs.path }}"
+          APP_IDS=$(dwarfdump --uuid "$EXE" | awk '{print $2}' | sort)
+          DSYM_IDS=$(dwarfdump --uuid symbols/Utawave.dSYM | awk '{print $2}' | sort)
+          if [ -z "$APP_IDS" ] || [ "$APP_IDS" != "$DSYM_IDS" ]; then
+            echo "::error::dSYM とアプリの番号が一致しません"; exit 1
+          fi
+          for ARCH in arm64 x86_64; do
+            nm -arch $ARCH symbols/Utawave.dSYM/Contents/Resources/DWARF/Utawave | grep -q MainComponent \
+              || { echo "::error::dSYM に関数名がありません ($ARCH)"; exit 1; }
+          done
+          ditto -c -k --keepParent symbols/Utawave.dSYM Utawave.dSYM.zip
+
+      - name: Upload dSYM (symbols, not distributed)
+        uses: actions/upload-artifact@v7
+        with:
+          name: Utawave-${{ inputs.version }}-macOS-dSYM
+          path: Utawave.dSYM.zip
+          retention-days: 90
+
       # ---- 以下 3 ステップは証明書シークレットが登録されている時だけ実行 ----
       - name: Import Developer ID certificate
         if: env.HAS_SIGNING == 'true'

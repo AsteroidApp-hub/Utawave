@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# リリース後に Windows の PDB (クラッシュレポートの RVA→関数/行 解決用シンボル) を
+# リリース後に、クラッシュレポートの「位置 → 関数・行」の解決に使うファイル (Windows の PDB と Mac の dSYM) を
 # CI の artifact から取得し、リポジトリ直下の Symbols/ (gitignore 済・Dropbox バックアップ) へ
 # 永久保管する。CI artifact は 90 日で消えるため、リリースのたびに 1 回実行すること。
 #
@@ -7,8 +7,7 @@
 #   ./scripts/save-symbols.sh            # CMakeLists の VERSION を使う
 #   ./scripts/save-symbols.sh 0.3.0      # バージョン明示
 #
-# 前提: gh CLI が AsteroidApp-hub にログイン済み。release-build.yml が version=<VER> で
-#       成功し、artifact `Utawave-<VER>-Windows-x64-pdb` が存在すること。
+# 前提: gh CLI が AsteroidApp-hub にログイン済み。release-build.yml が version=<VER> で成功していること。
 set -euo pipefail
 
 REPO="AsteroidApp-hub/Utawave"
@@ -20,29 +19,37 @@ if [ -z "$VER" ]; then
 fi
 [ -n "$VER" ] || { echo "エラー: バージョンを判定できません。引数で指定してください (例: 0.3.0)" >&2; exit 1; }
 
-ART="Utawave-${VER}-Windows-x64-pdb"
-DST="$ROOT/Symbols/Utawave-${VER}-Windows-x64"
-
-echo "バージョン $VER の Windows シンボルを取得します (artifact: $ART)"
-
-# その artifact を持つ最新 (未期限切れ) の run を探す
-RID=$(gh api "repos/$REPO/actions/artifacts?per_page=100" \
-  --jq "[.artifacts[] | select(.name==\"$ART\" and .expired==false)] | sort_by(.created_at) | last | .workflow_run.id // empty")
-
-if [ -z "$RID" ]; then
-  echo "エラー: artifact '$ART' が見つかりません (未ビルド、または 90 日で期限切れ)。" >&2
-  echo "  → Actions タブで release-build.yml を version=$VER で実行してから再実行してください。" >&2
-  exit 1
-fi
-
-echo "run $RID から DL 中..."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-gh run download "$RID" -R "$REPO" -n "$ART" -D "$tmp"
 
-mkdir -p "$DST"
-cp "$tmp"/Utawave.pdb "$tmp"/Utawave.exe "$DST"/
+# fetch <artifact 名> <一時フォルダ> : その artifact を持つ最新 (未期限切れ) の run から取る
+fetch() {
+  local rid
+  rid=$(gh api "repos/$REPO/actions/artifacts?name=$1&per_page=100" \
+    --jq '[.artifacts[] | select(.expired==false)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+  if [ -z "$rid" ]; then
+    echo "エラー: artifact '$1' が見つかりません (未ビルド、または 90 日で期限切れ)。" >&2
+    echo "  → Actions タブで release-build.yml を version=$VER で実行してから再実行してください。" >&2
+    return 1
+  fi
+  echo "$1 を run $rid から DL 中..."
+  gh run download "$rid" -R "$REPO" -n "$1" -D "$2"
+}
 
-echo "保管しました: $DST"
-ls -lh "$DST"
-echo "※ この PDB はそのバージョンの配布 exe とだけ一致します。リリースごとに保管してください。"
+failed=0
+WIN="$ROOT/Symbols/Utawave-${VER}-Windows-x64"
+if fetch "Utawave-${VER}-Windows-x64-pdb" "$tmp/win"; then
+  mkdir -p "$WIN"
+  cp "$tmp/win/Utawave.pdb" "$tmp/win/Utawave.exe" "$WIN"/
+  echo "保管しました: $WIN"; ls -lh "$WIN"
+else failed=1; fi
+
+MAC="$ROOT/Symbols/Utawave-${VER}-macOS"
+if fetch "Utawave-${VER}-macOS-dSYM" "$tmp/mac"; then
+  mkdir -p "$MAC"
+  ditto -x -k "$tmp/mac/Utawave.dSYM.zip" "$MAC"
+  echo "保管しました: $MAC"; dwarfdump --uuid "$MAC/Utawave.dSYM"
+else failed=1; fi
+
+echo "※ どちらも、そのビルドの配布物とだけ一致します。リリースごとに保管してください。"
+exit $failed

@@ -3,12 +3,15 @@
 
 // Utawave — クラッシュレポート (CrashReporter) のネットワーク非依存ロジックのテスト。
 // install() のハンドラ登録・sendAsync() の通信・offerPendingReports() のダイアログ・
-// Windows 専用のバックトレース/例外情報整形は対象外 (UI / ネットワーク / OS 依存経路)。
+// Windows のバックトレース/例外情報整形は対象外 (UI / ネットワーク / OS 依存経路)。
 // pendingLogs / markHandled / buildReportJson / crashLogFileName / exceptionCodeName の
 // 純関数・ファイル操作を一時ディレクトリで検証する。
 
 #include <JuceHeader.h>
 #include "../Source/Project/CrashReporter.h"
+#if JUCE_MAC
+ #include <dlfcn.h>
+#endif
 
 struct CrashReporterTests : public juce::UnitTest
 {
@@ -113,6 +116,32 @@ struct CrashReporterTests : public juce::UnitTest
             expect(CrashReporter::exceptionCodeName(0x12345678u).isEmpty(), "unknown code empty");
             expect(CrashReporter::exceptionCodeName(0u).isEmpty(), "zero code empty");
         }
+
+       #if JUCE_MAC
+        beginTest("backtrace: every frame is 'module + offset', so a build without function names can be resolved later");
+        {
+            const auto lines = juce::StringArray::fromLines(CrashReporter::backtraceText().trim());
+            const auto own = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName();
+            logMessage("build " + CrashReporter::buildId() + "\n" + lines.joinIntoString("\n"));
+            expect(lines.size() > 3, "has frames");
+            int ownFrames = 0;
+            for (int i = 0; i < lines.size(); ++i)
+            {
+                expect(lines[i].startsWith(juce::String(i) + ": "), "numbered from the top");
+                expect(lines[i].contains(" + 0x"), "module + offset");
+                if (! lines[i].startsWith(juce::String(i) + ": " + own + " + 0x")) continue;
+                ++ownFrames;
+                // 位置 + 自分の先頭 = 本当に自分の中のアドレス
+                Dl_info me {}, there {};
+                dladdr(reinterpret_cast<const void*>(&CrashReporter::backtraceText), &me);
+                const auto offset = lines[i].fromFirstOccurrenceOf(" + 0x", false, false).upToFirstOccurrenceOf(" ", false, false).getHexValue64();
+                expect(offset > 0 && dladdr(static_cast<const char*>(me.dli_fbase) + offset, &there) != 0
+                       && there.dli_fbase == me.dli_fbase, "the offset is inside this program");
+            }
+            expect(ownFrames > 1, "own frames are listed");
+            expect(CrashReporter::buildId().length() == 36 && CrashReporter::buildId().removeCharacters("0-").isNotEmpty(), "build id");
+        }
+       #endif
 
         beginTest("reportingCompiledIn: default build has no endpoint");
         {

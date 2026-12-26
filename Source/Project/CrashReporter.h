@@ -9,11 +9,10 @@
 
     - install() がプロセス全体のクラッシュハンドラを登録し、クラッシュ時にスタックトレース +
       アプリ版 + OS + スレッド情報をローカルのログファイルへ書き出す (この時点では送信しない)。
-      Windows では例外コード / 発生アドレス / AV の read-write と対象アドレスも記録し、
-      バックトレースは独自実装で全フレームを「モジュール名 + RVA」形式で出力する
-      (JUCE 標準の getStackBacktrace はシンボル解決に失敗したフレーム = PDB の無い配布 exe や
-      プラグイン DLL 内のフレームを黙って捨てるため。RVA は保管した PDB でオフライン解決する —
-      手順は Docs/CRASH_REPORT_SETUP.md)。
+      Windows では例外コード / 発生アドレス / AV の read-write と対象アドレスも記録する。
+      バックトレースは独自実装で全フレームを「モジュール名 + 先頭からの位置」形式で出力する
+      (配布版には関数名が入っておらず、JUCE 標準の getStackBacktrace では読めないため。位置は
+      保管した PDB / dSYM でオフライン解決する — 手順は Docs/CRASH_REPORT_SETUP.md)。
     - 次回起動時に offerPendingReports() が未処理ログを見つけると、**ユーザーの同意ダイアログ**を
       出してから開発者へ送信する (同意なしに送信しない)。「送信しない」を選んでもログは
       ローカルに残る (.handled にリネームされ再プロンプトはされない)。
@@ -52,6 +51,11 @@ public:
 
     // Windows の例外コード → 名前 (純関数。未知のコードは空文字を返す)
     static juce::String exceptionCodeName(juce::uint32 code);
+
+   #if ! JUCE_WINDOWS
+    static juce::String backtraceText();   // 今の呼び出し元 (記録に書くのと同じ形)
+    static juce::String buildId();         // 関数名の入った dSYM と照合する番号
+   #endif
 
     // コンパイル時に送信先 URL が埋め込まれているか
     static bool reportingCompiledIn();
