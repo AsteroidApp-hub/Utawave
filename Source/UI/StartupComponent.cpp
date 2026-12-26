@@ -290,16 +290,6 @@ void StartupComponent::paint(juce::Graphics& g)
         g.fillRect(cols.adCol.withTrimmedTop(1));
     }
 
-    // 新規作成と履歴の見出し
-    const int x = newSectionLabel.getX() - 18, y = newSectionLabel.getBounds().getCentreY();
-    g.setColour(theme.orange);
-    g.fillRect(x - 7, y - 1, 14, 2);
-    g.fillRect(x - 1, y - 7, 2, 14);
-    const float cx = (float) recentsLabel.getX() - 18, cy = (float) y;
-    g.drawEllipse(cx - 7, cy - 7, 14, 14, 1.6f);
-    g.drawLine(cx, cy - 4, cx, cy, 1.6f);
-    g.drawLine(cx, cy, cx + 3, cy + 2, 1.6f);
-
     g.setColour(theme.field);
     g.fillRoundedRectangle(deviceSummaryLabel.getBounds().toFloat(), 5);
     const auto list = recentsList.getBounds();
@@ -331,7 +321,7 @@ void StartupComponent::resized()
     createBtn.setBounds(project.removeFromBottom(40));
     openBtn.setBounds(recent.removeFromBottom(40));
     layoutNewProject(project.withTrimmedBottom(26));
-    recentsLabel.setBounds(recent.removeFromTop(28).withTrimmedLeft(26));
+    recentsLabel.setBounds(recent.removeFromTop(28));
     recentsList.setBounds(recent.withTrimmedTop(14).withTrimmedBottom(42));
     if (adPanel != nullptr)
     {
@@ -343,7 +333,7 @@ void StartupComponent::resized()
 
 void StartupComponent::layoutNewProject(juce::Rectangle<int> area)
 {
-    newSectionLabel.setBounds(area.removeFromTop(28).withTrimmedLeft(26));
+    newSectionLabel.setBounds(area.removeFromTop(28));
     area.removeFromTop(12);
     const auto labelled = [](juce::Label& label, juce::Rectangle<int> place)
     {

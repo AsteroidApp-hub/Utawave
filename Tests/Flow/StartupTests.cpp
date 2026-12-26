@@ -15,6 +15,8 @@ namespace peek
     struct su_##name##Tag { using type = __VA_ARGS__; friend type access(su_##name##Tag); }; \
     template struct ExposeStartup<su_##name##Tag, &StartupComponent::name>;
     STARTUP_EXPOSE(nameEditor,       juce::TextEditor StartupComponent::*)
+    STARTUP_EXPOSE(newSectionLabel,  juce::Label StartupComponent::*)
+    STARTUP_EXPOSE(recentsLabel,     juce::Label StartupComponent::*)
     STARTUP_EXPOSE(locationEditor,   juce::TextEditor StartupComponent::*)
     STARTUP_EXPOSE(sampleRateBox,    juce::ComboBox StartupComponent::*)
     STARTUP_EXPOSE(bitDepthBox,      juce::ComboBox StartupComponent::*)
@@ -438,6 +440,8 @@ private:
                 for (auto* b : s.screen->getChildren())
                     if (a < b && a->isVisible() && b->isVisible() && a != &link && b != &link)
                         expect(! a->getBounds().intersects(b->getBounds()), "overlap: " + a->getBounds().toString() + " / " + b->getBounds().toString());
+            expectEquals(SU(s, newSectionLabel).getX(), SU(s, nameEditor).getX(), "the heading starts where its fields start");
+            expectEquals(SU(s, recentsLabel).getX(), SU(s, recentsList).getX(), "the heading starts where its list starts");
             expect(picture(*s.screen, ads ? "startup_ads" : "startup").isValid(), "drawn");
         }
         beginTest("tooltips switched off");
