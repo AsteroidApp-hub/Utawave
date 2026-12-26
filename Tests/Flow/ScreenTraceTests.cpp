@@ -9,6 +9,7 @@
 
 #include "Poker.h"
 #include "../PictureHash.h"
+#include "../../Source/AppColours.h"
 
 namespace peek
 {
@@ -49,6 +50,18 @@ struct ZoomButtonsTest : FlowTest
             b->triggerClick();
             pump(90);
         };
+        // 記号は、すぐ下の帯の文字と同じ色 (それより明るいと、そこだけ目立つ)
+        for (const auto place : { juce::Point<int>(63, 9), { 45, 9 }, { 27, 9 }, { 9, 63 }, { 9, 45 }, { 9, 27 } })
+            if (auto* b = view.getComponentAt(corner.translated(-place.x, -place.y)); b != nullptr && b != &view)
+            {
+                const auto picture = b->createComponentSnapshot(b->getLocalBounds(), false, 3.0f);
+                int brightest = 0;
+                for (int y = 0; y < picture.getHeight(); ++y)
+                    for (int x = 0; x < picture.getWidth(); ++x)
+                        brightest = juce::jmax(brightest, (int) picture.getPixelAt(x, y).getGreen());
+                expectWithinAbsoluteError(brightest, (int) AppColours::textDim.getGreen(), 2, "as dim as the text in the status bar");
+            }
+
         view.zoomToFitAll();
         const double fitted = view.getHorizontalZoom();
         view.setHorizontalZoom(40);

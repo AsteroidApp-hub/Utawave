@@ -4,6 +4,7 @@
 // 表示の拡大・縮小とスクロール (ホイール / ボタン / ルーラーの縦ドラッグ)
 
 #include "TimelineView.h"
+#include "../AppColours.h"
 
 void TimelineView::ZoomButton::paintButton(juce::Graphics& g, bool over, bool down)
 {
@@ -47,7 +48,8 @@ void TimelineView::ZoomButton::paintButton(juce::Graphics& g, bool over, bool do
             icon.lineTo(0, 5);
         }
     }
-    g.setColour(juce::Colour(down ? 0xff1b1b1b : over ? 0xffffaf73 : last ? 0xffe5e8eb : 0xffced1d6));
+    // 普段は、すぐ下の帯の文字 (歌詞パッドなど) と同じ控えめな色
+    g.setColour(down ? juce::Colour(0xff1b1b1b) : over ? juce::Colour(0xffffaf73) : AppColours::textDim);
     const auto centre = getLocalBounds().toFloat().getCentre();
     g.strokePath(icon, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
                  juce::AffineTransform::scale(16.0f / 18.0f).translated(centre.x, centre.y));
