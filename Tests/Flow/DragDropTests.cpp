@@ -253,6 +253,26 @@ private:
         a.addTrack(); a.addTrack();
         put(a, 0, 0, "utawave.eq", 20.0f); put(a, 0, 1, "utawave.comp", -20.0f); put(a, 1, 2, "utawave.reverb", 30.0f); put(a, -1, 0, "utawave.maximizer", 3.0f);
         showSlots(a);
+        beginTest("track and master inserts share the same empty slot numbering");
+        for (int t : { 0, -1 })
+        {
+            expect(chips(a, t)[0]->getComponentID().isEmpty());
+            for (int i = 2; i < chips(a, t).size(); ++i)
+            {
+                expect(chips(a, t)[i]->isVisible());
+                expectEquals(chips(a, t)[i]->getComponentID(), juce::String(i + 1).paddedLeft('0', 2));
+            }
+        }
+        const auto snapshot = [&](int index, const juce::String& name)
+        {
+            const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_INSERT_IMAGE", {});
+            if (dir.isEmpty()) return;
+            auto* h = header(a, index);
+            juce::FileOutputStream out(juce::File(dir).getChildFile(name + ".png"));
+            expect(out.openedOk() && out.setPosition(0) && out.truncate().wasOk()
+                   && juce::PNGImageFormat().writeImageToStream(h->createComponentSnapshot(h->getLocalBounds(), true, 2.0f), out));
+        };
+        snapshot(0, "track");
         const auto all = [&] { return slots(a, 0) + " | " + slots(a, 1) + " | " + slots(a, -1); };
         const auto start = all();
         const auto step = [&](const char* what, const juce::String& want, std::function<bool()> act)
@@ -297,6 +317,8 @@ private:
         // 見えていない枠には落とせない (低くしたトラック)
         a.tracks().getTrack(1)->setCustomHeight(60); a.headers().resized(); settle();
         auto* low = header(a, 1);
+        expect(chips(a, 1)[1]->isVisible() && ! chips(a, 1)[2]->isVisible());
+        snapshot(1, "short");
         release(a, grab(a, 0, 0), 1, { TrackHeaderView::controlsWidth + 40, low->getHeight() - 2 }, false); settle();
         for (int i = 3; i < 8; ++i) expect(chain(a, 1).getPlugin(i) == nullptr, "not into a hidden slot");
         while (all() != start && a.undo().canUndo()) { a.pressUndo(); settle(); }

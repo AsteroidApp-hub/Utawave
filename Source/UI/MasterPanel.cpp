@@ -45,11 +45,9 @@ public:
         g.fillRect(cap.getX(), pos - 1, cap.getWidth(), 2.0f);
     }
 
-    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool over, bool down) override
+    void drawButtonBackground(juce::Graphics& g, juce::Button&, const juce::Colour&, bool over, bool down) override
     {
-        const bool control = b.getComponentID() == "reset" || b.getComponentID() == "collapse";
-        const auto fill = control ? panel : colour.isTransparent() ? juce::Colour(0xff1c1e21) : colour;
-        g.fillAll(down ? fill.darker() : over ? fill.brighter(0.12f) : fill);
+        g.fillAll(down ? panel.darker() : over ? panel.brighter(0.12f) : panel);
     }
 
     void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool over, bool) override
@@ -64,19 +62,8 @@ public:
             g.drawLine(x + dx, y - 4, x - dx, y, 1.3f);
             g.drawLine(x - dx, y, x + dx, y + 4, 1.3f);
         }
-        else if (b.getComponentID() == "reset")
-            g.drawText(b.getButtonText(), area, juce::Justification::centred);
-        else if (b.getButtonText() == "+" && b.getComponentID().isNotEmpty())
-        {
-            g.drawText(b.getComponentID(), area, juce::Justification::centredLeft);
-            g.setFont(juce::FontOptions(14.0f));
-            g.drawText("+", area, juce::Justification::centredRight);
-        }
         else
-        {
-            g.setColour(b.findColour(juce::TextButton::textColourOffId));
-            g.drawText(b.getButtonText(), area, juce::Justification::centredLeft);
-        }
+            g.drawText(b.getButtonText(), area, juce::Justification::centred);
     }
 };
 
@@ -122,7 +109,6 @@ MasterPanel::MasterPanel()
         addAndMakeVisible(b);
     };
     collapseBtn.setComponentID("collapse");
-    peakResetBtn.setComponentID("reset");
     peakResetBtn.setButtonText("RESET");
     add(peakResetBtn, [this] { resetPeakHold(); });
     add(collapseBtn,  [this] { setCollapsed(!collapsed); });

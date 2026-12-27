@@ -9,15 +9,36 @@
 
 namespace
 {
-    const juce::Colour kLoaded { 0xff2e4d7a }, kLoadedOn { 0xff3a5a8a };
-    const juce::Colour kOff    { 0xff2a2d31 }, kOffOn    { 0xff35383d };
-    const juce::Colour kError  { 0xff3a2a2a }, kErrorOn  { 0xff4a3434 }, kErrorText { 0xffd08a8a };
+    const juce::Colour kLoaded { 0xff2e4d7a }, kOff { 0xff2a2d31 }, kEmpty { 0xff1c1e21 }, kEmptyText { 0xffaeb3ba };
+    const juce::Colour kError  { 0xff3a2a2a }, kErrorText { 0xffd08a8a };
 
-    void colours(juce::TextButton& b, juce::Colour back, juce::Colour on, juce::Colour text)
+    // マスターと各トラックで共通。空き枠は左に番号、右に追加ボタンの記号を置く。
+    class SlotButton final : public juce::TextButton
     {
-        b.setColour(juce::TextButton::buttonColourId,   back);
-        b.setColour(juce::TextButton::buttonOnColourId, on);
-        b.setColour(juce::TextButton::textColourOffId,  text);
+    public:
+        void paintButton(juce::Graphics& g, bool over, bool down) override
+        {
+            const auto fill = findColour(buttonColourId);
+            g.fillAll(down ? fill.darker() : over ? fill.brighter(0.12f) : fill);
+            const auto area = getLocalBounds().reduced(5, 0);
+            g.setFont(juce::FontOptions(11.0f));
+            g.setColour(findColour(textColourOffId));
+            if (getComponentID().isEmpty())
+            {
+                g.drawText(getButtonText(), area, juce::Justification::centredLeft);
+                return;
+            }
+            if (over) g.setColour(juce::Colours::white);
+            g.drawText(getComponentID(), area, juce::Justification::centredLeft);
+            g.setFont(juce::FontOptions(14.0f));
+            g.drawText("+", area, juce::Justification::centredRight);
+        }
+    };
+
+    void colours(juce::TextButton& b, juce::Colour back, juce::Colour text)
+    {
+        b.setColour(juce::TextButton::buttonColourId,  back);
+        b.setColour(juce::TextButton::textColourOffId, text);
     }
     juce::String shortName(const juce::String& name, bool warn = false)
     {
@@ -45,7 +66,7 @@ void InsertRack::rebuildChips()
 
     for (int i = 0; i < slotCount; ++i)
     {
-        auto* chip = new juce::TextButton();
+        auto* chip = new SlotButton();
         chip->setWantsKeyboardFocus(false);
         if      (chain->getPlugin(i) != nullptr)        styleLoaded(*chip, i);
         else if (chain->getMissingPlugin(i) != nullptr) styleMissing(*chip, i);
@@ -62,14 +83,14 @@ void InsertRack::styleLoaded(juce::TextButton& chip, int slot)
     if (chain->isFailed(slot))   // エラーで止めている: 音は素通し
     {
         chip.setButtonText(shortName(name, true));
-        colours(chip, kError, bypassed ? kOffOn : kLoadedOn, kErrorText);
+        colours(chip, kError, kErrorText);
         chip.setTooltip(name + tr(u8"（エラーが起きたため止めています。バイパスを入れて切ると、もう一度試します）"));
     }
     else
     {
         chip.setButtonText(shortName(name));
-        if (bypassed) colours(chip, kOff, kOffOn, AppColours::textDim.withAlpha(0.7f));
-        else          colours(chip, kLoaded, kLoadedOn, juce::Colours::white);
+        if (bypassed) colours(chip, kOff, AppColours::textDim.withAlpha(0.7f));
+        else          colours(chip, kLoaded, juce::Colours::white);
         chip.setTooltip(bypassed ? name + tr(u8"（バイパス中）") : name);
     }
     chip.onClick = [this, slot]
@@ -77,14 +98,14 @@ void InsertRack::styleLoaded(juce::TextButton& chip, int slot)
         callCopied(juce::ModifierKeys::currentModifiers.isCommandDown() ? onPluginBypassRequest : onPluginEditRequest, slot);
     };
     chip.addMouseListener(&view, false);
-    chip.setConnectedEdges(juce::Button::ConnectedOnLeft);   // 左のスイッチと 1 つの枠に見せる
-    addSwitch(slot);
+    addSwitch(slot, chip.findColour(juce::TextButton::buttonColourId));
 }
 
-void InsertRack::addSwitch(int slot)
+void InsertRack::addSwitch(int slot, juce::Colour background)
 {
     const bool bypassed = chain->isBypassed(slot);
     auto* sw = new PluginBypassSwitch();
+    sw->setColour(juce::TextButton::buttonColourId, background);
     sw->setBypassed(bypassed);
     sw->setTooltip(bypassed ? tr(u8"バイパス中（クリックでオンに戻す）") : tr(u8"クリックでバイパス（オフ）"));
     sw->onClick = [this, slot] { callCopied(onPluginBypassRequest, slot); };
@@ -98,7 +119,7 @@ void InsertRack::styleMissing(juce::TextButton& chip, int slot)
     auto* xml = chain->getMissingPlugin(slot);
     const auto name = xml->getStringAttribute("name", xml->getStringAttribute("id"));
     chip.setButtonText(shortName(name, true));
-    colours(chip, kError, kErrorOn, kErrorText);
+    colours(chip, kError, kErrorText);
     chip.setTooltip(tr(u8"「{NAME}」を読み込めませんでした。音には掛かりませんが、設定はプロジェクトに残しています。"
                        u8"クリックで別のプラグインに置き換え / 右クリックで取り除く").replace("{NAME}", name));
     chip.onClick = [this, slot] { callCopied(onPluginAddRequest, slot); };
@@ -109,8 +130,8 @@ void InsertRack::styleMissing(juce::TextButton& chip, int slot)
 void InsertRack::styleEmpty(juce::TextButton& chip, int slot)
 {
     chip.setButtonText("+");
-    if (source == kMaster) chip.setComponentID(juce::String(slot + 1).paddedLeft('0', 2));
-    colours(chip, juce::Colour(0x00000000), juce::Colour(0x30ffffff), AppColours::textDim.withAlpha(0.55f));
+    chip.setComponentID(juce::String(slot + 1).paddedLeft('0', 2));
+    colours(chip, kEmpty, kEmptyText);
     chip.setTooltip(platformShortcutText(tr(u8"クリックでプラグイン追加（Cmd+クリックでバイパス）")));
     chip.onClick = [this, slot] { callCopied(onPluginAddRequest, slot); };
     fxBypassBtns.add(nullptr);
@@ -151,27 +172,9 @@ void InsertRack::hideChips()
 void InsertRack::paintRack(juce::Graphics& g) const
 {
     const auto f = rackFrame;
-    if (source == kMaster)
-    {
-        g.setColour(juce::Colour(0xffb8bdc5));
-        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        g.drawText("INSERTS", f.getX() + kPad, f.getY(), f.getWidth() - kPad * 2, kTitleH, juce::Justification::centredLeft);
-    }
-    else
-    {
-        g.setColour(juce::Colour(0xff1c1f24));
-        g.fillRoundedRectangle(f.toFloat(), 4.0f);
-        g.setColour(juce::Colour(0xff3a3d42));
-        g.drawRoundedRectangle(f.toFloat().reduced(0.5f), 4.0f, 1.0f);
-
-        g.setColour(AppColours::textDim.withAlpha(0.7f));
-        g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
-        g.drawText("INSERTS", f.getX() + kPad, f.getY() + 1, f.getWidth() - kPad * 2, 12, juce::Justification::centredLeft);
-
-        g.setColour(juce::Colour(0xff2a2d31));
-        for (int i = 1; i < slotCount; ++i)
-            g.fillRect(chipArea(i).translated(0, -1).withHeight(1));
-    }
+    g.setColour(juce::Colour(0xffb8bdc5));
+    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    g.drawText("INSERTS", f.getX() + kPad, f.getY(), f.getWidth() - kPad * 2, kTitleH, juce::Justification::centredLeft);
 
     if (dropSlot < 0) return;
     const auto area = chipArea(dropSlot).expanded(2, 0).toFloat();

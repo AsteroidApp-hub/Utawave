@@ -4,10 +4,7 @@
 #include "../AppColours.h"
 
 // INS チップ左のワンクリック・バイパススイッチ (LED ランプ)。
-// チップ (TextButton, ConnectedOnLeft で左角を平らに) の左に隙間ゼロで置き、
-// 自身は左だけ角丸で描くことで「1 つの枠の左セグメント」に見せる (Cubase の
-// インサートスロット風)。背景色・角丸・アウトラインは LookAndFeel_V4 の
-// drawButtonBackground と同じ式でチップと揃える。
+// プラグイン名と同じ背景の左端に配置する。
 // オン = 明るく点灯 / バイパス中 = 消灯 (dim)。クリックで onClick が発火する
 // (トグルの実処理は所有側が onPluginBypassRequest 経由の Undo 対応パスで行う)。
 // TrackHeaderView / MasterPanel で共用。
@@ -20,22 +17,9 @@ public:
 
     void paintButton(juce::Graphics& g, bool highlighted, bool down) override
     {
-        // チップ側 (TextButton の buttonColourId) と同じ色定数 + V4 と同じ補正
-        auto base = (bypassed ? juce::Colour(0xff2a2d31) : juce::Colour(0xff2e4d7a))
-                        .withMultipliedSaturation(0.9f);
-        if (down || highlighted)
-            base = base.contrasting(down ? 0.2f : 0.05f);
-
-        auto r = getLocalBounds().toFloat().reduced(0.5f, 0.5f);
-        juce::Path body;
-        body.addRoundedRectangle(r.getX(), r.getY(), r.getWidth(), r.getHeight(),
-                                 6.0f, 6.0f,
-                                 true, false,   // 左上だけ角丸 (右はチップへ連結)
-                                 true, false);  // 左下だけ角丸
-        g.setColour(base);
-        g.fillPath(body);
-        g.setColour(findColour(juce::ComboBox::outlineColourId));
-        g.strokePath(body, juce::PathStrokeType(1.0f));
+        const auto base = findColour(juce::TextButton::buttonColourId);
+        g.fillAll(down ? base.darker() : highlighted ? base.brighter(0.12f) : base);
+        const auto r = getLocalBounds().toFloat();
 
         // LED ランプ: 点灯 = オン / 消灯 (輪郭のみ) = バイパス中。
         // 特定 DAW の電源記号と被らない汎用のインジケータ表現にする (商標方針)。

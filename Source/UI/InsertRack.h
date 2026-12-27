@@ -55,7 +55,7 @@ private:
     void styleLoaded (juce::TextButton&, int slot);
     void styleMissing(juce::TextButton&, int slot);
     void styleEmpty  (juce::TextButton&, int slot);
-    void addSwitch(int slot);
+    void addSwitch(int slot, juce::Colour background);
 
     juce::Component& view;
     const int slotCount, slotH;

@@ -85,6 +85,8 @@ void TrackHeaderView::drawInserts(juce::Graphics& g)
     const int h = mainHeight();
     g.setColour(juce::Colour(0xff121316));
     g.fillRect(controlsWidth, 0, 4, h);
+    g.setColour(juce::Colour(0xff232529));
+    g.fillRect(controlsWidth + 4, 0, getWidth() - controlsWidth - 4, h);
 
     juce::Graphics::ScopedSaveState state(g);
     g.reduceClipRegion(controlsWidth, 0, getWidth() - controlsWidth, juce::jmin(insFrameH, h));
