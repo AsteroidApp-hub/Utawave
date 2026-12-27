@@ -195,6 +195,31 @@ public:
             expect(!MidiRecorder::noteSpan(ccOnly, 2.0, a, b), "CC-only -> no span");
         }
 
+        beginTest("MidiRecorder: a key tapped so briefly that press and release share one time is kept");
+        {
+            const auto notes = [](const juce::MidiMessageSequence& seq)
+            {
+                juce::StringArray s;
+                for (int i = 0; i < seq.getNumEvents(); ++i)
+                    if (const auto& m = seq.getEventPointer(i)->message; m.isNoteOn())
+                    {
+                        const int end = seq.getIndexOfMatchingKeyUp(i);
+                        s.add(juce::String(m.getNoteNumber()) + "@" + juce::String(m.getTimeStamp(), 3) + "-"
+                              + juce::String(end >= 0 ? seq.getEventPointer(end)->message.getTimeStamp() : -1.0, 3));
+                    }
+                s.sortNatural();
+                return s.joinIntoString(" ");
+            };
+            const auto build = [&](std::vector<juce::MidiMessage> ev) { return notes(MidiRecorder::buildClipSequence(std::move(ev), 0.0, 4.0, 3.0)); };
+            expectEquals(build({ on(1.0, 60), off(1.0, 60) }), juce::String("60@1.000-1.010"));
+            expectEquals(build({ on(1.0, 60), off(1.0005, 60), on(1.0, 64), off(1.0, 64) }), juce::String("60@1.000-1.010 64@1.000-1.010"), "a chord");
+            expectEquals(build({ on(0.0, 60), off(0.0, 60) }), juce::String("60@0.000-0.010"), "on the first beat");
+            expectEquals(build({ on(1.0, 60), off(1.0, 60), on(1.0, 60), off(1.5, 60) }), juce::String("60@1.000-1.500"), "two at one time: the longer one");
+            expectEquals(build({ on(1.0, 60), off(1.0, 60), on(1.005, 60), off(1.5, 60) }), juce::String("60@1.000-1.005 60@1.005-1.500"), "cut at the next one");
+            expectEquals(build({ on(3.995, 60), off(3.995, 60) }), juce::String("60@3.995-4.000"), "not past the end of the clip");
+            expectEquals(build({ on(4.0, 60), off(4.0, 60) }), juce::String(), "outside the clip");
+        }
+
         beginTest("MIDI loop recording: a note held across the wrap is not lost");
         {
             auto on  = [](double t, int n) { auto m = juce::MidiMessage::noteOn(1, n, 0.8f); m.setTimeStamp(t); return m; };

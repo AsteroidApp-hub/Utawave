@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include <vector>
 #include <algorithm>
+#include "../Tracks/MidiClip.h"
 
 // MIDI キーボード録音のキャプチャ列 → クリップシーケンス変換 (純関数・GUI/デバイス非依存)。
 // キャプチャ列はタイムライン秒のタイムスタンプ付き MidiMessage (ループ録音のラップで
@@ -108,7 +109,9 @@ namespace MidiRecorder
     // キャプチャ列をクリップ相対シーケンスへ変換する。
     //  - clipStartAbs / clipEndAbs: クリップのタイムライン範囲 (小節スナップ済みを渡す)
     //  - stopPos: 録音停止位置 (押しっぱなしノートをここで閉じる)
-    //  - ノートは範囲内へクランプ (最小長 0.01s)。範囲外に完全に出るノートは捨てる
+    //  - ノートは範囲内へクランプ。範囲外に完全に出るノートは捨てる
+    //  - 弾いた時刻は音のブロックごとにしか進まない。一瞬だけ叩くと押した時刻と離した時刻が同じになるので、
+    //    最小長 (0.01s) まで伸ばして残す
     //  - ノート以外 (CC / ピッチベンド等) は範囲内のものをそのまま通す
     inline juce::MidiMessageSequence buildClipSequence(std::vector<juce::MidiMessage> events,
                                                        double clipStartAbs, double clipEndAbs,
@@ -124,22 +127,26 @@ namespace MidiRecorder
                          [](const juce::MidiMessage& a, const juce::MidiMessage& b)
                          { return a.getTimeStamp() < b.getTimeStamp(); });
 
+        constexpr double shortest = 0.01;
+        std::vector<juce::MidiMessage> made;
+        made.reserve(events.size() + 8);
+
         // (channel-1)*128 + note → 開いているノートの開始時刻 (abs) と velocity
         struct Open { double onAbs; float vel; bool active; };
         std::vector<Open> open((size_t) 16 * 128, Open { 0.0, 0.0f, false });
 
         auto emitNote = [&](int channel1, int note, double onAbs, double offAbs, float vel)
         {
-            // クリップ範囲へクランプ (範囲外に完全に出るノートは捨てる)
-            const double on  = juce::jmax(onAbs,  clipStartAbs);
-            const double off = juce::jmin(offAbs, clipEndAbs);
+            if (onAbs < clipStartAbs && offAbs <= clipStartAbs) return;
+            const double on  = juce::jmax(onAbs, clipStartAbs);
+            const double off = juce::jmin(juce::jmax(offAbs, on + shortest), clipEndAbs);
             if (off - on < 0.001) return;
             auto nOn  = juce::MidiMessage::noteOn (channel1, note, juce::jlimit(0.0f, 1.0f, vel));
             auto nOff = juce::MidiMessage::noteOff(channel1, note);
             nOn.setTimeStamp (on  - clipStartAbs);
             nOff.setTimeStamp(off - clipStartAbs);
-            seq.addEvent(nOn);
-            seq.addEvent(nOff);
+            made.push_back(nOn);
+            made.push_back(nOff);
         };
 
         for (const auto& m : events)
@@ -170,7 +177,7 @@ namespace MidiRecorder
                 if (t < clipStartAbs || t >= clipEndAbs) continue;
                 auto copy = m;
                 copy.setTimeStamp(t - clipStartAbs);
-                seq.addEvent(copy);
+                made.push_back(copy);
             }
         }
 
@@ -182,8 +189,7 @@ namespace MidiRecorder
             emitNote(idx / 128 + 1, idx % 128, o.onAbs, juce::jmin(stopPos, clipEndAbs), o.vel);
         }
 
-        seq.sort();
-        seq.updateMatchedPairs();
+        MidiNotes::writeTo(seq, std::move(made));   // 伸ばして次の音と重なった分も、ここで切る
         return seq;
     }
 }
