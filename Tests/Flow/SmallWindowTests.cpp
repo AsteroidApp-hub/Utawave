@@ -16,7 +16,8 @@
 #if JUCE_MAC   // TestWindows.mm
 bool isFloatingNativeWindow(void* view);
 int  orderOfNativeWindow(void* view);
-int  foreignWindowsBetween(void* upper, void* lower);
+juce::String foreignWindowsBetween(void* upper, void* lower);
+void sendNativeWindowToBack(void* view);
 void pretendAppIsActive(bool);
 #elif JUCE_WINDOWS   // TestWindows_win.cpp
 bool isOwnedNativeWindow(void* window, void* owner);
@@ -224,7 +225,12 @@ private:
             for (auto* c : std::initializer_list<juce::Component*> { first, second, lyrics })
             {
                 expect(isFloatingNativeWindow(native(c)) == active, "kept in front of other apps only while in use" + when);
-                if (! active) expectEquals(foreignWindowsBetween(native(c), native(&a.mc)), 0, "goes behind other apps together with the main screen");
+                if (! active)
+                {
+                    juce::String between;   // 動かした結果が OS の一覧に出るまで少し掛かる
+                    waitFor([&] { between = foreignWindowsBetween(native(c), native(&a.mc)); return between.isEmpty(); }, 2000);
+                    expectEquals(between, juce::String(), "goes behind other apps together with the main screen");
+                }
                 order.push_back(orderOfNativeWindow(native(c)));
                 expect(order.back() >= 0 && order.back() < orderOfNativeWindow(native(&a.mc)), "in front of the main screen" + when);
             }
@@ -232,6 +238,7 @@ private:
         };
         pretendAppIsActive(true);  const auto before = check(true);
         const auto sorted = [](const std::vector<int>& v) { return std::vector<bool> { v[0] < v[1], v[1] < v[2], v[0] < v[2] }; };
+        sendNativeWindowToBack(native(&a.mc)); pump(300);
         pretendAppIsActive(false); expect(sorted(check(false)) == sorted(before), "the order among them stays");
         pretendAppIsActive(false); check(false);
         pretendAppIsActive(true);  expect(sorted(check(true)) == sorted(before), "also when coming back");

@@ -12,6 +12,7 @@
 #import <objc/runtime.h>
 #include <cstdlib>
 #include <unistd.h>
+#include <JuceHeader.h>
 
 @interface NSWindow (UtawaveTestWindows)
 @end
@@ -69,22 +70,27 @@ int orderOfNativeWindow(void* view)
     return index == NSNotFound ? -1 : (int) index;
 }
 
-// upper から lower までの間に、ほかのアプリの窓が挟まっている数 (ほかのアプリも含めた、画面全体の並び)
-int foreignWindowsBetween(void* upper, void* lower)
+// upper から lower までの間に挟まっている、ほかのアプリの窓の名前。無ければ空、並びが逆や窓が無い時は "?"。
+// 手前から順に並ぶのは、画面に出ている窓だけの一覧 (kCGWindowListOptionAll は順番が決まっていない)
+juce::String foreignWindowsBetween(void* upper, void* lower)
 {
     const auto from = [[(NSView*) upper window] windowNumber], to = [[(NSView*) lower window] windowNumber];
-    NSArray* list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
-    int foreign = 0;
+    NSArray* list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    juce::StringArray foreign;
     bool inside = false;
     for (NSDictionary* w in list)
     {
         const auto number = [w[(id) kCGWindowNumber] integerValue];
         if (number == from) { inside = true; continue; }
-        if (number == to) return inside ? foreign : -1;
-        if (inside && [w[(id) kCGWindowOwnerPID] intValue] != getpid() && [w[(id) kCGWindowIsOnscreen] boolValue]) ++foreign;
+        if (number == to) return inside ? foreign.joinIntoString(", ") : juce::String("?");
+        if (inside && [w[(id) kCGWindowOwnerPID] intValue] != getpid())
+            foreign.add(juce::String::fromUTF8([[w[(id) kCGWindowOwnerName] description] UTF8String]) + " layer " + juce::String([w[(id) kCGWindowLayer] intValue]));
     }
-    return -1;
+    return "?";
 }
+
+// ほかのアプリの窓が手前にある状態にする
+void sendNativeWindowToBack(void* view) { [[(NSView*) view window] orderBack: nil]; }
 
 // ほかのアプリとの切り替えの代わり
 void pretendAppIsActive(bool active)
