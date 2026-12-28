@@ -250,7 +250,7 @@ countries: us gb
 "Q (リテイク) で録り直す前のテイクをテイクリストに残す" = "Keep the previous take in the take list when retaking with Q"
 "テイクリスト上をドラッグした範囲をそのまま採用する (スワイプで選ぶ)" = "Use the dragged range of a take directly (swipe to choose takes)"
 "テイクリストで採用中の部分を強調表示する" = "Highlight the parts of takes that are in use"
-"メインのレーンで使われている部分を緑の枠で示します" = "Shown with a green frame where the main lane uses that take"
+"メインのレーンで使われていない部分を暗く表示します" = "Dim the parts of takes that are not used in the main lane"
 "波形の下側の角をドラッグしてタイムストレッチできるようにする" = "Enable time stretch by dragging the bottom corners of a clip"
 "ON の間、テイクリストのクリップはドラッグで動かせません (Lane 0 では従来どおり動かせます)" = "While ON, clips in the take list cannot be moved by dragging (clips in Lane 0 can still be moved)"
 "入力モニター中、トラックの INS (インサート FX) を返し音にも通す" = "Run the track's INS (insert FX) on the input-monitor return too"

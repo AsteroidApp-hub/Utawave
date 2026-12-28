@@ -181,7 +181,7 @@ private:
                   tr(u8"ON の間、テイクリストのクリップはドラッグで動かせません (Lane 0 では従来どおり動かせます)"));
         appToggle(tr(u8"テイクリストで採用中の部分を強調表示する"), &AppPreferences::highlightUsedTakes,
                   [this] { mc.timelineView.setHighlightUsedTakes(mc.appPrefs.highlightUsedTakes); },
-                  tr(u8"メインのレーンで使われている部分を緑の枠で示します"));
+                  tr(u8"メインのレーンで使われていない部分を暗く表示します"));
         appToggle(tr(u8"入力モニター中、トラックの INS (インサート FX) を返し音にも通す"), &AppPreferences::monitorThroughInserts,
                   [this] { mc.syncInputMonitor(); });
         appToggle(tr(u8"ディスクストリーミングを使う (再生の読み込みを先読みして音切れを防ぐ)"), &AppPreferences::diskStreaming,

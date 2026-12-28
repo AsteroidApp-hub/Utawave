@@ -392,14 +392,25 @@ private:
 
     void testTakes()
     {
-        beginTest("takes: the used part is marked, a swipe shows where it goes");
+        beginTest("takes: the unused parts are dimmed, a swipe shows where it goes");
         DrawScene s(folder);
         auto* t = s.tm.addTrack("A"); s.tm.addTrack("B");
         s.clip(0, 0, 1.0, 1.0, 0.5); s.clip(0, 1, 0.5, 3.0, 0.0); s.clip(0, 2, 0.5, 3.0, 0.0, "b"); t->setLanesCollapsed(false);
         expect(s.ready());
         s.tv.setHighlightUsedTakes(false); const auto off = look(s, "takes");
         s.tv.setHighlightUsedTakes(true); const auto on = look(s, "used take");
-        onlyIn(off, on, s.row(0, 1).withLeft(s.x(1.0) - 1).withRight(s.x(2.0) + 1), "only the used part of the used take");
+        onlyIn(off, on, s.row(0, 1).getUnion(s.row(0, 2)).withLeft(s.x(0.5) - 1).withRight(s.x(3.5) + 1), "only the takes");
+        const auto darker = [&](int lane, double from, double to)   // 暗くなった点の割合
+        {
+            const auto r = s.row(0, lane).reduced(0, 3).withLeft(s.x(from) + 3).withRight(s.x(to) - 3);
+            const auto sum = [](juce::Colour c) { return c.getRed() + c.getGreen() + c.getBlue(); };
+            int n = 0;
+            for (int y = r.getY(); y < r.getBottom(); ++y) for (int x = r.getX(); x < r.getRight(); ++x) if (sum(on.getPixelAt(x, y)) < sum(off.getPixelAt(x, y))) ++n;
+            return n / (double) (r.getWidth() * r.getHeight());
+        };
+        expect(darker(1, 0.5, 1.0) > 0.9 && darker(1, 2.0, 3.5) > 0.9, "the unused parts of the used take are dimmed");
+        expectEquals(darker(1, 1.0, 2.0), 0.0, "the used part is not");
+        expect(darker(2, 0.5, 3.5) > 0.9, "a take that is not used is dimmed from end to end");
         t->setLanesCollapsed(true); s.tv.refresh(); look(s, "takes closed"); t->setLanesCollapsed(false); s.tv.refresh();
         s.tv.setSwipeCompEnabled(true);
         s.press((float) s.x(2.2), (float) s.row(0, 2).getCentreY()); s.drag((float) s.x(3.0), (float) s.row(0, 2).getCentreY());

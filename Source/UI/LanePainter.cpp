@@ -4,7 +4,6 @@
 #include "LanePainter.h"
 #include "../AppColours.h"
 #include "../Tracks/MidiClip.h"
-#include "../Tracks/TakeUsage.h"
 #include "ClipPainter.h"
 #include "TextImageCache.h"
 #include "TimelineDrawParts.h"
@@ -54,32 +53,6 @@ void drawCrossfades(juce::Graphics& g, const TimelineScene& scene, const Lane& l
         for (const int edge : { left, right })
             g.drawLine((float) edge, (float) (row.getY() + 2), (float) edge, (float) (row.getBottom() - 2), selected ? 2.0f : 1.0f);
     });
-}
-
-// テイクのうち、一番上の行に採用中の区間を緑で強調する
-void drawUsedTakes(juce::Graphics& g, const TimelineScene& scene, const Lane& take, const Lane& top, juce::Rectangle<int> row)
-{
-    const auto visible = g.getClipBounds();
-    if (! row.intersects(visible)) return;
-    const double pxPerSec = (scene.layout.bpm / 60.0) * scene.layout.pixelsPerBeat;
-    const auto   x = [&](double secs) { return secs * pxPerSec - scene.layout.scrollX; };
-    for (const auto& clip : take.clips)
-    {
-        // 再生中は再生バーの近くだけを毎回描き直すので、見えていないクリップは調べない
-        if (x(clip->getStartPosition() + clip->getDuration()) < visible.getX() || x(clip->getStartPosition()) > visible.getRight()) continue;
-        for (const auto& used : TakeUsage::usedRanges(*clip, top))
-        {
-            const int x1 = (int) std::floor(x(used.start)), x2 = (int) std::ceil(x(used.end));
-            const juce::Rectangle<int> box { x1, row.getY() + 1, juce::jmax(2, x2 - x1), row.getHeight() - 2 };
-            if (! box.intersects(visible)) continue;
-            g.setColour(AppColours::takeInUse.withAlpha(0.07f));
-            g.fillRect(box);
-            g.setColour(AppColours::takeInUse.withAlpha(0.55f));
-            g.fillRect(box.withHeight(2));
-            g.setColour(AppColours::takeInUse.withAlpha(0.45f));
-            g.drawRect(box, 1);
-        }
-    }
 }
 
 //==============================================================================
@@ -163,7 +136,6 @@ void LanePainter::drawClips(juce::Graphics& g, const TimelineScene& scene, ClipW
         }
         ClipPainter::draw(g, scene, waves, *clip, track, *lane, row);
     }
-    if (laneIdx > 0 && scene.highlightUsedTakes) drawUsedTakes(g, scene, *lane, *track.getLane(0), row);
     drawCrossfades(g, scene, *lane, row);   // 全部のクリップの上に
 }
 

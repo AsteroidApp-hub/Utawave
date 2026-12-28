@@ -391,9 +391,40 @@ private:
         expect(tv.hasSelectedClip(), "the clip is selected");
     }
 
+    void checkTakeHighlight(TimelineView& tv)
+    {
+        tv.setSelectionRange(0.0, 0.0, false);
+        const auto& layout = tv.getScene().layout;
+        const auto row = layout.laneSpan(Vocal, 1);
+        const auto area = tv.getLocalBounds();
+        tv.setHighlightUsedTakes(false);
+        const auto plain = tv.createComponentSnapshot(area);
+        tv.setHighlightUsedTakes(true);
+        const auto marked = tv.createComponentSnapshot(area);
+        // 名前・波形・グリッド線から離れた背景を比較する
+        const auto change = [&](double seconds, int lane)
+        {
+            const int x = (int) layout.xOf(seconds), y = layout.laneSpan(Vocal, lane).top + 5;
+            return plain.getPixelAt(x, y).getBrightness() - marked.getPixelAt(x, y).getBrightness();
+        };
+        expect(change(1.83, 1) > 0.04f && change(3.17, 1) > 0.04f, "dim both sides of the used range");
+        expect(change(2.63, 1) == 0.0f, "keep the used background");
+        expect(change(2.63, 2) > 0.04f, "dim unused takes");
+        expect(change(2.63, 0) == 0.0f && change(0.83, 1) == 0.0f, "leave main lane and empty space alone");
+
+        const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_TAKE_IMAGE", {});
+        if (dir.isEmpty()) return;
+        const int left = (int) layout.xOf(0.9);
+        const juce::Rectangle<int> crop { left, row.top - 40, (int) layout.widthOf(3.2), layout.laneSpan(Vocal, 2).bottom() - row.top + 40 };
+        juce::FileOutputStream out(juce::File(dir).getChildFile("takes.png"));
+        expect(out.openedOk() && out.setPosition(0) && out.truncate().wasOk()
+               && juce::PNGImageFormat().writeImageToStream(tv.createComponentSnapshot(crop, true, 2.0f), out));
+    }
+
     void testTakes()
     {
         App a; build(a, "Takes");
+        track(Vocal)->setColour(juce::Colour(0xffa45d90));
         auto& tv = a.timeline();
         beginTest("option+up / down: compare takes, shift+up: use this take");
         track(Vocal)->setLanesCollapsed(false);
@@ -409,6 +440,7 @@ private:
             for (auto* c : sortedClips(track(Vocal), 0)) found = found || (c->getFile().getFileName() == "tone1.wav" && c->getStartPosition() < 2.1 && c->getEndPosition() > 2.9);
             expect(found, "the take is on the main lane");
             expectEquals(clipCount(track(Vocal), 1), 1, "the take itself stays");
+            checkTakeHighlight(tv);
         });
         beginTest("shift+S on a take lane: solo that take");
         tv.setSelectionFocus(Vocal, 1); tv.setSelectionRange(2.0, 3.0, true);

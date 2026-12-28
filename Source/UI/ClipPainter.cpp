@@ -3,6 +3,8 @@
 
 #include "ClipPainter.h"
 #include "../Localisation.h"
+#include "../AppColours.h"
+#include "../Tracks/TakeUsage.h"
 #include "TextImageCache.h"
 #include "TimelineDrawParts.h"
 
@@ -18,6 +20,36 @@ struct Painter
     juce::Rectangle<int> box;
     juce::Colour         colour;
     bool                 selected;
+
+    // 採用区間は元の色を残す。波形の後、編集用のハンドルや選択枠の前に影を重ねる。
+    void shadeUnused(const Lane& main, float alpha)
+    {
+        const auto visible = box.getIntersection(g.getClipBounds());
+        int cursor = visible.getX();
+        const auto dimUntil = [&](int right)
+        {
+            if (right <= cursor) return;
+            g.setColour(AppColours::unusedTakeShade.withMultipliedAlpha(alpha));
+            g.fillRect(cursor, visible.getY(), right - cursor, visible.getHeight());
+        };
+
+        // usedRanges は開始順で、重複は結合済み。短い採用区間も最低 1 px 残す。
+        for (const auto& used : TakeUsage::usedRanges(clip, main))
+        {
+            const int left = juce::jmin(box.getRight() - 1, (int) std::floor(scene.layout.xOf(used.start)));
+            if (left >= visible.getRight()) break;
+            const int right = used.end >= clip.getEndPosition() ? box.getRight()
+                            : (int) std::ceil(scene.layout.xOf(used.end));
+            if (right <= cursor) continue;
+            dimUntil(left);
+            const int start = juce::jmax(cursor, left);
+            cursor = juce::jmin(visible.getRight(), right);
+            g.setColour(juce::Colours::white.withAlpha(0.5f * alpha));
+            g.fillRect(start, box.getY(), cursor - start, 1);
+            if (cursor >= visible.getRight()) return;
+        }
+        dimUntil(visible.getRight());
+    }
 
     //==============================================================================
     // フェード。クロスフェードになっている側は重なりの X (LanePainter) が受け持つので、ここでは描かない
@@ -194,7 +226,12 @@ void ClipPainter::draw(juce::Graphics& g, const TimelineScene& scene, ClipWaveIm
     const float alpha  = moving && p.selected ? 0.45f : 1.0f;   // 動かしているクリップは半透明
     g.setColour(p.colour.withAlpha(0.55f * alpha));
     g.fillRoundedRectangle(box.toFloat(), 2.0f);
-    waves.draw(g, clip, box.reduced(0, 4), p.colour.brighter(0.9f).withAlpha(0.9f * alpha));
+    const auto* mainLane = track.getLane(0);
+    const bool highlight = scene.highlightUsedTakes && mainLane != nullptr && mainLane != &lane;
+    auto waveColour = p.colour.brighter(0.9f);
+    if (highlight) waveColour = waveColour.interpolatedWith(juce::Colours::white, 0.55f);
+    waves.draw(g, clip, box.reduced(0, 4), waveColour.withAlpha(0.9f * alpha));
+    if (highlight) p.shadeUnused(*mainLane, alpha);
 
     // 動かしている間は、ほかのクリップのフェードを隠す (合わせる所を見やすく)
     if (p.selected || ! (moving || scene.heldGrip == ClipGrip::ResizeLeft || scene.heldGrip == ClipGrip::ResizeRight))
