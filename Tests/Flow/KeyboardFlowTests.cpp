@@ -247,8 +247,10 @@ struct KeyboardFlow : FlowTest
         beginTest("keyboard recording: retake throws the notes away and starts over");
         const int count = one->getMidiClipCount();
         a.seek(20.0); a.pressRecord(); a.waitForPosition(20.1); play(a, on(40)); pump(40); play(a, off(40));
+        const auto passes = [] { return FlowDevice::get().inputIndicesAt(20.0).size(); };   // 頭を何回通ったか (パソコンが遅くても変わらない)
+        const auto once = passes();
         a.press('q', 0, 'q'); pump(40);
-        expect(a.recording() && a.pos() < 20.12, "recording again from the start");
+        expect(waitFor([&] { return passes() == once + 1; }) && a.recording(), "recording again from the start");
         a.waitForPosition(20.1); play(a, on(41)); pump(40); play(a, off(41)); a.pressStop(); pump(40);
         expectEquals(one->getMidiClipCount(), count + 1);
         if (auto* c = clipFrom(*one, 20.0)) expect(notesOf(*c).size() == 1 && notesOf(*c)[0].pitch == 41, pitchesOf(*c)); else expect(false, "recorded");
