@@ -376,26 +376,29 @@ private:
     }
     void selectOnly(int t)   // そのトラックの本線のクリップを選ぶ (範囲選択は残さない)
     {
+        auto* c = mainClip(track(t));
+        clickAt(c->getStartPosition() + c->getDuration() * 0.5, t);
+    }
+    void clickAt(double secs, int t, int lane = 0, int mods = 0)
+    {
         auto& tv = app->timeline();
         tv.setSelectionRange(0.0, 0.0, false);
         const double pps = tv.getHorizontalZoom() * 2.0;
-        auto* c = mainClip(track(t));
-        const juce::Point<int> at { (int) ((c->getStartPosition() + c->getDuration() * 0.5) * pps - tv.getScrollX()),
-                                    tv.getRuler().getDesiredHeight() + app->tracks().getTrackY(t) - tv.getScrollY() + track(t)->getMainHeight() * 3 / 4 };
+        const juce::Point<int> at { (int) (secs * pps - tv.getScrollX()),
+                                    tv.getRuler().getDesiredHeight() + app->tracks().getTrackY(t) - tv.getScrollY() + track(t)->getLaneTop(lane) + track(t)->getLaneRowHeight(lane) * 3 / 4 };
         const auto now = juce::Time::getCurrentTime();
-        auto ev = [&](bool down) { return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at.toFloat(), down ? juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier) : juce::ModifierKeys(),
+        auto ev = [&](bool down) { return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at.toFloat(), juce::ModifierKeys((down ? (int) juce::ModifierKeys::leftButtonModifier : 0) | mods),
                                                            juce::MouseInputSource::defaultPressure, 0, 0, 0, 0, &tv, &tv, now, at.toFloat(), now, 1, false); };
         juce::Component& view = tv;
         view.mouseMove(ev(false)); view.mouseDown(ev(true)); view.mouseUp(ev(true));
         tv.setSelectionRange(0.0, 0.0, false);
-        expect(tv.hasSelectedClip(), "the clip is selected");
+        if (mods == 0) expect(tv.hasSelectedClip(), "the clip is selected");
     }
 
     void checkTakeHighlight(TimelineView& tv)
     {
         tv.setSelectionRange(0.0, 0.0, false);
         const auto& layout = tv.getScene().layout;
-        const auto row = layout.laneSpan(Vocal, 1);
         const auto area = tv.getLocalBounds();
         tv.setHighlightUsedTakes(false);
         const auto plain = tv.createComponentSnapshot(area);
@@ -412,11 +415,16 @@ private:
         expect(change(2.63, 2) > 0.04f, "dim unused takes");
         expect(change(2.63, 0) == 0.0f && change(0.83, 1) == 0.0f, "leave main lane and empty space alone");
 
+        saveTakeImage(tv, "takes.png");
+    }
+    void saveTakeImage(TimelineView& tv, const char* name)
+    {
         const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_TAKE_IMAGE", {});
         if (dir.isEmpty()) return;
-        const int left = (int) layout.xOf(0.9);
-        const juce::Rectangle<int> crop { left, row.top - 40, (int) layout.widthOf(3.2), layout.laneSpan(Vocal, 2).bottom() - row.top + 40 };
-        juce::FileOutputStream out(juce::File(dir).getChildFile("takes.png"));
+        const auto& layout = tv.getScene().layout;
+        const int top = layout.laneSpan(Vocal, 1).top - 40;
+        const juce::Rectangle<int> crop { (int) layout.xOf(0.9), top, (int) layout.widthOf(3.2), layout.laneSpan(Vocal, 2).bottom() - top };
+        juce::FileOutputStream out(juce::File(dir).getChildFile(name));
         expect(out.openedOk() && out.setPosition(0) && out.truncate().wasOk()
                && juce::PNGImageFormat().writeImageToStream(tv.createComponentSnapshot(crop, true, 2.0f), out));
     }
@@ -442,10 +450,73 @@ private:
             expectEquals(clipCount(track(Vocal), 1), 1, "the take itself stays");
             checkTakeHighlight(tv);
         });
+        testSwapFromClip(tv);
         beginTest("shift+S on a take lane: solo that take");
         tv.setSelectionFocus(Vocal, 1); tv.setSelectionRange(2.0, 3.0, true);
         press('s', kShift, 'S'); expect(track(Vocal)->getLane(1)->soloed && ! track(Vocal)->isSoloed());
         press('s', kShift, 'S'); expect(! track(Vocal)->getLane(1)->soloed);
+    }
+
+    // 一番上の行の波形を選ぶ → Option+↓ でテイクの同じ所 → Shift+↑ で差し替え
+    void testSwapFromClip(TimelineView& tv)
+    {
+        beginTest("option+up / down with a clip selected: the same part of the takes");
+        auto* vocal = track(Vocal);
+        const auto clipAt = [&](double secs) { AudioClip* found = nullptr; for (auto* c : sortedClips(vocal, 0)) if (c->getStartPosition() < secs && c->getEndPosition() > secs) found = c; return found; };
+        const auto pick = [&](double secs) { clickAt(secs, Vocal); expect(tv.hasSelectedClip() && ! tv.hasSelectionRange(), "only the clip is selected"); };
+
+        tv.setSelectionFocus(Vocal, 1); tv.setSelectionRange(2.0, 3.0, true); press(juce::KeyPress::upKey, kShift);
+        expectEquals(clipCount(vocal, 0), 3);
+
+        pick(2.5); press(juce::KeyPress::upKey, kAlt);
+        expect(tv.hasSelectedClip() && ! tv.hasSelectionRange(), "nothing above the main lane");
+        vocal->setLanesCollapsed(true); press(juce::KeyPress::downKey, kAlt);
+        expect(tv.hasSelectedClip() && ! tv.hasSelectionRange(), "nothing while the takes are closed");
+        vocal->setLanesCollapsed(false); tv.refresh();
+
+        const auto before = state();
+        pick(2.5); press(juce::KeyPress::downKey, kAlt);
+        expect(! tv.hasSelectedClip() && tv.hasSelectionRange(), "the clip became a range");
+        expectEquals(tv.getSelectionFocusTrack(), (int) Vocal); expectEquals(tv.getSelectionFocusLane(), 1);
+        saveTakeImage(tv, "take_range.png");
+        near(tv.getSelectionStart(), 2.0, "start", 1.0e-3); near(tv.getSelectionEnd(), 3.0, "end", 1.0e-3);
+        expectEquals(selected(), (int) Vocal, "the selected track does not change");
+        press(juce::KeyPress::downKey, kAlt); expectEquals(tv.getSelectionFocusLane(), 2);
+        press(juce::KeyPress::upKey, kAlt); press(juce::KeyPress::upKey, kAlt); expectEquals(tv.getSelectionFocusLane(), 0, "and back to the main lane");
+        expect(state() == before, "selecting changes nothing in the song");
+
+        // 選び直して何度差し替えても、範囲が広がらない・隣が欠けない
+        const auto swapAgain = [&](const char* what)
+        {
+            double from = 0.0, to = 0.0;
+            for (int i = 0; i < 6; ++i)
+            {
+                const int take = 2 - i % 2;
+                pick(2.5); for (int n = 0; n < take; ++n) press(juce::KeyPress::downKey, kAlt);
+                if (i <= 1) { from = tv.getSelectionStart(); to = tv.getSelectionEnd(); }   // 1 回目のつなぎ目までは伸びてよい
+                near(from, 2.0, what, 0.016); near(to, 3.0, what, 0.016);
+                near(tv.getSelectionStart(), from, what, 1.0e-4); near(tv.getSelectionEnd(), to, what, 1.0e-4);
+                press(juce::KeyPress::upKey, kShift);
+                expectEquals(clipCount(vocal, 0), 3, "replaced, not added");
+                auto* now = clipAt(2.5);
+                expect(now != nullptr && now->getFile().getFileName() == "tone" + juce::String(take) + ".wav", "the other take is used");
+                const auto all = sortedClips(vocal, 0);
+                for (size_t k = 0; k + 1 < all.size(); ++k) near(all[k]->getEndPosition() - all[k + 1]->getStartPosition(), 0.03, "the joint", 1.0e-3);
+            }
+        };
+        swapAgain("after using a take");
+        for (int i = 0; i < 7; ++i) press('z', kCmd);
+        expectEquals(clipCount(vocal, 0), 1, "undone one by one");
+
+        // 切り分けただけの波形 (つなぎ目に重なりが無い)
+        clickAt(2.0, Vocal, 0, kAlt); clickAt(3.0, Vocal, 0, kAlt); expectEquals(clipCount(vocal, 0), 3, "cut in three");
+        swapAgain("after cutting");
+        for (int i = 0; i < 8; ++i) press('z', kCmd);
+        expectEquals(clipCount(vocal, 0), 1, "undone again");
+
+        // 下のテイクの波形から始める
+        clickAt(2.5, Vocal, 2); press(juce::KeyPress::upKey, kAlt); expectEquals(tv.getSelectionFocusLane(), 1);
+        near(tv.getSelectionStart(), 1.0, "start", 1.0e-3); near(tv.getSelectionEnd(), 4.0, "end", 1.0e-3);
     }
 
     static juce::DialogWindow* window(const char* title)

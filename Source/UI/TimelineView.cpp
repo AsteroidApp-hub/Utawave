@@ -156,8 +156,10 @@ void TimelineView::setSelectionRange(double start, double end, bool active)
 
 bool TimelineView::moveSelectionFocusLane(int delta)
 {
-    if (! range.moveRow(delta)) return false;
+    const bool fromClip = ! range.exists();
+    if (! TakeCommands::moveFocus(session, delta)) return false;
     repaint();
+    if (fromClip) selection.notify();
     return true;
 }
 

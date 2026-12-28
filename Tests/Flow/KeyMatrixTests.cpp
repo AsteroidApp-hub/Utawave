@@ -104,7 +104,7 @@ private:
         a.undo().clearUndoHistory();
         a.loop().start = 0.0; a.loop().end = 0.0; a.loop().active = false;
         a.toolbar().onSnapModeSelected(3);   // 1/4
-        tv.clearSelectionsAfterExternalEdit(); tv.setSelectionRange(0.0, 0.0, false); tv.setHorizontalZoom(60.0);
+        tv.clearSelectionsAfterExternalEdit(); tv.setSelectionRange(0.0, 0.0, false); tv.setSelectionFocus(-1, -1); tv.setHorizontalZoom(60.0);
         a.headers().setSelectedTrack(scene == Nothing ? -1 : 0); FLOW_GET(a.mc, selectedTrackIndex) = scene == Nothing ? -1 : 0;
         a.seek(3.0);
         if (scene == Clip)

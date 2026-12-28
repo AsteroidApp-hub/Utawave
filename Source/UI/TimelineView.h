@@ -149,7 +149,7 @@ public:
     int    getSelectionFocusTrack() const { return range.row().track; }
     int    getSelectionFocusLane()  const { return range.row().lane; }
     void   setSelectionFocus(int trackIdx, int laneIdx) { range.setRow({ trackIdx, laneIdx }); repaint(); }
-    bool   moveSelectionFocusLane(int delta);
+    bool   moveSelectionFocusLane(int delta);          // 範囲が無ければ、選んでいるクリップの範囲から始める
     // P キー: 範囲選択、無ければ選んでいるクリップ全体。どちらも無ければ false
     bool   getRangeForRulerFromSelection(double& start, double& end) const;
     std::vector<int> getInvolvedTrackIndices() const;  // 選択に関わるトラック (トラック欄の強調に使う・昇順)

@@ -14,6 +14,8 @@ namespace TakeCommands
     // 決まった行の ↑ ボタン。範囲選択があればその範囲、無ければ選んでいるクリップ全体
     bool promoteLane(EditSession&, int trackIdx, int laneIdx);
     bool canPromoteLane(const EditSession&, int trackIdx, int laneIdx);
+    // 聞き比べる行を 1 つ上 / 下へ (Option+↑↓)。範囲選択が無ければ、選んでいるクリップの長さの範囲にしてから動かす
+    bool moveFocus(EditSession&, int delta);
     // テイクだけを聞く / やめる。範囲選択がテイクの行にあればその行、無ければ選んでいるクリップのテイク
     bool toggleSolo(EditSession&);
 }

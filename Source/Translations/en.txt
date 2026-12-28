@@ -586,7 +586,7 @@ countries: us gb
 "選択トラックの縦幅 (最大↔標準 / 最小↔標準)" = "Selected track height (max <-> default / min <-> default)"
 "曲頭〜再生位置を範囲選択" = "Select from start to playhead"
 "クリップを大きくナッジ" = "Nudge clip (large step)"
-"選択範囲のフォーカスレーンを移動" = "Move focus lane of selection"
+"選んだ範囲や波形と同じ所を、上 / 下のテイクで選ぶ" = "Select the same part in the take above / below"
 "選択トラックを上 / 下へ移動" = "Move track selection up / down"
 "このショートカット一覧を表示" = "Show this shortcut list"
 "ショートカット" = "Shortcuts"

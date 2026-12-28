@@ -253,9 +253,8 @@ bool MainComponent::keyTakes(const PressedKey& k)
         audioEngine.preparePlayback(trackManager);
         return true;
     }
-    // Option+↑ ↓ = 選択範囲のフォーカスレーンを上下に移動 (修飾なしの ↑↓ はトラック選択の移動)
-    return (up || down) && k.alt && ! k.cmd && ! k.shift
-        && timelineView.hasSelectionRange() && timelineView.moveSelectionFocusLane(up ? -1 : 1);
+    // Option+↑ ↓ = 選んだ範囲 (クリップだけなら、その長さ) を上下のテイクへ移す (修飾なしの ↑↓ はトラック選択の移動)
+    return (up || down) && k.alt && ! k.cmd && ! k.shift && timelineView.moveSelectionFocusLane(up ? -1 : 1);
 }
 
 // 選んでいるトラック: 録音待機 / ソロ / ミュート / 入力モニター / TList / 選び直し / 縦幅

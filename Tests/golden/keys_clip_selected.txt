@@ -87,6 +87,7 @@ Cmd+Shift+,: window 環境設定
 Cmd+Shift+/: window ショートカット一覧
 Cmd+Shift+?: window ショートカット一覧
 Alt+C: click
+Alt+Down: selection, range
 Alt+Shift+F: view
 Alt+Shift+I: arm, unsaved
 Alt+Shift+M: song, unsaved

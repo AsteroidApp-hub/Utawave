@@ -257,6 +257,32 @@ bool TakeCommands::promoteLane(EditSession& s, int trackIdx, int laneIdx)
     return now.valid() && promote(s, track, lane, now.clip->getStartPosition(), now.clip->getEndPosition());
 }
 
+bool TakeCommands::moveFocus(EditSession& s, int delta)
+{
+    if (s.range.exists()) return s.range.moveRow(delta);
+
+    s.selection.refresh();
+    const auto picked = s.selection.clips();
+    if (picked.empty()) return false;
+    const auto& first = picked.front();
+    const int to = first.laneIdx + delta;
+    if (to < 0 || to >= first.track->getVisibleLaneCount()) return false;   // テイクリストを閉じている時も、ここで終わる
+    if (std::any_of(picked.begin(), picked.end(), [&](const ClipRef& r) { return r.lane != first.lane; })) return false;
+
+    double start = first.clip->getStartPosition(), end = first.clip->getEndPosition();
+    for (auto& r : picked)
+    {
+        start = juce::jmin(start, r.clip->getStartPosition());
+        end   = juce::jmax(end,   r.clip->getEndPosition());
+    }
+    s.selection.clear();
+    s.range.start  = start;
+    s.range.end    = end;
+    s.range.active = true;
+    s.range.setRow({ first.trackIdx, to });
+    return true;
+}
+
 bool TakeCommands::toggleSolo(EditSession& s)
 {
     s.selection.refresh();
