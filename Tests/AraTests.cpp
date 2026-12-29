@@ -12,6 +12,7 @@
 //   ・エンジン: ARA が鳴らすクリップを Utawave が二重に鳴らさない / バイパス中は Utawave が
 //     元の音で鳴らす / 再生役の遅延が PDC に入る (偽の ExternalClipRenderer で検証)
 //   ・AraMusicMath (テンポ表・拍子を ARA の quarter 位置へ変換)
+//   ・プラグインの小節バーのクリック: 再生中は、押した所から再生を続ける
 //   ・AraHost: ARA プラグインが一覧に無い時に落ちず、案内を 1 回だけ出す / 壊れた保存データ
 //
 // expect は ASCII。AudioFormatManager は各テストのローカル。
@@ -21,6 +22,7 @@
 #include "../Source/Audio/AudioEngine.h"
 #include "../Source/Audio/ExternalClipRenderer.h"
 #include "../Source/ARA/AraArchiveFile.h"
+#include "../Source/ARA/AraControllers.h"
 #include "../Source/ARA/AraHost.h"
 #include "../Source/ARA/AraMusicMath.h"
 #include "../Source/Edit/EditActions.h"
@@ -176,6 +178,7 @@ public:
         testEngineStoppedTellsPosition();
         testExportUsesRenderer();
         testMusicMath();
+        testRulerClicks();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
         testArchiveFile();
@@ -604,6 +607,46 @@ private:
         expect(bars[1].numerator == 3 && approxEq(bars[1].quarters, 8.0, 1e-12), "3/4 after two 4/4 bars");
         expect(bars[2].numerator == 6 && bars[2].denominator == 8 && approxEq(bars[2].quarters, 14.0, 1e-12),
                "6/8 after two 3/4 bars (1 beat = 1 quarter in Utawave)");
+    }
+
+    // Melodyne 5.4.2 が実際に送ってきた順番 (小節バーは押すたびに位置、2 回目は停止も。音符の画面は停止から)
+    void testRulerClicks()
+    {
+       #if UTAWAVE_ARA_ENABLED && JUCE_PLUGINHOST_ARA
+        beginTest("ruler clicks in the plug-in: playback goes on from there, a real stop still stops");
+        bool playing = true; double pos = 0.0; int starts = 0;
+        auto host = std::make_shared<AraHost::TransportRequests>();
+        host->seek = [&](double t) { pos = t; };
+        host->play = [&] { playing = true; ++starts; };
+        host->stop = [&] { playing = false; };
+        AraPlaybackRequests plugin(host);
+        const auto deliver = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(40); };
+
+        plugin.requestStopPlayback(); plugin.requestSetPlaybackPosition(3.0); deliver();
+        expect(! playing && pos == 3.0, "double click on the notes stops");
+
+        juce::Thread::sleep(1050);
+        playing = true;
+        plugin.requestSetPlaybackPosition(5.0); deliver();
+        expect(playing && pos == 5.0, "one click");
+        pos = 5.1;
+        plugin.requestStopPlayback(); plugin.requestSetPlaybackPosition(5.0); deliver();
+        expect(playing && pos == 5.0, "second click: plays on from there");
+        plugin.requestStopPlayback(); plugin.requestSetPlaybackPosition(6.0); deliver();
+        expect(playing && pos == 6.0, "and so does every quick click after it");
+
+        juce::Thread::sleep(1050);
+        plugin.requestStopPlayback(); deliver();
+        expect(! playing, "a stop that does not follow a click");
+        plugin.requestSetPlaybackPosition(7.0); deliver();
+        expect(! playing && pos == 7.0, "one click while stopped only moves");
+        plugin.requestSetPlaybackPosition(7.0); plugin.requestStartPlayback(); deliver();
+        expect(playing && pos == 7.0 && starts == 1, "double click while stopped starts");
+
+        host.reset();
+        plugin.requestSetPlaybackPosition(1.0); plugin.requestStartPlayback(); deliver();
+        expect(pos == 7.0 && starts == 1, "nothing after the host is gone");
+       #endif
     }
 
     void testHostWithoutAraPlugins()

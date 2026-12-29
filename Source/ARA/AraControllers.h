@@ -271,16 +271,24 @@ private:
 
 //==============================================================================
 // プラグインからの再生の操作 (Melodyne の小節バーのクリック = 位置の移動など)。どのスレッドから来ても
-// message thread へ移す。AraHost が先に消えても weak_ptr が切れるだけで安全
+// message thread へ移す。AraHost が先に消えても weak_ptr が切れるだけで安全。
+//
+// 再生中に小節バーを押すと、押した所から再生を続ける。Melodyne は、続けて 2 回押すと 2 回目を「停止 → 位置の移動」と
+// 送ってくるので、位置を動かした直後の停止は受けない (音符の画面のダブルクリックは、いきなり停止から始まるので止まる)
 class AraPlaybackRequests final : public ARA::Host::PlaybackControllerInterface
 {
 public:
     explicit AraPlaybackRequests(std::weak_ptr<AraHost::TransportRequests> r) : requests(std::move(r)) {}
 
     void requestStartPlayback() noexcept override { post([](auto& r) { if (r.play) r.play(); }); }
-    void requestStopPlayback() noexcept override  { post([](auto& r) { if (r.stop) r.stop(); }); }
+    void requestStopPlayback() noexcept override
+    {
+        if (juce::Time::getMillisecondCounterHiRes() - lastMoveMs.load() < kSecondClickMs) return;
+        post([](auto& r) { if (r.stop) r.stop(); });
+    }
     void requestSetPlaybackPosition(ARA::ARATimePosition t) noexcept override
     {
+        lastMoveMs = juce::Time::getMillisecondCounterHiRes();
         post([t](auto& r) { if (r.seek) r.seek(juce::jmax(0.0, (double) t)); });
     }
     void requestSetCycleRange(ARA::ARATimePosition start, ARA::ARATimeDuration dur) noexcept override
@@ -303,6 +311,8 @@ private:
     {
         juce::MessageManager::callAsync([w = requests, fn] { if (auto r = w.lock()) fn(*r); });
     }
+    static constexpr double kSecondClickMs = 1000.0;   // OS のダブルクリックの間隔 (普通は 500ms) より長めに
     std::weak_ptr<AraHost::TransportRequests> requests;
+    std::atomic<double> lastMoveMs { -1.0e9 };
 };
 #endif
