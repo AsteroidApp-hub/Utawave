@@ -15,6 +15,7 @@ zip / Setup.exe の配布 (`release-build.yml`) とは別のビルドで、互�
 | `installer/msix/AppxManifest.template.xml` | パッケージの定義 (名前・権限・対応 OS) |
 | `installer/msix/build-msix.ps1` | exe・アイコン・ヘルプをまとめて MSIX にする |
 | `installer/msix/test-msix.ps1` | その場限りの証明書で署名し、インストール → 起動 → 終了 → アンインストールを確かめる |
+| `installer/msix/install-for-test.bat` / `remove-for-test.bat` | 実機で試すためのインストールと片付け (「3. 毎回: 実機で確認する」) |
 | `.github/workflows/msstore.yml` | 上の全部を GitHub 上で行う |
 
 ### zip / Setup.exe 版との違い
@@ -78,9 +79,20 @@ Utawave の中で動く VST にもこれが及び、
 
 ## 3. 毎回: 実機で確認する
 
-GitHub 上では音の出る機器も VST も無いので、次は Windows 11 の実機で見る。未署名の MSIX は、管理者の PowerShell で
-`installer\msix\test-msix.ps1` と同じ手順 (証明書を作る → 署名 → インストール) を行うか、Partner Center の
-**パッケージ フライト** (指定した人だけに配る仕組み) で Store から入れて確認する。
+GitHub 上では音の出る機器も VST も無いので、次は Windows 11 の実機で見る。ASIO は、普通の (Intel / AMD の) PC で確かめる。
+
+未署名の MSIX はそのままではインストールできないので、次の 4 つを同じフォルダに置いて使う。
+
+| ファイル | 役割 |
+|---|---|
+| `Utawave-<ver>-Store.msix` | 試すパッケージ (予備の方を試す時は、その MSIX を `install-for-test.bat` へドラッグする) |
+| `installer/msix/install-for-test.bat` | ダブルクリックで、写しに署名 → インストール → 起動 (途中で管理者の許可を 1 回求める) |
+| `installer/msix/remove-for-test.bat` | ダブルクリックで、試した版と証明書を片付ける。**Store から入れる前に必ず行う** |
+| `installer/msix/install-for-test.ps1` | 上の 2 つの中身 |
+
+署名するのは写しなので、提出する MSIX は変わらない。設定は zip / Setup.exe 版と同じ場所 (`%APPDATA%\Utawave`) を使う。
+
+Store を通して確かめたい時は、Partner Center の**パッケージ フライト** (指定した人だけに配る仕組み) もある。
 
 - [ ] 録音: 標準ドライバ (初回にマイクの許可が出たら許可) と ASIO の両方
 - [ ] VST3 のスキャン・起動・音・画面。認証が要るプラグインが認証済みのまま使える
