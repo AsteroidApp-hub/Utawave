@@ -11,6 +11,8 @@ class ExportEngine
 {
 public:
     enum class Format { WAV, AIFF, MP3 };
+    enum class Step   { render, finish, write };   // 描く → 仕上げる (レート変換・音量・ディザ) → ファイルにする (MP3 の変換も)
+    using Progress = std::function<void(double, Step)>;   // 全体の進み具合 (0〜1) と、今の段階
 
     struct Options
     {
@@ -46,10 +48,10 @@ public:
         std::map<int, bool>    trackPreFaderMap;
     };
 
-    // 同期書き出し（呼び出しスレッドで実行）。書き出し中の進捗は progress(0..1) で通知。
+    // 同期書き出し（呼び出しスレッドで実行）。書き出し中の進捗は progress で通知。
     // shouldCancel が true を返した時点で中止し false を返す。
     static bool render(AudioEngine& engine, const Options& opts,
-                       std::function<void(double)> progress = {},
+                       Progress progress = {},
                        std::function<bool()> shouldCancel = {},
                        juce::String* errorOut = nullptr);
 };

@@ -18,6 +18,18 @@ namespace
 {
 using ExportJobs::Job;
 
+// 今していることの名前。MP3 の変換は長いので、止まっていないと分かるように出す
+juce::String nameOf(ExportEngine::Step step, ExportEngine::Format format)
+{
+    switch (step)
+    {
+        case ExportEngine::Step::render: return tr(u8"音を作っています");
+        case ExportEngine::Step::finish: return tr(u8"音を仕上げています");
+        case ExportEngine::Step::write:  break;
+    }
+    return format == ExportEngine::Format::MP3 ? tr(u8"MP3 に変換しています") : tr(u8"ファイルに書き込んでいます");
+}
+
 // 1 件ずつ書き出す (進み具合の窓の中で動く)
 struct ExportOutcome
 {
@@ -34,10 +46,13 @@ ExportOutcome writeAll(AudioEngine& engine, const std::vector<Job>& jobs)
         for (const auto& job : jobs)
         {
             if (progress.cancelled()) return false;
-            progress.status(tr(u8"書き出し中: ") + job.label
-                            + " (" + juce::String(out.completed + 1) + "/" + juce::String(total) + ")");
+            const auto file = tr(u8"書き出し中: ") + job.label + " (" + juce::String(out.completed + 1) + "/" + juce::String(total) + ")\n";
             if (! ExportEngine::render(engine, job.opts,
-                                       [&](double p) { progress.progress((out.completed + p) / total); },
+                                       [&](double p, ExportEngine::Step step)
+                                       {
+                                           progress.status(file + nameOf(step, job.opts.format));
+                                           progress.progress((out.completed + p) / total);
+                                       },
                                        [&] { return progress.cancelled(); }, &out.error))
                 return false;
             ++out.completed;

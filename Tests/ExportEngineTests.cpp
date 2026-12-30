@@ -363,6 +363,7 @@ public:
         testOfflineRenderNonRealtimeContract();
         testSampleContinuity();
         testCancelStopsRendering();
+        testProgressKeepsMoving();
         testPreFaderSkipsPlugins();
         testDither16PerturbsSteadyLevel();
         testDitherSilenceBounded();
@@ -1403,13 +1404,53 @@ public:
         double last = 0.0;
         juce::String err;
         const bool ok = ExportEngine::render(engine, baseOpts(out, 32, 4.0),
-            [&](double p) { last = p; }, [&] { return last > 0.1; }, &err);
+            [&](double p, ExportEngine::Step) { last = p; }, [&] { return last > 0.1; }, &err);
         expect(! ok, "returns false");
         expect(err.isEmpty(), "cancel is not an error");
         expect(last < 0.2, "stops right away instead of rendering to the end");
         expect(! out.existsAsFile(), "no file");
         expect(ExportEngine::render(engine, baseOpts(out, 32, 4.0), {}, {}, &err), "renders again");
         expect(out.existsAsFile(), "file written");
+    }
+
+    // 進み具合は、どの段階でも少しずつ進む (MP3 の変換やレートの変換の間に、棒が止まって見えない)
+    void testProgressKeepsMoving()
+    {
+        beginTest("progress keeps moving in every step, for every format");
+        using Format = ExportEngine::Format; using Step = ExportEngine::Step;
+        juce::AudioFormatManager fmt; fmt.registerBasicFormats();
+        TrackManager tm(fmt);
+        const auto src = outDir.getChildFile("progress_src.wav");
+        expect(writeMonoConst(src, (int) (30.0 * kSR), 0.5f), "source write");
+        tm.addTrack("a", false)->addClip(src, 0.0, 30.0);
+        AudioEngine engine; engine.preparePlayback(tm);
+
+        for (auto format : { Format::WAV, Format::AIFF, Format::MP3 })
+            for (double rate : { 48000.0, 44100.0 })
+            {
+                const auto what = juce::String((int) format) + " at " + juce::String((int) rate);
+                auto opts = baseOpts(outDir.getChildFile("progress.out"), 24, 30.0);
+                opts.format = format; opts.sampleRate = rate;
+                double last = 0.0, widest = 0.0;
+                bool back = false;
+                std::vector<Step> steps;
+                std::map<Step, int> calls;
+                juce::String err;
+                expect(ExportEngine::render(engine, opts, [&](double p, Step step)
+                {
+                    back = back || p < last;
+                    widest = juce::jmax(widest, p - last);
+                    last = p;
+                    if (steps.empty() || steps.back() != step) steps.push_back(step);
+                    ++calls[step];
+                }, {}, &err), what + ": " + err);
+                expect(steps == std::vector<Step> { Step::render, Step::finish, Step::write }, what + ": each step once, in order");
+                expect(! back, what + ": never goes back");
+                expectEquals(last, 1.0, what + ": ends full");
+                expect(widest < 0.1, what + ": no big jump, but was " + juce::String(widest));
+                if (format == Format::MP3) expect(calls[Step::write] > 100, what + ": the conversion reports as it goes");
+                expect(calls[Step::finish] > (rate != kSR ? 60 : 30), what + ": finishing reports as it goes, " + juce::String(calls[Step::finish]));
+            }
     }
 
     // 1 サンプルずつ増える音を書き出し、隣との差が常に 1 であることを見る。位置の計算が
@@ -1668,17 +1709,15 @@ public:
         };
         for (auto format : { ExportEngine::Format::WAV, ExportEngine::Format::AIFF, ExportEngine::Format::MP3 })
         {
-            // 描き終わって書き始める頃に中止する (MP3 は書いている途中でも止まる)
+            // 書いている途中で中止する
             auto opts = baseOpts(kept, 24, 20.0);
             opts.format = format;
             bool stop = false;
             int asked = 0;
-            const bool done = ExportEngine::render(engine, opts, [&](double p) { stop = p >= 0.92; },
+            const bool done = ExportEngine::render(engine, opts, [&](double, ExportEngine::Step step) { stop = step == ExportEngine::Step::write; },
                                                    [&] { return stop && ++asked > 3; }, &err);
-            if (format == ExportEngine::Format::MP3) { expect(! done, "stopped while encoding"); untouched("mp3"); }
-            else if (! done) untouched("stopped");
-            else { kept.replaceWithData(before.getData(), before.getSize()); }   // 書き始めてからは止まらない形式
-            expectEquals(folder.getNumberOfChildFiles(juce::File::findFilesAndDirectories), 1, "no leftovers");
+            expect(! done && err.isEmpty(), "stopped while writing");
+            untouched("stopped");
         }
         // 置き換えられない相手 (同じ名前のフォルダ) では、理由を返して何も残さない
         const auto blocked = folder.getChildFile("blocked.wav");

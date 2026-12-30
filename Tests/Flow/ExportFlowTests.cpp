@@ -368,6 +368,37 @@ struct ExportFlow : FlowTest
                 expect((int) written().size() < (stems ? 3 : 1), "really stopped");
             }
 
+        beginTest("export: the progress window says what is going on, also while converting to MP3");
+        if (auto* d = openDialog(a))
+        {
+            out.deleteRecursively();
+            longRange(*d);
+            press(EXPORT_GET(*d, mp3Btn));
+            struct Watcher : juce::Timer   // 窓の文を、出ている間ずっと見る
+            {
+                juce::StringArray seen;
+                juce::Image picture;
+                void timerCallback() override
+                {
+                    auto* w = findWindow(jp(kProgress));
+                    if (w == nullptr) return;
+                    const auto line = w->getDescription().fromLastOccurrenceOf("\n", false, false);
+                    if (! seen.contains(line)) { seen.add(line); picture = w->createComponentSnapshot(w->getLocalBounds()); }
+                }
+            } watcher;
+            watcher.startTimer(5);
+            go(d);
+            watcher.stopTimer();
+            expect(watcher.seen.contains(jp(u8"音を作っています")), "creating: " + juce::String(watcher.seen.size()));
+            expect(watcher.seen.contains(jp(u8"MP3 に変換しています")), "converting: " + juce::String(watcher.seen.size()));
+            expectEquals((int) written().size(), 1);
+            if (const auto dir = juce::SystemStats::getEnvironmentVariable("UTAWAVE_EXPORT_SNAPSHOTS", {}); dir.isNotEmpty())
+            {
+                juce::FileOutputStream png(juce::File(dir).getChildFile("progress.png"));
+                juce::PNGImageFormat().writeImageToStream(watcher.picture, png);
+            }
+        }
+
         beginTest("export: works again after cancelling, and the song still plays");
         out.deleteRecursively();
         if (auto* d = openDialog(a)) { go(d); expectWithinAbsoluteError(levelAt(readWav(written().empty() ? juce::File() : written()[0]), 0, 0.5, kSr), 0.6, 1.0e-4); }

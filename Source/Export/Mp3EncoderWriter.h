@@ -17,7 +17,7 @@ public:
         @param bitrateKbps  目標ビットレート (32〜320)
         @param outFile      出力先 (.mp3)
         @param errorOut     失敗時のエラーメッセージ
-        @param shouldCancel true を返すとエンコードを中断し false を返す (errorOut は空のまま)
+        @param progress     進み具合 (0〜1) を受け取る。false を返すとエンコードを中断し false を返す (errorOut は空のまま)
         @returns 成功なら true
     */
     static bool encodeBuffer(const juce::AudioBuffer<float>& buffer,
@@ -25,5 +25,5 @@ public:
                              int bitrateKbps,
                              const juce::File& outFile,
                              juce::String* errorOut = nullptr,
-                             std::function<bool()> shouldCancel = {});
+                             std::function<bool(double)> progress = {});
 };

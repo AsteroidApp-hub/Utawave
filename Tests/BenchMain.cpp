@@ -28,6 +28,7 @@
 #include "../Source/Audio/AudioFileImporter.h"
 #include "../Source/Audio/LufsMeter.h"
 #include "../Source/Audio/builtin/BuiltInFactory.h"
+#include "../Source/Export/ExportEngine.h"
 #include "../Source/Project/ProjectManager.h"
 #include "../Source/Tracks/TrackManager.h"
 #include "../Source/Tracks/Track.h"
@@ -684,6 +685,23 @@ int main(int argc, char* argv[])
         const double ms = nowMs() - t0;
         report("export.ms", "render the whole song", ms, "ms");
         report("export.speed", "speed (x real time)", ms > 0 ? songEnd * 1000.0 / ms : 0.0, "x");
+
+        // 段階ごとの時間 (進み具合の棒の配分は、これを見て決めている)
+        for (const bool mp3 : { false, true })
+        {
+            ExportEngine::Options opts;
+            opts.file       = workDir.getChildFile(mp3 ? "export.mp3" : "export.wav");
+            opts.format     = mp3 ? ExportEngine::Format::MP3 : ExportEngine::Format::WAV;
+            opts.sampleRate = 44100.0;
+            opts.endSec     = songEnd;
+            double began[4] = {};
+            ExportEngine::render(engine, opts, [&began](double, ExportEngine::Step step) { if (auto& at = began[(int) step]; at == 0.0) at = nowMs(); });
+            began[3] = nowMs();
+            const juce::String kind = mp3 ? "mp3" : "wav";
+            const char* names[] = { "render", "finish", "write" };
+            for (int i = 0; i < 3; ++i)
+                report("export." + kind + "." + names[i] + "_ms", kind + ": " + names[i], began[i + 1] - began[i], "ms");
+        }
     }
 
     // ── 取り込み (1 ファイル) ──

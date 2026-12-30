@@ -25,7 +25,7 @@ namespace
 }
 
 bool Mp3EncoderWriter::encodeBuffer(const juce::AudioBuffer<float>& buffer, double sampleRate, int bitrateKbps,
-                                    const juce::File& outFile, juce::String* errorOut, std::function<bool()> shouldCancel)
+                                    const juce::File& outFile, juce::String* errorOut, std::function<bool(double)> progress)
 {
     const auto fail = [errorOut](const juce::String& why) { if (errorOut != nullptr) *errorOut = why; return false; };
     const int total = buffer.getNumSamples();
@@ -56,7 +56,7 @@ bool Mp3EncoderWriter::encodeBuffer(const juce::AudioBuffer<float>& buffer, doub
         bool written = true;
         for (int position = 0; position < total && written; position += block)
         {
-            if (shouldCancel && shouldCancel()) return false;
+            if (progress && ! progress((double) position / total)) return false;
             const int bytes = lame_encode_buffer_ieee_float(lame, left + position, right + position, juce::jmin(block, total - position),
                                                             mp3.data(), (int) mp3.size());
             if (bytes < 0) return fail(tr(u8"書き出しに失敗しました"));
