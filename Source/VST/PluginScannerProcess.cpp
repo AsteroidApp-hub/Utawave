@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Utawave
 
 #include "PluginScannerProcess.h"
+#include "../RacePoint.h"
 #include <cstdlib>
 
 #include <mutex>
@@ -146,7 +147,11 @@ public:
     }
 
     // 受け取りのスレッドを止めてから、下のメンバーを片付ける (親クラスに任せると、消えた後の mutex に触れることがある)
-    ~Subprocess() override { killWorkerProcess(); }
+    ~Subprocess() override
+    {
+        UTAWAVE_RACE_POINT("scanner.release");
+        killWorkerProcess();
+    }
 
     bool isLaunched() const { return launched; }
 
@@ -175,6 +180,16 @@ public:
 
     using juce::ChildProcessCoordinator::sendMessageToWorker;
 
+    // 「切れた」の知らせが画面のスレッドで済むまで待つ。知らせは 1 つの接続に 1 回だけなので、済んだ後は
+    // どのスレッドで消してもよい。中止された時と、知らせが来ない時は false
+    bool waitUntilScreenWasTold(const std::atomic<bool>& aborted)
+    {
+        std::unique_lock<std::mutex> lock { mutex };
+        for (int waitedMs = 0; ! screenWasTold && ! aborted.load() && waitedMs < 10000; waitedMs += 50)   // 気づくまで最大 9 秒
+            condvar.wait_for(lock, std::chrono::milliseconds { 50 }, [&] { return screenWasTold; });
+        return screenWasTold;
+    }
+
 private:
     void handleMessageFromWorker(const juce::MemoryBlock& mb) override
     {
@@ -186,8 +201,11 @@ private:
 
     void handleConnectionLost() override
     {
+        UTAWAVE_RACE_POINT("scanner.lost");
         const std::lock_guard<std::mutex> lock { mutex };
         connectionLost = true;
+        // 生存確認の知らせだけが画面のスレッドで届く (受け取りのスレッドが気づいた時は、この後にもう 1 度来る)
+        if (juce::MessageManager::existsAndIsCurrentThread()) screenWasTold = true;
         condvar.notify_one();
     }
 
@@ -195,6 +213,7 @@ private:
     std::condition_variable condvar;
     std::unique_ptr<juce::XmlElement> resultXml;
     bool connectionLost { false };
+    bool screenWasTold { false };
     bool gotResult { false };
     bool launched { false };
 
@@ -218,7 +237,7 @@ bool OutOfProcessPluginScanner::findPluginTypesFor(juce::AudioPluginFormat& form
     // インプロセスで走査するフォールバック。隔離は効かないが機能は維持される
     const auto scanHere = [&]
     {
-        subprocess.reset();
+        releaseSubprocess(true);
         childUnavailable = true;   // 起動待ちの時間切れ (十数秒) をプラグインの数だけ繰り返さない
         if (! aborted.load()) format.findAllTypesForFile(result, fileOrIdentifier);
         return true;
@@ -239,7 +258,7 @@ bool OutOfProcessPluginScanner::findPluginTypesFor(juce::AudioPluginFormat& form
     {
         // 起動したばかりの子に一度も届かない = 子が動き出せていない。プラグインのせいではないので除外しない
         if (fresh) return scanHere();
-        subprocess.reset();   // 送信失敗 = 子が既に死んでいる → クラッシュ扱い
+        releaseSubprocess(true);   // 送信失敗 = 子が既に死んでいる → クラッシュ扱い
         return false;
     }
 
@@ -256,7 +275,7 @@ bool OutOfProcessPluginScanner::findPluginTypesFor(juce::AudioPluginFormat& form
             if (elapsedMs >= kFindTimeoutMs)
             {
                 // 子が生きたままハング → 殺してブラックリスト化 (次のプラグインで再起動)
-                subprocess.reset();
+                releaseSubprocess(false);
                 return false;
             }
             continue;
@@ -274,12 +293,31 @@ bool OutOfProcessPluginScanner::findPluginTypesFor(juce::AudioPluginFormat& form
             return true;
 
         // connectionLost = 子がクラッシュ → false でブラックリスト化。次の呼び出しで再起動
-        subprocess.reset();
+        releaseSubprocess(true);
         return false;
     }
 }
 
 void OutOfProcessPluginScanner::scanFinished()
 {
-    subprocess.reset();
+    releaseSubprocess(false);
+}
+
+// 接続が切れた知らせは画面のスレッドに届くので、その途中かもしれない時に検索のスレッドで消すと、消えた部品に触れて落ちる。
+// 知らせが済んだ後ならここで消し、そうでなければ画面のスレッドに任せる。
+// 切れた接続を先に待つのは、一度もつながらなかった接続を消すのに 8 秒かかり、画面を止めてしまうため
+void OutOfProcessPluginScanner::releaseSubprocess(bool connectionBroken)
+{
+    if (subprocess == nullptr) return;
+
+    if (! subprocess->isLaunched() || juce::MessageManager::existsAndIsCurrentThread()
+        || (connectionBroken && subprocess->waitUntilScreenWasTold(aborted)))
+    {
+        subprocess.reset();
+        return;
+    }
+    if (aborted.load()) return;   // 中止した側 (画面のスレッド) が、このスレッドの終わった後に scanFinished で消す
+
+    const auto old = std::make_shared<std::unique_ptr<Subprocess>>(std::move(subprocess));
+    juce::MessageManager::callAsync([old] { old->reset(); });
 }

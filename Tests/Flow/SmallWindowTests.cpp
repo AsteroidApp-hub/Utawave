@@ -5,6 +5,7 @@
 // 本物の画面で開き、ボタンを押して、曲と設定がそのとおりに変わるかを確かめる。
 
 #include "FlowCommon.h"
+#include "ScannerWatch.h"
 #include "../../Source/UI/LyricsView.h"
 #include "../../Source/UI/Notice.h"
 #include "../../Source/UI/ProgressJob.h"
@@ -520,7 +521,11 @@ private:
         };
         const auto blocked = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("UtawaveFlowNoScanner"); blocked.create();
         put({ "One", "Two", "Three", "Four" });
-        findButton(*d, u8"全て再スキャン")->onClick(); expect(waitFor(idle, 40000), "does not wait again for each plugin");
+        {
+            ScannerWatch watch(12000);   // 「切れた」の知らせの途中で、検索のスレッドに追いつかせる
+            findButton(*d, u8"全て再スキャン")->onClick(); expect(waitFor(idle, 60000), "does not wait again for each plugin");
+            expect(watch.released > 0); expectEquals(watch.unsafe.load(), 0, "not thrown away while the screen is being told");
+        }
         expectEquals(status(), jp(u8"スキャン完了"), "the plugins are not to blame");
         d->findParentComponentOfClass<juce::DialogWindow>()->exitModalState(0); settle();
         blocked.deleteFile();

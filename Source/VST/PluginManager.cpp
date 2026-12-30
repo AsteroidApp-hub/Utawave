@@ -188,7 +188,7 @@ void PluginManager::cancelScan()
         if (oopScanner) oopScanner->abortScan();
         araRecheckThread->stopThread(OutOfProcessPluginScanner::kStopTimeoutMs);
         araRecheckThread.reset();
-        if (oopScanner) oopScanner->resetAbortFlag();
+        if (oopScanner) { oopScanner->scanFinished(); oopScanner->resetAbortFlag(); }
     }
     if (scanThread)
     {
@@ -198,6 +198,7 @@ void PluginManager::cancelScan()
         if (oopScanner) oopScanner->abortScan();
         scanThread->stopThread(OutOfProcessPluginScanner::kStopTimeoutMs);
         scanThread.reset();
+        if (oopScanner) oopScanner->scanFinished();
     }
 }
 

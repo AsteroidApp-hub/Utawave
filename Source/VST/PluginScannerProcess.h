@@ -40,7 +40,8 @@ public:
                             juce::OwnedArray<juce::PluginDescription>& result,
                             const juce::String& fileOrIdentifier) override;
 
-    // スキャン完了 (PluginDirectoryScanner 破棄時に呼ばれる) → 子プロセスを終了
+    // スキャン完了 (PluginDirectoryScanner 破棄時に呼ばれる) → 子プロセスを終了。
+    // 中止した時は、スキャンスレッドが止まった後に message thread からも必ず呼ぶ
     void scanFinished() override;
 
     // スキャン中止 (PluginManager::cancelScan、message thread から)。
@@ -61,6 +62,7 @@ public:
 private:
     class Subprocess;   // ChildProcessCoordinator ラッパ (実装は .cpp)
     std::unique_ptr<Subprocess> subprocess;
+    void releaseSubprocess(bool connectionBroken);
     std::atomic<bool> aborted { false };
     bool childUnavailable { false };   // 子プロセスを起動できなかった (次のスキャンでまた試す)
 

@@ -5,6 +5,7 @@
 // 部品を一覧へ登録して使う。読み込みの途中で保存・別の曲を開く・複製・削除をしても、設定が抜けないこと。
 
 #include "FlowCommon.h"
+#include "ScannerWatch.h"
 #include "../../Source/UI/ProgressJob.h"
 #include "../../Source/UI/StatusBar.h"
 #include "../../Source/VST/PluginChain.h"
@@ -410,6 +411,7 @@ private:
 
     void testScanning()
     {
+        ScannerWatch watch;
         PluginManager pm; pm.initialise();
         pm.setSearchPathsForFormat("VST3", juce::FileSearchPath(plugins().getFullPathName()));   // この Mac の本物のプラグインは調べない
         auto& list = pm.getKnownPluginListRW(); list.clear();
@@ -455,11 +457,13 @@ private:
         plugins().getChildFile("Good C.vst3/Contents/x86_64-win/Good C.vst3").create();
         list.clear(); expect(complete()); expectEquals(list.getNumTypes(), 0); expect(pm.getSkippedPluginNames().isEmpty());
         real.deleteFile();
+        expect(watch.released > 5); expectEquals(watch.unsafe.load(), 0, "a connection is never thrown away while the screen may still hear from it");
     }
 
     // 以前の版で調べた一覧に、ARA 対応の印を裏で付け直す
     void testAraRecheck()
     {
+        ScannerWatch watch;
         files({ "Good Ara A", "Good B", "Crash C", "Multi Ara D" });
         const auto fill = [&](PluginManager& pm, bool hang)
         {
@@ -503,6 +507,7 @@ private:
             }
             expect(AppPreferences::load().araRecheckDone != hang, "done only when it went to the end");
         }
+        expect(watch.released > 3); expectEquals(watch.unsafe.load(), 0, "a connection is never thrown away while the screen may still hear from it");
     }
 
     // どの順に何が起きても、開いた時の中身がそのまま残る
