@@ -13,7 +13,7 @@ if(UTAWAVE_MAC_UNIVERSAL)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS build architectures" FORCE)
 endif()
 
-project(Utawave VERSION 1.1.0)
+project(Utawave VERSION 1.2.0)
 
 if(UTAWAVE_MAC_UNIVERSAL)
     message(STATUS "Utawave: macOS Universal binary (arm64 + x86_64)")
