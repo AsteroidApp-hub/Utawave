@@ -6,9 +6,9 @@
 #include <memory>
 
 /**
-    macOS の NSEvent ローカルモニターを使い、アプリ全体のキー入力を横取りする。
-    プラグインのネイティブ Cocoa UI（NSView）にフォーカスがある状態でも
-    Space 等のトランスポートキーを取り損ねないようにするための仕組み。
+    キー入力を、窓へ届く前に受け取る。プラグインの画面 (OS の部品) にフォーカスがある時でも、
+    Space などで再生 / 停止できるようにするための仕組み。
+    Mac (GlobalKeyMonitor.mm) はアプリ全体、Windows (GlobalKeyMonitor_win.cpp) はプラグインの画面にいる時だけ。
 
     @returns コールバックが true を返したキーはアプリ内で消費される（プラグインへは渡らない）。
               false の場合はそのまま通常処理へ流れる。

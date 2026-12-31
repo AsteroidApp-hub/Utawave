@@ -169,7 +169,7 @@ set(UTAWAVE_MAIN_SOURCES
     $<$<PLATFORM_ID:Darwin>:Source/Mac/AppNap.mm>
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Source/Mac/AppNap_stub.cpp>
     $<$<PLATFORM_ID:Darwin>:Source/Mac/GlobalKeyMonitor.mm>
-    $<$<NOT:$<PLATFORM_ID:Darwin>>:Source/Mac/GlobalKeyMonitor_stub.cpp>
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:Source/Mac/GlobalKeyMonitor_win.cpp>
     Source/UI/AdPanel.cpp
     Source/UI/FloatingWindows.cpp
     $<$<PLATFORM_ID:Darwin>:Source/UI/ToolWindowOrder_mac.mm>

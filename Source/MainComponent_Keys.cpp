@@ -47,7 +47,8 @@ bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
         || keyTakes(k) || keySelectedTrack(k) || keyMovePlayhead(k) || keyGridAndView(k);
 }
 
-// 画面に届く前に受け取るキー (GlobalKeyMonitor・Mac だけ)。プラグインの画面が前にあっても効かせるため。
+// 画面に届く前に受け取るキー (GlobalKeyMonitor)。プラグインの画面が前にあっても効かせるため。
+// Windows では、プラグインの画面を押した後のキーだけが届く。
 // true = ここで使った (画面には渡さない)。文字の入力中は届かない
 bool MainComponent::handleGlobalKey(int unicode, int mods)
 {

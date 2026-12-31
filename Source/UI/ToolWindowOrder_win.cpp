@@ -24,3 +24,18 @@ void ToolWindowOrder::update()
     if (GetWindow(hwnd, GW_OWNER) != main) SetWindowLongPtr(hwnd, GWLP_HWNDPARENT, (LONG_PTR) main);
    #endif
 }
+
+// Windows に聞く。プラグインの画面を直接押すと JUCE のフォーカスは移らず、getActiveTopLevelWindow は前に使った窓を答える。
+// プラグインが開いた窓 (持ち主がこの窓) を使っている間も true
+bool ToolWindowOrder::isActive(juce::TopLevelWindow& w)
+{
+   #if JUCE_WINDOWS
+    // 埋め込まれた画面のほうを答えることがあるので外側の窓から始め、最初に着いた Utawave の窓を見る
+    for (auto h = GetAncestor(GetActiveWindow(), GA_ROOT); h != nullptr; h = GetWindow(h, GW_OWNER))
+        for (int i = 0; i < juce::ComponentPeer::getNumPeers(); ++i)
+            if (auto* peer = juce::ComponentPeer::getPeer(i); (HWND) peer->getNativeHandle() == h) return peer == w.getPeer();
+    return false;
+   #else
+    return juce::TopLevelWindow::getActiveTopLevelWindow() == &w;
+   #endif
+}

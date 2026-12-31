@@ -86,3 +86,5 @@ void ToolWindowOrder::update()
 {
     if (! [NSApp isActive]) ToolWindowOrderAccess::lower(*this);
 }
+
+bool ToolWindowOrder::isActive(juce::TopLevelWindow& w) { return juce::TopLevelWindow::getActiveTopLevelWindow() == &w; }

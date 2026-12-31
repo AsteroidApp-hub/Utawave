@@ -12,6 +12,7 @@ public:
     ToolWindowOrder(juce::TopLevelWindow& window, juce::Component& mainScreen);
     ~ToolWindowOrder();
     void update();   // OS の窓が作り直された時と、表示した時に呼ぶ
+    static bool isActive(juce::TopLevelWindow&);   // 今使っている窓か
 
 private:
     juce::TopLevelWindow& window;

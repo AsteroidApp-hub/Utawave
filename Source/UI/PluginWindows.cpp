@@ -62,6 +62,5 @@ void PluginWindows::closeFor(const juce::AudioPluginInstance* plugin)
 
 bool PluginWindows::isActive() const
 {
-    auto* active = juce::TopLevelWindow::getActiveTopLevelWindow();
-    return active != nullptr && std::any_of(windows.begin(), windows.end(), [=](auto* w) { return w == active; });
+    return std::any_of(windows.begin(), windows.end(), [](auto* w) { return ToolWindowOrder::isActive(*w); });
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2025-2026 Utawave
 
-// アプリ音声取り込みの非 Windows スタブ (GlobalKeyMonitor_stub と同じ作法)。
+// アプリ音声取り込みの非 Windows スタブ。
 // macOS は CoreAudio がマルチクライアントで「ASIO 占有でブラウザ音が聞けない」問題自体が
 // 起きにくいため未実装 (isSupported() = false で UI 非表示)。将来 macOS 対応するなら
 // CoreAudio process tap (14.4+) 等を別ファイルで実装する (PLAN_アプリ音声取り込み.md 参照)。

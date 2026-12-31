@@ -106,6 +106,9 @@ utawave_console(UtawaveTests
         Tests/WaveformImageBudgetTests.cpp
         $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
         $<$<PLATFORM_ID:Windows>:Tests/TestWindows_win.cpp>
+        $<$<PLATFORM_ID:Windows>:Tests/PluginScreenTests_win.cpp>
+        $<$<PLATFORM_ID:Windows>:Source/Mac/GlobalKeyMonitor_win.cpp>
+        $<$<PLATFORM_ID:Windows>:Source/UI/ToolWindowOrder_win.cpp>
         Source/Audio/vocalcore/VocalCore.cpp
         ${UTAWAVE_CORE_SOURCES} ${UTAWAVE_TIMELINE_SOURCES} ${UTAWAVE_PANEL_SOURCES} ${UTAWAVE_SONG_SOURCES}
     DEFS
