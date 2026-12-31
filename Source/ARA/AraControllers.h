@@ -274,21 +274,35 @@ private:
 // message thread へ移す。AraHost が先に消えても weak_ptr が切れるだけで安全。
 //
 // 再生中に小節バーを押すと、押した所から再生を続ける。Melodyne は、続けて 2 回押すと 2 回目を「停止 → 位置の移動」と
-// 送ってくるので、位置を動かした直後の停止は受けない (音符の画面のダブルクリックは、いきなり停止から始まるので止まる)
+// 送ってくるので、位置を動かした直後の停止は受けない (音符の画面のダブルクリックは、いきなり停止から始まるので止まる)。
+// Melodyne 4 は、1 回目から「停止 → 位置の移動」と送ってくる。音符の画面のダブルクリックは停止だけなので、
+// 停止にすぐ続けて位置が届いたら、停止のほうを受けない (Melodyne 5 では、それが音符の画面のダブルクリックになる)
 class AraPlaybackRequests final : public ARA::Host::PlaybackControllerInterface
 {
 public:
-    explicit AraPlaybackRequests(std::weak_ptr<AraHost::TransportRequests> r) : requests(std::move(r)) {}
+    AraPlaybackRequests(std::weak_ptr<AraHost::TransportRequests> r, bool stopsBeforeMoving)
+        : requests(std::move(r)), stopBeforeMoveIsAClick(stopsBeforeMoving) {}
+
+    static bool stopsBeforeMoving(const juce::PluginDescription& d)
+    {
+        return d.name.startsWithIgnoreCase("Melodyne") && d.version.getIntValue() == 4;
+    }
 
     void requestStartPlayback() noexcept override { post([](auto& r) { if (r.play) r.play(); }); }
     void requestStopPlayback() noexcept override
     {
         if (juce::Time::getMillisecondCounterHiRes() - lastMoveMs.load() < kSecondClickMs) return;
-        post([](auto& r) { if (r.stop) r.stop(); });
+        // 続けて届く位置の移動は、この処理が呼ばれる前に moves を進める
+        post([moved = moves, before = moves->load(), wait = stopBeforeMoveIsAClick](auto& r)
+        {
+            if (wait && moved->load() != before) return;
+            if (r.stop) r.stop();
+        });
     }
     void requestSetPlaybackPosition(ARA::ARATimePosition t) noexcept override
     {
         lastMoveMs = juce::Time::getMillisecondCounterHiRes();
+        ++*moves;
         post([t](auto& r) { if (r.seek) r.seek(juce::jmax(0.0, (double) t)); });
     }
     void requestSetCycleRange(ARA::ARATimePosition start, ARA::ARATimeDuration dur) noexcept override
@@ -313,6 +327,8 @@ private:
     }
     static constexpr double kSecondClickMs = 1000.0;   // OS のダブルクリックの間隔 (普通は 500ms) より長めに
     std::weak_ptr<AraHost::TransportRequests> requests;
+    const bool stopBeforeMoveIsAClick;
     std::atomic<double> lastMoveMs { -1.0e9 };
+    const std::shared_ptr<std::atomic<int>> moves { std::make_shared<std::atomic<int>>(0) };   // 位置の移動が届いた回数
 };
 #endif

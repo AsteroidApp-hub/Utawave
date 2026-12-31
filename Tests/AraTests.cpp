@@ -179,6 +179,7 @@ public:
         testExportUsesRenderer();
         testMusicMath();
         testRulerClicks();
+        testRulerClicksOfVersion4();
         testHostWithoutAraPlugins();
         testRealPluginOptIn();
         testArchiveFile();
@@ -619,7 +620,7 @@ private:
         host->seek = [&](double t) { pos = t; };
         host->play = [&] { playing = true; ++starts; };
         host->stop = [&] { playing = false; };
-        AraPlaybackRequests plugin(host);
+        AraPlaybackRequests plugin(host, false);
         const auto deliver = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(40); };
 
         plugin.requestStopPlayback(); plugin.requestSetPlaybackPosition(3.0); deliver();
@@ -646,6 +647,36 @@ private:
         host.reset();
         plugin.requestSetPlaybackPosition(1.0); plugin.requestStartPlayback(); deliver();
         expect(pos == 7.0 && starts == 1, "nothing after the host is gone");
+       #endif
+    }
+
+    // Melodyne 4.2.4 (Windows) が実際に送ってきた順番 (小節バーは 1 回目から停止と位置、音符の画面のダブルクリックは停止だけ)
+    void testRulerClicksOfVersion4()
+    {
+       #if UTAWAVE_ARA_ENABLED && JUCE_PLUGINHOST_ARA
+        beginTest("ruler clicks in Melodyne 4: the first click also comes with a stop");
+        juce::PluginDescription d;
+        const auto stopsFirst = [&](const char* name, const char* version) { d.name = name; d.version = version; return AraPlaybackRequests::stopsBeforeMoving(d); };
+        expect(stopsFirst("Melodyne", "4.2.4") && ! stopsFirst("Melodyne", "5.4.2") && ! stopsFirst("Another", "4.0"), "only that version");
+
+        bool playing = true; double pos = 0.0;
+        auto host = std::make_shared<AraHost::TransportRequests>();
+        host->seek = [&](double t) { pos = t; };
+        host->play = [&] { playing = true; };
+        host->stop = [&] { playing = false; };
+        AraPlaybackRequests plugin(host, true);
+        const auto deliver = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(40); };
+
+        plugin.requestStopPlayback(); plugin.requestSetPlaybackPosition(3.0); deliver();
+        expect(playing && pos == 3.0, "one click: plays on from there");
+        plugin.requestStopPlayback(); plugin.requestSetPlaybackPosition(3.0); plugin.requestStartPlayback(); deliver();
+        expect(playing && pos == 3.0, "double click as well");
+
+        juce::Thread::sleep(1050);
+        plugin.requestStopPlayback(); deliver();
+        expect(! playing && pos == 3.0, "double click on the notes stops");
+        plugin.requestSetPlaybackPosition(5.0); deliver();
+        expect(! playing && pos == 5.0, "one click while stopped only moves");
        #endif
     }
 

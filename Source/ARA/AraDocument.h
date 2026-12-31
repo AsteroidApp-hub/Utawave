@@ -118,6 +118,15 @@ private:
     bool hasSavedEdit(const std::string& pid) const;
     void copyEditsFromOtherTracks(TrackState&, const ClipList&);
     void applyCopiedEdit(const juce::String& key, Modification&);
+    std::vector<Modification*> modsWaitingForEdits();
+
+    // Melodyne 4 は、保存と復元を曲全体でしか行えない。5 からは、選んだものだけを出し入れできる
+    bool canStoreParts() { return controller().supportsPartialPersistency(); }
+    void restoreAtOnce(juce::MemoryBlock&, const std::set<Modification*>&);
+    void addModsOfHiddenTakes();
+    Modification* modToClone(const std::string& pid, const AraAudioFile&);
+    static ARA::ARAAudioSourceProperties       sourceProperties(const AraAudioFile&, const std::string& pid);
+    static ARA::ARAAudioModificationProperties modProperties(const Modification&, const std::string& pid);
     void restoreSavedEdits();
 
     TrackManager&           tm;

@@ -71,7 +71,8 @@ std::unique_ptr<AraDocument> AraDocument::create(TrackManager& tm, const juce::P
     doc->dc = juce::ARAHostDocumentController::create(doc->factory, "Utawave", std::make_unique<AraAudioAccess>(),
                                                       std::move(archiving), std::move(music),
                                                       std::make_unique<AraModelUpdates>(doc->callbacks.edited),
-                                                      std::make_unique<AraPlaybackRequests>(std::move(transport)));
+                                                      std::make_unique<AraPlaybackRequests>(std::move(transport),
+                                                                                            AraPlaybackRequests::stopsBeforeMoving(desc)));
     if (doc->dc == nullptr)
     {
         error = tr(u8"ARA の初期化に失敗しました: ") + desc.name;
@@ -295,6 +296,27 @@ void AraDocument::syncRegions(TrackState& ts, const ClipList& clips)
 }
 
 //==============================================================================
+// pid を指しているので、使い終わるまで残しておくこと
+ARA::ARAAudioSourceProperties AraDocument::sourceProperties(const AraAudioFile& s, const std::string& pid)
+{
+    auto props = AHM::AudioSource::getEmptyProperties();
+    props.name = s.name.c_str();
+    props.persistentID = pid.c_str();
+    props.sampleCount = s.length;
+    props.sampleRate = s.sampleRate;
+    props.channelCount = s.channels;
+    props.merits64BitSamples = false;
+    return props;
+}
+
+ARA::ARAAudioModificationProperties AraDocument::modProperties(const Modification& m, const std::string& pid)
+{
+    auto props = AHM::AudioModification::getEmptyProperties();
+    props.name = m.source->name.c_str();
+    props.persistentID = pid.c_str();
+    return props;
+}
+
 AraAudioFile* AraDocument::sourceFor(const juce::File& file)
 {
     const auto key = file.getFullPathName();
@@ -315,14 +337,7 @@ AraAudioFile* AraDocument::sourceFor(const juce::File& file)
     s->sampleRate = r->sampleRate;
     s->channels   = (int) r->numChannels;
 
-    auto props = AHM::AudioSource::getEmptyProperties();
-    props.name = s->name.c_str();
-    props.persistentID = s->pid.c_str();
-    props.sampleCount = s->length;
-    props.sampleRate = s->sampleRate;
-    props.channelCount = s->channels;
-    props.merits64BitSamples = false;
-    s->source = std::make_unique<AHM::AudioSource>(AraRef::to<ARA::ARAAudioSourceHostRef>(s.get()), controller(), props);
+    s->source = std::make_unique<AHM::AudioSource>(AraRef::to<ARA::ARAAudioSourceHostRef>(s.get()), controller(), sourceProperties(*s, s->pid));
     s->source->enableAudioSourceSamplesAccess(true);
     return sources.emplace(key, std::move(s)).first->second.get();
 }
@@ -335,11 +350,16 @@ AraDocument::Modification* AraDocument::modificationFor(const juce::String& uid,
     auto m = std::make_unique<Modification>();
     m->pid    = modPid(uid, source.file);
     m->source = &source;
-    auto props = AHM::AudioModification::getEmptyProperties();
-    props.name = source.name.c_str();
-    props.persistentID = m->pid.c_str();
-    m->mod = std::make_unique<AHM::AudioModification>(AraRef::to<ARA::ARAAudioModificationHostRef>(m.get()),
-                                                      controller(), *source.source, props);
+    const auto ref   = AraRef::to<ARA::ARAAudioModificationHostRef>(m.get());
+    const auto props = modProperties(*m, m->pid);
+    if (auto* from = modToClone(m->pid, source))
+    {
+        const auto cloned = controller().cloneAudioModification(from->mod->getPluginRef(), ref, &props);
+        m->mod = std::make_unique<AHM::AudioModification>(controller(), cloned, *source.source);
+        AraStats::get().clonesStored++;
+        AraStats::get().clonesRestored++;
+    }
+    else m->mod = std::make_unique<AHM::AudioModification>(ref, controller(), *source.source, props);
     applyCopiedEdit(key, *m);
     return mods.emplace(key, std::move(m)).first->second.get();
 }

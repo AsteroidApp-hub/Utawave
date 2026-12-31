@@ -9,6 +9,11 @@
 # JUCE の元の作りでは、検索のスレッドが接続を片付けている最中に画面のスレッドが同じ接続を触ることがある
 # (TSan で検出)。受け取る側 (PluginScannerProcess.cpp) はどのスレッドから呼ばれてもよい作りになっている。
 #
+# もう 1 つ、ARA (Melodyne) の入口が残っている間は、プラグインの DLL を片付けない。JUCE は最後のプラグインを消した時に
+# DLL の後始末 (ExitDll) まで済ませ、その後で入口を返すので、曲を閉じる時やアプリを終える時に落ちる (Windows の Melodyne 4 で確認)。
+#
+# また、ARA の修正を「別の修正の複製」から作れるようにする (Melodyne 4 は、これでしか修正を写せない)。
+#
 # 行の追加・置き換えだけなので何度実行しても同じ結果になる (CI の JUCE キャッシュにもそのまま使える)。
 # JUCE を更新して目印の行が無くなると configure で止まる。JUCE 側で直っていればこのファイルごと消す。
 function(_utawave_patch_line file anchor replacement)
@@ -50,5 +55,13 @@ function(utawave_patch_juce juce_dir)
     _utawave_patch_line("${juce_dir}/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp"
         "{ triggerAsyncUpdate(); }" "{ /* Utawave */ pingFailed(); }")
 
-    message(STATUS "JUCE: Direct2D と補助プロセスの修正を適用 (cmake/PatchJuce.cmake)")
+    set(a "return getARAFactory (module.getPluginFactory().get(), module.getName());")
+    _utawave_patch_line("${juce_dir}/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h" "${a}"
+        "/* Utawave */ auto f = getARAFactory (module.getPluginFactory().get(), module.getName()); if (f == nullptr) return f; auto* p = f.get(); return { p, [f, module] (const ARA::ARAFactory*) mutable { f.reset(); } };")
+
+    set(a "auto& getAudioSource() const { return source; }")
+    _utawave_patch_line("${juce_dir}/modules/juce_audio_processors_headless/format_types/juce_ARAHosting.h" "${a}"
+        "${a} /* Utawave */ AudioModification (ARA::Host::DocumentController& dc, Ptr cloned, AudioSource& s) : ManagedARAHandle (dc, cloned), source (s) {}")
+
+    message(STATUS "JUCE: Direct2D と補助プロセスと ARA の修正を適用 (cmake/PatchJuce.cmake)")
 endfunction()

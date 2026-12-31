@@ -8,6 +8,7 @@
 #if UTAWAVE_ARA_ENABLED && JUCE_PLUGINHOST_ARA
 #include "../Tracks/Track.h"
 #include "../Tracks/TrackManager.h"
+#include <optional>
 
 namespace
 {
@@ -76,6 +77,42 @@ bool AraDocument::hasSavedEdit(const std::string& pid) const
 }
 
 //==============================================================================
+// 曲全体の保存データを、一度に渡して戻す (編集の外で呼ぶ)。プラグインは名前の合うものをすべて戻すので、
+// 戻さないものは、その間だけ別の名前にしておく。
+// 戻す音声を使っているのに、ここで戻さない修正は、編集が消えて初めの状態になる (addModsOfHiddenTakes で全部そろえておく)
+void AraDocument::restoreAtOnce(juce::MemoryBlock& data, const std::set<Modification*>& wanted)
+{
+    std::set<AraAudioFile*> wantedSources;
+    for (auto* m : wanted) wantedSources.insert(m->source);
+
+    const auto hideOthers = [&](bool hide)
+    {
+        const std::string prefix = hide ? "-" : "";
+        const juce::ARAEditGuard g(controller());
+        for (auto& [path, s] : sources)
+            if (wantedSources.count(s.get()) == 0) s->source->update(sourceProperties(*s, prefix + s->pid));
+        for (auto& [key, m] : mods)
+            if (wanted.count(m.get()) == 0) m->mod->update(modProperties(*m, prefix + m->pid));
+    };
+    hideOthers(true);
+    const auto from = AraRef::to<ARA::ARAArchiveReaderHostRef>(&data);
+    if (controller().beginRestoringDocumentFromArchive(from)) controller().endRestoringDocumentFromArchive(from);
+    hideOthers(false);
+}
+
+// 載せた音声を使う、鳴らしていないテイクの修正も作っておく。後から 1 つだけ戻すと、同じ音声のほかの編集が消えるため
+void AraDocument::addModsOfHiddenTakes()
+{
+    const juce::ARAEditGuard g(controller());
+    forEachAraClip(tm, desc.createIdentifierString(), [&](Track& t, AudioClip& c)
+    {
+        const auto source = sources.find(c.getFile().getFullPathName());
+        if (source != sources.end() && t.getAraUid().isNotEmpty() && hasSavedEdit(modPid(t.getAraUid(), c.getFile())))
+            modificationFor(t.getAraUid(), *source->second);
+    });
+}
+
+//==============================================================================
 // 曲のクリップが使う編集だけを、ファイルの形にする (消したクリップの分は書かない = ファイルが膨らまない)。
 // プラグインに載っていない編集 (鳴らしていないテイク・音声が見つからないクリップ) は、読み込んだ保存データを
 // 預かり分として一緒に残す
@@ -111,7 +148,8 @@ bool AraDocument::store(juce::MemoryBlock& out)
     {
         const auto filter = storeFilter(true, sourceRefs, modRefs);
         juce::MemoryOutputStream data;
-        if (! controller().storeObjectsToArchive(AraRef::to<ARA::ARAArchiveWriterHostRef>(&data), &filter)) return false;
+        const auto to = AraRef::to<ARA::ARAArchiveWriterHostRef>(&data);
+        if (! (canStoreParts() ? controller().storeObjectsToArchive(to, &filter) : controller().storeDocumentToArchive(to))) return false;
         cores.push_back(AraArchiveFile::writeCore(desc.createIdentifierString(), archiveIdOfPlugin(), signatures, modIds, data.getMemoryBlock()));
     }
     for (auto& c : AraArchiveFile::coresToKeep(saved, missing)) cores.push_back(c);
@@ -119,20 +157,28 @@ bool AraDocument::store(juce::MemoryBlock& out)
     return true;
 }
 
+std::vector<AraDocument::Modification*> AraDocument::modsWaitingForEdits()
+{
+    std::vector<Modification*> waiting;
+    for (auto& [key, m] : mods)
+        if (handledMods.count(m->pid) == 0) waiting.push_back(m.get());
+    return waiting;
+}
+
 //==============================================================================
 // 保存データをプラグインへ戻す。対象は、まだ渡していない修正だけ (渡し終えた修正に古い内容を重ねない)。
 // 音声の中身が保存した時と違うものは戻さない (上書きされたファイルに、古い解析と編集を当てない)
 void AraDocument::restoreSavedEdits()
 {
-    std::vector<Modification*> waiting;
-    for (auto& [key, m] : mods)
-        if (handledMods.count(m->pid) == 0) waiting.push_back(m.get());
-    if (saved.empty() || waiting.empty()) return;
+    if (saved.empty() || modsWaitingForEdits().empty()) return;
+    if (! canStoreParts()) addModsOfHiddenTakes();
+    const auto waiting = modsWaitingForEdits();
 
     const bool first = ! untouchedFile.isEmpty();
     bool stale = false;
     {
-        const juce::ARAEditGuard g(controller());
+        std::optional<juce::ARAEditGuard> editing;
+        if (canStoreParts()) editing.emplace(controller());
         auto left = waiting;
         for (auto& entry : saved)
         {
@@ -142,6 +188,7 @@ void AraDocument::restoreSavedEdits()
             bool complete = true;
             Names sourceNames, modNames;
             std::set<AraAudioFile*> seen;
+            std::set<Modification*> modsHere;
             std::vector<Modification*> rest;
             for (auto* m : left)
             {
@@ -152,6 +199,7 @@ void AraDocument::restoreSavedEdits()
                 if (! inEntry || ! sameSound) { rest.push_back(m); continue; }
 
                 modNames.push_back(m->pid.c_str());
+                modsHere.insert(m);
                 if (handledSources.count(m->source->pid) == 0 && seen.insert(m->source).second)
                     sourceNames.push_back(m->source->pid.c_str());
             }
@@ -160,8 +208,11 @@ void AraDocument::restoreSavedEdits()
 
             const auto filter = restoreFilter(isMain, sourceNames, modNames, modNames);
             archiving->archiveId = entry.archiveId;
-            controller().restoreObjectsFromArchive(AraRef::to<ARA::ARAArchiveReaderHostRef>(&entry.data),
-                                                   isMain && complete ? nullptr : &filter);
+            if (canStoreParts())
+                controller().restoreObjectsFromArchive(AraRef::to<ARA::ARAArchiveReaderHostRef>(&entry.data),
+                                                       isMain && complete ? nullptr : &filter);
+            else if (! modsHere.empty())
+                restoreAtOnce(entry.data, modsHere);
             AraStats::get().archiveRestores++;
             left = std::move(rest);
         }
@@ -187,6 +238,7 @@ void AraDocument::restoreSavedEdits()
 // syncRegions の前 (編集の外) に取り出しておき、modificationFor が applyCopiedEdit で渡す
 void AraDocument::copyEditsFromOtherTracks(TrackState& ts, const ClipList& clips)
 {
+    if (! canStoreParts()) return;   // modificationFor が modToClone から複製する
     for (auto* c : clips)
     {
         const auto key = modKey(ts.uid, c->getFile());
@@ -219,5 +271,13 @@ void AraDocument::applyCopiedEdit(const juce::String& key, Modification& to)
     archiving->archiveId.clear();
     (ok ? AraStats::get().clonesRestored : AraStats::get().cloneFailures)++;
     copiedEdits.erase(it);
+}
+
+// 部分ごとの保存ができないプラグインで、別のトラックから移した / コピーしたクリップが引き継ぐ修正
+AraDocument::Modification* AraDocument::modToClone(const std::string& pid, const AraAudioFile& source)
+{
+    if (canStoreParts() || hasSavedEdit(pid)) return nullptr;
+    const auto from = std::find_if(mods.begin(), mods.end(), [&](const auto& m) { return m.second->source == &source; });
+    return from != mods.end() ? from->second.get() : nullptr;
 }
 #endif
