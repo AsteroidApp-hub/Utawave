@@ -1,4 +1,7 @@
-# JUCE 9.0.7 の Windows 描画 (Direct2D) の不具合をビルド前に直す。
+# JUCE 9.0.7 をビルド前に直す。Windows だけに当てるもの (utawave_patch_juce) と、どの OS にも当てるもの (utawave_patch_juce_ara) がある。
+#
+# ── Windows だけ ──
+# 描画 (Direct2D) の不具合。
 #
 # 画像用のグラフィックメモリを確保できない (メモリ不足 / グラフィックドライバの再起動) と、
 # JUCE は空のビットマップを持ったまま描画へ進み、null 参照で落ちる (クラッシュ報告 id176 / id178 他)。
@@ -9,7 +12,8 @@
 # JUCE の元の作りでは、検索のスレッドが接続を片付けている最中に画面のスレッドが同じ接続を触ることがある
 # (TSan で検出)。受け取る側 (PluginScannerProcess.cpp) はどのスレッドから呼ばれてもよい作りになっている。
 #
-# もう 1 つ、ARA (Melodyne) の入口が残っている間は、プラグインの DLL を片付けない。JUCE は最後のプラグインを消した時に
+# ── どの OS にも ── (Source/ARA が使うので、当てないとビルドできない)
+# ARA (Melodyne) の入口が残っている間は、プラグインの DLL を片付けない。JUCE は最後のプラグインを消した時に
 # DLL の後始末 (ExitDll) まで済ませ、その後で入口を返すので、曲を閉じる時やアプリを終える時に落ちる (Windows の Melodyne 4 で確認)。
 #
 # また、ARA の修正を「別の修正の複製」から作れるようにする (Melodyne 4 は、これでしか修正を写せない)。
@@ -55,6 +59,10 @@ function(utawave_patch_juce juce_dir)
     _utawave_patch_line("${juce_dir}/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp"
         "{ triggerAsyncUpdate(); }" "{ /* Utawave */ pingFailed(); }")
 
+    message(STATUS "JUCE: Direct2D と補助プロセスの修正を適用 (cmake/PatchJuce.cmake)")
+endfunction()
+
+function(utawave_patch_juce_ara juce_dir)
     set(a "return getARAFactory (module.getPluginFactory().get(), module.getName());")
     _utawave_patch_line("${juce_dir}/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h" "${a}"
         "/* Utawave */ auto f = getARAFactory (module.getPluginFactory().get(), module.getName()); if (f == nullptr) return f; auto* p = f.get(); return { p, [f, module] (const ARA::ARAFactory*) mutable { f.reset(); } };")
@@ -63,5 +71,5 @@ function(utawave_patch_juce juce_dir)
     _utawave_patch_line("${juce_dir}/modules/juce_audio_processors_headless/format_types/juce_ARAHosting.h" "${a}"
         "${a} /* Utawave */ AudioModification (ARA::Host::DocumentController& dc, Ptr cloned, AudioSource& s) : ManagedARAHandle (dc, cloned), source (s) {}")
 
-    message(STATUS "JUCE: Direct2D と補助プロセスと ARA の修正を適用 (cmake/PatchJuce.cmake)")
+    message(STATUS "JUCE: ARA の修正を適用 (cmake/PatchJuce.cmake)")
 endfunction()
