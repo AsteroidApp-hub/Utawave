@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Microsoft Store (MSIX) 用の定義。{{...}} は build-msix.ps1 が置き換える。
-     各項目の理由と Store へ出す手順は Docs/MICROSOFT_STORE_SETUP.md -->
+<!-- Microsoft Store (MSIX) 用の定義。{{...}} は build-msix.ps1 が置き換える。 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"

@@ -54,7 +54,7 @@ endif()
 #   - 同梱ヘルプを一時フォルダへ写してから開く (パッケージの中のファイルはブラウザから読めないことがある)
 #   - VC++ ランタイムを exe に組み込む。パッケージに DLL を同梱すると、読み込んだ VST もその DLL を
 #     使うことになり、より新しいランタイムを必要とする VST が落ちるため
-# 詳細は Docs/MICROSOFT_STORE_SETUP.md。JUCE / LAME を含む全ターゲットに効かせるためここに置く。
+# JUCE / LAME を含む全ターゲットに効かせるためここに置く。
 option(UTAWAVE_MS_STORE "Build for the Microsoft Store (MSIX)" OFF)
 if(UTAWAVE_MS_STORE)
     if(NOT MSVC)

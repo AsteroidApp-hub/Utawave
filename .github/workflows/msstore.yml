@@ -2,7 +2,7 @@ name: Store Package (Windows MSIX)
 
 # Microsoft Store へ出す MSIX を作り、実際にインストールして起動まで確かめる。
 # バージョンは CMakeLists.txt の project(Utawave VERSION ...) から取る。
-# 出し方と、リポジトリ変数 MSSTORE_* の設定は Docs/MICROSOFT_STORE_SETUP.md。
+# リポジトリ変数 MSSTORE_* (Partner Center の「製品 ID」の値) が要る。
 on:
   workflow_dispatch:
 
