@@ -16,6 +16,7 @@
 
 #include <JuceHeader.h>
 #include "../Source/Localisation.h"
+#include "../Source/Audio/builtin/BuiltInFactory.h"
 #include <cctype>
 #include <string>
 
@@ -34,6 +35,7 @@ public:
         testCjkTables();
         testDisplayName();
         testEverySourceStringTranslated();
+        testEffectNamesTranslated();
         testNoRawJapaneseUiText();
 
         // グローバル mappings を既定 (Japanese) に戻して後続テストへ影響させない
@@ -138,6 +140,39 @@ public:
         }
         Localisation::install(L::Japanese);
        #endif
+    }
+
+    // 内蔵エフェクトのつまみとプリセットの名前は、tr(u8"...") と直接書かずに変数で渡すので、上の検査にかからない
+    void testEffectNamesTranslated()
+    {
+        beginTest("every knob and preset name of the built-in effects has a translation in every language");
+        juce::StringArray names;
+        int effects = 0;
+        for (;; ++effects)
+        {
+            const auto made = BuiltInFactory::createFromMenuId(BuiltInFactory::kMenuIdBase + 1 + effects);
+            const auto* fx = dynamic_cast<BuiltInEffect*>(made.get());
+            if (fx == nullptr) break;
+            for (int i = 0; i < fx->getParamCount(); ++i) names.addIfNotAlreadyThere(juce::String::fromUTF8(fx->getParamInfo(i).label));
+            for (const auto& p : fx->getPresets())        names.addIfNotAlreadyThere(juce::String::fromUTF8(p.name));
+        }
+        expect(effects >= 8 && names.size() > 40, "found the effects");
+        using L = Localisation::Language;
+        for (auto lang : { L::English, L::SimplifiedChinese, L::TraditionalChinese, L::Korean })
+        {
+            Localisation::install(lang);
+            const auto* mappings = juce::LocalisedStrings::getCurrentMappings();
+            const auto tableKeys = mappings != nullptr ? mappings->getMappings().getAllKeys() : juce::StringArray();
+            int missing = 0;
+            for (const auto& n : names)
+                if (n.containsNonWhitespaceChars() && ! n.containsOnly(juce::String(" 0123456789./:%ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")) && ! tableKeys.contains(n))
+                {
+                    ++missing;
+                    logMessage("  untranslated: " + n);
+                }
+            expectEquals(missing, 0, "untranslated effect names in language " + juce::String((int) lang));
+        }
+        Localisation::install(L::Japanese);
     }
 
     // juce::String::fromUTF8(u8"<日本語>") で文言を直接表示すると、翻訳表に訳があっても訳されない
