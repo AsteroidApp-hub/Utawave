@@ -5,184 +5,136 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Utawave 사용 설명서</title>
 <style>
-  :root{
-    --accent:#e06422;
-    --accent-ink:#b8480f;
-    --ink:#1b1e23;
-    --ink-2:#3c434c;
-    --ink-3:#697078;
-    --line:#d6dadf;
-    --line-soft:#e7eaee;
-    --bg:#ffffff;
-    --bg-soft:#f6f7f9;
-    --kbd-bg:#23272e;
-    --sidebar-bg:#fbfbfc;
-  }
-  *{box-sizing:border-box;}
-  html{scroll-behavior:smooth;}
-  body{
-    margin:0;
-    font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",
-                "Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;
-    color:var(--ink);
-    background:var(--bg);
-    line-height:1.85;
-    font-size:15.5px;
-    -webkit-font-smoothing:antialiased;
-    text-rendering:optimizeLegibility;
-  }
-
-  /* ── ヘッダ ───────────────────────────── */
-  header.masthead{
-    background:#15171c;
-    color:#fff;
-    border-bottom:2px solid var(--accent);
-  }
-  header.masthead .wrap{
-    max-width:1080px;margin:0 auto;padding:30px 32px 26px;
-  }
-  .eyebrow{
-    font-size:11.5px;letter-spacing:.22em;text-transform:uppercase;
-    color:var(--accent);font-weight:700;margin:0 0 8px;
-  }
-  header.masthead h1{
-    margin:0;font-size:26px;font-weight:700;letter-spacing:.01em;color:#fff;
-  }
-  header.masthead p{margin:9px 0 0;color:#9aa1aa;font-size:14px;max-width:620px;}
-
-  /* ── レイアウト（サイドバー + 本文）──────── */
-  .page{
-    max-width:1080px;margin:0 auto;padding:0 32px;
-    display:grid;grid-template-columns:236px 1fr;gap:48px;
-    align-items:start;
-  }
-  aside.toc{
-    position:sticky;top:0;align-self:start;
-    max-height:100vh;overflow:auto;
-    padding:30px 0 40px;
-  }
-  aside.toc h2{
-    font-size:11px;letter-spacing:.18em;text-transform:uppercase;
-    color:var(--ink-3);margin:0 0 12px;font-weight:700;
-  }
-  aside.toc ol{list-style:none;margin:0;padding:0;counter-reset:s;}
-  aside.toc li{margin:0;}
-  aside.toc a{
-    counter-increment:s;
-    display:block;padding:5px 12px 5px 0;
-    color:var(--ink-2);text-decoration:none;font-size:13.5px;
-    border-left:2px solid transparent;padding-left:14px;
-    transition:color .12s,border-color .12s;
-  }
-  aside.toc a::before{
-    content:counter(s,decimal-leading-zero);
-    color:var(--ink-3);font-variant-numeric:tabular-nums;
-    font-size:11.5px;margin-right:9px;
-  }
-  aside.toc a:hover{color:var(--accent-ink);border-left-color:var(--accent);}
-
-  main{padding:30px 0 80px;min-width:0;}
-
-  /* ── セクション ──────────────────────── */
-  section{margin:0 0 44px;scroll-margin-top:16px;}
-  section h2{
-    font-size:19px;font-weight:700;letter-spacing:.005em;
-    margin:0 0 14px;padding-bottom:11px;
-    border-bottom:1px solid var(--line);
-    display:flex;align-items:baseline;gap:11px;
-  }
-  section h2 .num{
-    color:var(--accent);font-weight:700;font-size:13px;
-    font-variant-numeric:tabular-nums;letter-spacing:.04em;
-    flex:0 0 auto;padding-top:1px;
-  }
-  section h3{
-    font-size:15px;font-weight:700;margin:22px 0 6px;color:var(--ink);
-    padding-left:11px;border-left:3px solid var(--accent);
-  }
-  p{margin:9px 0;}
-  .lead{font-size:15.5px;color:var(--ink-2);}
-  ul,ol{margin:9px 0;padding-left:22px;}
-  li{margin:5px 0;}
-  a{color:var(--accent-ink);}
-  b{font-weight:700;}
-  code{
-    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-    background:var(--bg-soft);border:1px solid var(--line-soft);
-    border-radius:4px;padding:.5px 5px;font-size:13px;color:var(--ink-2);
-  }
-
-  kbd{
-    display:inline-block;background:var(--kbd-bg);color:#f2f3f5;
-    border-radius:5px;padding:1.5px 7px;font-size:12.5px;font-weight:600;
-    font-family:inherit;margin:0 1px;
-    border:1px solid #000;box-shadow:inset 0 -1px 0 rgba(0,0,0,.35);
-    white-space:nowrap;line-height:1.5;
-  }
-
-  /* ── 注記 ───────────────────────────── */
-  .tip,.note,.warn{
-    background:var(--bg-soft);
-    border:1px solid var(--line-soft);border-left-width:3px;
-    border-radius:6px;padding:11px 15px;margin:14px 0;font-size:14.5px;
-    color:var(--ink-2);
-  }
-  .tip{border-left-color:var(--accent);}
-  .note{border-left-color:#3f6fb0;}
-  .warn{border-left-color:#c0392b;}
-  .tip b,.note b,.warn b{color:var(--ink);}
-
-  /* ── 表 ─────────────────────────────── */
-  table{border-collapse:collapse;width:100%;margin:13px 0;font-size:14px;}
-  th,td{border:1px solid var(--line-soft);padding:8px 13px;text-align:left;vertical-align:top;}
-  th{background:var(--bg-soft);font-weight:700;width:44%;color:var(--ink);}
-  tr:nth-child(even) td{background:#fcfcfd;}
-  td kbd{margin-right:2px;}
-
-  /* ── 手順（番号つき）────────────────── */
-  ol.step{counter-reset:step;list-style:none;padding-left:0;margin:12px 0;}
-  ol.step>li{position:relative;padding-left:40px;margin:11px 0;}
-  ol.step>li::before{
-    counter-increment:step;content:counter(step,decimal-leading-zero);
-    position:absolute;left:0;top:1px;
-    width:26px;height:26px;line-height:23px;text-align:center;
-    border:1.5px solid var(--accent);color:var(--accent-ink);background:#fff;
-    border-radius:50%;font-size:11.5px;font-weight:700;
-    font-variant-numeric:tabular-nums;
-  }
-
-  footer{
-    border-top:1px solid var(--line-soft);
-    max-width:1080px;margin:0 auto;padding:22px 32px 56px;
-    color:var(--ink-3);font-size:12.5px;
-  }
-
-  /* ── 狭い画面 ───────────────────────── */
-  @media (max-width:840px){
-    .page{grid-template-columns:1fr;gap:0;}
-    aside.toc{
-      position:static;max-height:none;
-      border-bottom:1px solid var(--line-soft);
-      padding:22px 0 18px;margin-bottom:8px;
-    }
-    aside.toc ol{columns:2;column-gap:24px;}
-    main{padding-top:18px;}
-  }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.9 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; color: #465563; background: white; -webkit-font-smoothing: antialiased; }
+a { color: #155e95; text-underline-offset: 4px; }
+.masthead { position: sticky; top: 0; z-index: 3; background: white; border-bottom: 1px solid #dbe1e7; }
+.wrap, footer { margin: auto; max-width: 1180px; padding-inline: 42px; }
+.wrap h1 { display: flex; align-items: center; gap: 24px; margin: 0; height: 64px; font-size: 15px; font-weight: 500; }
+.wrap b { color: #151f29; font: bold 25px Arial; letter-spacing: -1px; }
+main { min-width: 0; }
+.num { display: none; }
+h3 { font-size: 18px; margin: 28px 0 10px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.4em; }
+li { margin: 9px 0; }
+.step { padding-left: 28px; }
+.step li { padding-left: 8px; margin: 15px 0; }
+.tip, .warn, .note { border-top: 1px solid #dbe1e7; padding-top: 17px; margin-top: 22px; font-size: 14px; }
+.tip > b:first-child, .warn > b:first-child, .note > b:first-child { display: block; margin-bottom: 5px; }
+table { font-size: 14px; width: 100%; border-collapse: collapse; margin: 14px 0; }
+th, td { text-align: left; border-bottom: 1px solid #dbe1e7; vertical-align: top; }
+footer { border-top: 1px solid #dbe1e7; padding-block: 32px; font-size: 13px; }
+@media (max-width: 880px) {
+  .wrap, footer { padding-inline: 5%; }
+  .wrap h1 { font-size: 13px; gap: 12px; }
+  .wrap b { font-size: 21px; }
+}
+@media print { .masthead { position: static; } }
+/* 使い方と同梱マニュアルの目次 */
+.guide-layout {
+  --text: #151f29;
+  --muted: #465563;
+  --border: #dbe1e7;
+  --accent-2: #155e95;
+  --bg: #fff;
+  color: var(--muted);
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 6%;
+  align-items: start;
+  margin: auto;
+  max-width: 1180px;
+  padding: 38px 42px 80px;
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.guide-layout .page { padding: 0; min-width: 0; margin: 0; }
+.guide-layout :is(h1,h2,h3,b,strong,kbd,code,th) { color: var(--text); }
+.guide-layout :is(h1,h2) { font-size: 29px; line-height: 1.4; margin: 0 0 24px; letter-spacing: -.02em; }
+.guide-layout .page h2, .guide-layout section + section { margin-top: 56px; }
+.guide-layout [id] { scroll-margin-top: 96px; }
+.guide-layout .toc {
+  position: sticky;
+  top: 92px;
+  max-height: calc(100vh - 106px);
+  overflow: auto;
+  background: white;
+  z-index: 2;
+}
+.toc h2 { font-size: 14px; margin: 0 0 13px; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: chapter; }
+.toc li { margin: 0; counter-increment: chapter; }
+.toc a {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 7px 6px 7px 0;
+}
+.toc a::before {
+  content: counter(chapter, decimal-leading-zero);
+  flex: none;
+  color: #637385;
+  font: 12px Menlo, monospace;
+}
+.toc a:hover, .toc a[aria-current], .toc a[aria-current]::before { color: var(--accent-2); font-weight: 700; }
+.toc button { display: none; }
+.guide-layout :is(kbd,code) {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: .95em;
+  white-space: normal;
+}
+.guide-layout .table-wrap { border: 0; border-radius: 0; }
+.guide-layout th { white-space: normal; }
+.guide-layout td, .guide-layout th { padding: 10px; }
+.guide-layout .page figure img { border-radius: 3px; }
+.guide-layout .btn-primary { background: #155e95; color: white; }
+.guide-layout .btn-ghost { border-color: var(--border); color: var(--text); }
+.guide-layout .btn:hover { text-decoration: underline; }
+.guide-layout li::marker { color: #637385; }
+.guide-site { background: white; overflow-x: clip; }
+.guide-site .site-footer { margin-top: 0; }
+@media (max-width: 880px) {
+  .guide-layout { display: block; padding: 0 5% 60px; }
+  .guide-layout [id] { scroll-margin-top: 132px; }
+  .guide-layout :is(h1,h2) { font-size: 23px; }
+  .guide-layout .toc { position: static; max-height: none; padding: 12px 0; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
+  .toc h2 { font-size: 14px; margin: 0; }
+  .guide-layout .toc.ready { position: sticky; top: 65px; max-height: calc(100dvh - 70px); }
+  .toc.ready h2, .toc button[aria-expanded="false"] + ol { display: none; }
+  .toc.ready button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; font-size: 14px; font-family: inherit; font-weight: 600; line-height: 1.9; background: none; color: var(--text); border: 0; cursor: pointer; }
+  .toc button::after { content: "▾"; }
+  .toc button[aria-expanded="true"]::after { content: "▴"; }
+  .toc a { padding-block: 10px; }
+  .guide-layout td, .guide-layout th { padding: 8px 4px; font-size: 13px; }
+}
+@media print {
+  .guide-layout { display: block; padding: 0; }
+  .guide-layout .toc { display: none; }
+}
 </style>
 </head>
 <body>
 <header class="masthead">
   <div class="wrap">
-    <p class="eyebrow">User Guide</p>
-    <h1>Utawave 사용 설명서</h1>
-    <p>커버 보컬을 위한 녹음 특화 DAW. 녹음부터 내보내기까지의 기본 조작을 처음 사용하는 분을 위해 정리했습니다.</p>
+    <h1><b>Utawave</b> 사용 설명서</h1>
   </div>
 </header>
 
-<div class="page">
+<div class="guide-layout">
   <aside class="toc">
-    <h2>Contents</h2>
-    <ol>
+    <h2>목차</h2>
+    <button type="button" aria-controls="chapters" aria-expanded="false">목차</button>
+    <ol id="chapters">
       <li><a href="#intro">시작하기·화면 보는 법</a></li>
       <li><a href="#project">프로젝트의 기본</a></li>
       <li><a href="#import">반주 음원 가져오기</a></li>
@@ -206,6 +158,7 @@
   <main>
   <section id="intro">
     <h2><span class="num">01</span>시작하기·화면 보는 법</h2>
+    <p>커버 보컬을 위한 녹음 특화 DAW. 녹음부터 내보내기까지의 기본 조작을 처음 사용하는 분을 위해 정리했습니다.</p>
     <p class="lead">Utawave는 커버 영상·노래 투고를 위한 「녹음」에 특화된 DAW입니다. 어려운 설정은 최대한 줄이고, <b>반주 음원을 넣고, 녹음하고, 내보내는</b> 흐름을 가장 빠르게 진행할 수 있도록 설계했습니다.</p>
     <h3>화면 구성</h3>
     <ul>
@@ -214,7 +167,7 @@
       <li><b>중앙(타임라인)</b>：녹음한 목소리나 가져온 음원이 「파형」으로 가로로 나열됩니다. 여기서 자르거나 옮길 수 있습니다.</li>
       <li><b>오른쪽(MASTER 패널)</b>：곡 전체의 최종 음량과 미터. 접을 수 있습니다.</li>
     </ul>
-    <div class="tip"><b>팁：</b>대부분의 조작은 버튼과 키보드 양쪽에서 할 수 있습니다. 먼저 버튼으로 익숙해지고, 익숙해지면 <a href="#shortcuts">단축키</a>를 사용하면 작업이 빨라집니다.</div>
+    <div class="tip"><b>팁</b>대부분의 조작은 버튼과 키보드 양쪽에서 할 수 있습니다. 먼저 버튼으로 익숙해지고, 익숙해지면 <a href="#shortcuts">단축키</a>를 사용하면 작업이 빨라집니다.</div>
   </section>
 
   <section id="project">
@@ -228,7 +181,7 @@
     </ul>
     <h3>자동 저장과 백업</h3>
     <p>일정 시간마다 자동으로 저장되고, 추가로 날짜·시간이 붙은 <b>세대별 백업</b>이 남습니다. 만약 앱이 종료되더라도, 다음에 같은 프로젝트를 열었을 때 <b>복구할지</b> 물어봅니다.</p>
-    <div class="note"><b>음원 파일은 프로젝트 안에 들어갑니다：</b>가져온 음원이나 녹음은 프로젝트 폴더 내의 <code>Audio</code> 폴더에 복사됩니다. 프로젝트를 다른 사람에게 전달할 때는 <b>폴더째로</b> 전달하세요.</div>
+    <div class="note"><b>음원 파일은 프로젝트 안에 들어갑니다</b>가져온 음원이나 녹음은 프로젝트 폴더 내의 <code>Audio</code> 폴더에 복사됩니다. 프로젝트를 다른 사람에게 전달할 때는 <b>폴더째로</b> 전달하세요.</div>
     <h3>사용하지 않는 오디오 파일 정리하기</h3>
     <p>키 변경, ARA 렌더, 다시 녹음 등을 반복하면 어떤 클립도 사용하지 않는 오디오 파일이 <code>Audio</code> 폴더에 쌓입니다. 「파일」→「사용하지 않는 오디오 파일 정리...」로 한 번에 정리할 수 있습니다.</p>
     <ul>
@@ -236,7 +189,7 @@
       <li>클립이 사용하는 파일(테이크 목록의 테이크 포함), 키를 바꾼 파일의 원본 음성, 타임 스트레치의 원본 음성은 대상이 아닙니다.</li>
       <li>정리하면 「실행 취소」(<kbd>Ctrl+Z</kbd> (Mac은 <kbd>⌘Z</kbd>)) 기록이 지워집니다. 삭제한 클립을 실행 취소로 되돌리려면 정리하기 전에 해 주세요.</li>
     </ul>
-    <div class="note"><b>오래된 백업에서 복구할 때:</b> 정리한 파일을 사용하는 클립이 있으면 「음성 파일을 찾을 수 없습니다」라고 표시됩니다. 휴지통에서 프로젝트의 <code>Audio</code> 폴더로 파일을 되돌려 주세요.</div>
+    <div class="note"><b>오래된 백업에서 복구할 때</b> 정리한 파일을 사용하는 클립이 있으면 「음성 파일을 찾을 수 없습니다」라고 표시됩니다. 휴지통에서 프로젝트의 <code>Audio</code> 폴더로 파일을 되돌려 주세요.</div>
   </section>
 
   <section id="import">
@@ -247,7 +200,7 @@
       <li>가져온 음원은 자동으로 <b>곡의 맨 앞(0초)</b>에 배치됩니다. 선택한 트랙의 맨 앞이 비어 있으면 그 트랙에, 차 있거나 여러 파일을 가져오면 파일마다 <b>새 트랙</b>에 놓입니다.</li>
     </ol>
     <p><b>지원 형식：</b>WAV / AIFF / MP3 / FLAC / Ogg / Opus 등 일반적인 형식을 지원합니다(macOS에서는 m4a / aac 등도 가능. 지원 형식은 OS에 따라 일부 다릅니다). 샘플레이트가 다른 파일은 <b>자동으로 변환</b>하여 불러옵니다.</p>
-    <div class="tip"><b>음량도 자동으로 맞춥니다：</b>가져올 때 새로 만든 트랙의 음량(라우드니스)을 적정한 크기로 자동 조정합니다(설정에서 끌 수 있습니다). 기존 트랙에 가져올 때는 그 트랙의 음량을 바꾸지 않습니다.</div>
+    <div class="tip"><b>음량도 자동으로 맞춥니다</b>가져올 때 새로 만든 트랙의 음량(라우드니스)을 적정한 크기로 자동 조정합니다(설정에서 끌 수 있습니다). 기존 트랙에 가져올 때는 그 트랙의 음량을 바꾸지 않습니다.</div>
   </section>
 
   <section id="prepare">
@@ -258,8 +211,8 @@
       <li><b>녹음 암</b>：녹음하려는 트랙의 <kbd>R</kbd> 버튼을 켭니다. 이렇게 하면 「이 트랙에 녹음한다」는 상태가 됩니다.</li>
       <li><b>목소리 확인</b>：<kbd>I</kbd>(입력 모니터)를 켜면 자신의 목소리가 돌아오고 미터도 움직입니다. 소리를 내서 미터가 흔들리는지 확인해 봅시다.</li>
     </ol>
-    <div class="note"><b>여러 트랙 동시 녹음：</b><kbd>R</kbd>을 여러 트랙에서 켜고 각각 다른 입력을 선택하면 동시에 여러 트랙에 녹음할 수 있습니다.</div>
-    <div class="warn"><b>소리가 나지 않거나 입력이 나오지 않을 때는：</b>툴바 오른쪽 위의 <kbd>AUDIO</kbd> 버튼을 눌러, 오디오 설정에서 사용할 오디오 기기(오디오 인터페이스)가 선택되어 있는지 확인하세요.</div>
+    <div class="note"><b>여러 트랙 동시 녹음</b><kbd>R</kbd>을 여러 트랙에서 켜고 각각 다른 입력을 선택하면 동시에 여러 트랙에 녹음할 수 있습니다.</div>
+    <div class="warn"><b>소리가 나지 않거나 입력이 나오지 않을 때는</b>툴바 오른쪽 위의 <kbd>AUDIO</kbd> 버튼을 눌러, 오디오 설정에서 사용할 오디오 기기(오디오 인터페이스)가 선택되어 있는지 확인하세요.</div>
   </section>
 
   <section id="tempo">
@@ -287,8 +240,8 @@
       <li><b>마디 1</b>을 지정하면 곡 전체의 박자를 변경할 수 있습니다.</li>
       <li>삽입한 박자 변경 마커는 드래그로 다른 마디로 이동, 우클릭 →「이 박자 변경 삭제」로 삭제할 수 있습니다.</li>
     </ul>
-    <div class="note"><b>MIDI 파일의 템포·박자를 사용하려면：</b>MIDI를 불러올 때 「템포·박자도 가져오기」에 체크하면 파일에 기록된 템포·박자(중간 변화 포함)가 프로젝트에 반영됩니다.</div>
-    <div class="note"><b>주의：</b>템포나 박자를 바꾸면 마디 눈금(그리드)과 메트로놈은 새 설정이 되지만, <b>이미 놓여 있는 음표나 파형의 위치·길이는 변하지 않습니다</b>. 입력이나 녹음을 시작하기 전에 정해 두는 것을 권장합니다.</div>
+    <div class="note"><b>MIDI 파일의 템포·박자를 사용하려면</b>MIDI를 불러올 때 「템포·박자도 가져오기」에 체크하면 파일에 기록된 템포·박자(중간 변화 포함)가 프로젝트에 반영됩니다.</div>
+    <div class="note"><b>주의</b>템포나 박자를 바꾸면 마디 눈금(그리드)과 메트로놈은 새 설정이 되지만, <b>이미 놓여 있는 음표나 파형의 위치·길이는 변하지 않습니다</b>. 입력이나 녹음을 시작하기 전에 정해 두는 것을 권장합니다.</div>
   </section>
 
   <section id="metronome">
@@ -350,7 +303,7 @@
       <li><b>파형별 음량</b>：파형의 페이더로 올리고 내립니다. 파형 안에서 부분적으로 음량을 바꾸고 싶을 때는 음량 라인에 점을 찍어(브레이크포인트) 세밀하게 조정할 수 있습니다.</li>
       <li><b>무음 잘라내기</b>：우클릭 →「무음 잘라내기」로 숨 쉬는 부분 등의 조용한 부분을 자동으로 제거할 수 있습니다.</li>
     </ul>
-    <div class="tip"><b>표시 확대·축소：</b><kbd>Ctrl</kbd>＋마우스 휠로 가로 방향으로 줌, <kbd>Shift+F</kbd>로 곡 전체가 화면에 들어맞습니다.</div>
+    <div class="tip"><b>표시 확대·축소</b><kbd>Ctrl</kbd>＋마우스 휠로 가로 방향으로 줌, <kbd>Shift+F</kbd>로 곡 전체가 화면에 들어맞습니다.</div>
   </section>
 
   <section id="pitch">
@@ -371,7 +324,7 @@
       <li>추가한 플러그인의 칩을 클릭하면 설정 화면이 열립니다.</li>
       <li><kbd>Ctrl</kbd>＋클릭으로 일시적으로 끄기(바이패스). 드래그로 순서 변경이나 다른 트랙으로 이동(<kbd>Alt</kbd>＋드래그로 복사).</li>
     </ul>
-    <div class="note"><b>플러그인이 나오지 않을 때는：</b>「파일」→「플러그인 관리...」를 열고 스캔을 실행하세요. 설치된 플러그인이 목록에 표시됩니다.</div>
+    <div class="note"><b>플러그인이 나오지 않을 때는</b>「파일」→「플러그인 관리...」를 열고 스캔을 실행하세요. 설치된 플러그인이 목록에 표시됩니다.</div>
     <h3>클립에 ARA 플러그인 사용하기 (피치 보정 등)</h3>
     <p>ARA를 지원하는 플러그인(노래의 음정과 타이밍을 고치는 피치 보정 플러그인 등)은 INS 슬롯이 아니라 <b>오디오 클립마다</b> 사용합니다. 플러그인이 오디오를 직접 읽어 들이므로, 가져오기를 위해 처음부터 재생할 필요가 없습니다.</p>
     <ol>
@@ -395,7 +348,7 @@
       <li>ARA를 사용하는 동안에는 클립의 게인·페이드·키 변경이 적용되지 않습니다. 값은 남아 있으며, 렌더나 해제를 하면 다시 적용됩니다.</li>
       <li>내보내기에는 수정한 소리가 사용됩니다. 플러그인의 분석이 끝나지 않았으면 안내가 표시되니, 잠시 기다린 후 내보내세요.</li>
     </ul>
-    <div class="note"><b>「ARA」 메뉴에 플러그인이 나오지 않을 때:</b> 「파일」 → 「플러그인 관리...」에서 「전체 다시 스캔」을 실행하세요.</div>
+    <div class="note"><b>「ARA」 메뉴에 플러그인이 나오지 않을 때</b> 「파일」 → 「플러그인 관리...」에서 「전체 다시 스캔」을 실행하세요.</div>
     <h3>리버브(잔향) 더하기</h3>
     <p>각 트랙의 <kbd>Rev</kbd> 슬라이더로 그 트랙에 잔향(리버브)을 더할 수 있습니다. 녹음 중의 「모니터링」에만 적용할 수도 있으며, 그 경우에도 <b>녹음 파일에는 기록되지 않습니다</b>.</p>
   </section>
@@ -411,7 +364,7 @@
       <li>배치를 「<b>맨 앞에 배치</b>」 또는 「<b>현재 재생 위치에 배치</b>」 중에서 선택합니다. 필요에 따라 「템포·박자도 가져오기」, 「마커도 가져오기」에 체크합니다.</li>
       <li>「<b>불러오기</b>」를 누르면 선택한 트랙이 MIDI 트랙으로 추가됩니다.</li>
     </ol>
-    <div class="note"><b>소리를 내려면：</b>불러온 MIDI 트랙은 내장 음색으로 재생됩니다. 원하는 음원 플러그인을 끼우면 그 음색으로 울릴 수 있습니다(<a href="#fx">이펙트(FX)</a>와 같은 방식으로 추가합니다).</div>
+    <div class="note"><b>소리를 내려면</b>불러온 MIDI 트랙은 내장 음색으로 재생됩니다. 원하는 음원 플러그인을 끼우면 그 음색으로 울릴 수 있습니다(<a href="#fx">이펙트(FX)</a>와 같은 방식으로 추가합니다).</div>
 
     <h3>손으로 입력하기(화음·가이드 만들기)</h3>
     <p>MIDI는 <b>마우스만으로 처음부터 만들 수 있습니다</b>. MIDI 키보드 등 외부 기기는 없어도 괜찮습니다.</p>
@@ -434,9 +387,9 @@
       <li>음표는 드래그로 이동, 좌우 끝 드래그로 길이 변경, <kbd>Delete</kbd>로 삭제. <kbd>↑</kbd> / <kbd>↓</kbd>로 반음, <kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd>로 옥타브 이동합니다.</li>
       <li>왼쪽 끝의 건반을 클릭하면 그 높이의 음을 미리 들어볼 수 있습니다.</li>
     </ul>
-    <div class="note"><b>MIDI 키보드가 있다면：</b>환경설정의 「MIDI 입력」에서 키보드를 연결하면 건반을 눌러 바로 소리를 확인하거나, 실시간 녹음·스텝 입력으로 입력할 수도 있습니다(없어도 위의 순서로 모두 입력할 수 있습니다).</div>
+    <div class="note"><b>MIDI 키보드가 있다면</b>환경설정의 「MIDI 입력」에서 키보드를 연결하면 건반을 눌러 바로 소리를 확인하거나, 실시간 녹음·스텝 입력으로 입력할 수도 있습니다(없어도 위의 순서로 모두 입력할 수 있습니다).</div>
 
-    <div class="note"><b>템포·박자를 바꾸려면：</b>템포(BPM)와 박자의 변경 방법은 「<a href="#tempo">템포(BPM)와 박자</a>」 장에 정리되어 있습니다(MIDI를 불러올 때 「템포·박자도 가져오기」로 파일의 템포를 반영할 수도 있습니다).</div>
+    <div class="note"><b>템포·박자를 바꾸려면</b>템포(BPM)와 박자의 변경 방법은 「<a href="#tempo">템포(BPM)와 박자</a>」 장에 정리되어 있습니다(MIDI를 불러올 때 「템포·박자도 가져오기」로 파일의 템포를 반영할 수도 있습니다).</div>
   </section>
 
   <section id="export">
@@ -447,7 +400,7 @@
       <li>형식(<b>WAV</b> / <b>AIFF</b> / <b>MP3</b>)과 범위(「프로젝트 전체」「룰러 범위」「마디 범위」)를 선택합니다. 「룰러 범위」는 룰러(마디 번호 막대)를 가로로 드래그해 지정한 범위입니다.</li>
       <li>믹스 전체를 한 파일로 할지, 트랙별(스템)로 나눌지를 선택해 내보냅니다.</li>
     </ol>
-    <div class="tip"><b>음 깨짐 방지：</b>내보낼 때 소리가 너무 크면 자동으로 조금 낮춰 깨짐을 방지합니다(설정에서 끌 수 있습니다).</div>
+    <div class="tip"><b>음 깨짐 방지</b>내보낼 때 소리가 너무 크면 자동으로 조금 낮춰 깨짐을 방지합니다(설정에서 끌 수 있습니다).</div>
   </section>
 
   <section id="streaming">
@@ -457,14 +410,14 @@
     <p>방송 소프트웨어의 "애플리케이션 오디오 캡처"에서 Utawave를 선택하기만 하면 소리를 잡을 수 있습니다. 별도의 설정은 필요 없습니다.</p>
     <h3>ASIO를 사용하는 경우(방송 미러 출력)</h3>
     <p>ASIO는 소리가 OS를 거치지 않는 구조라서 방송 소프트웨어가 그대로는 캡처할 수 없습니다. <b>방송 미러 출력</b>을 사용하면 지금 들리는 소리를 다른 출력 장치로도 동시에 보내, 방송 소프트웨어가 잡을 수 있게 됩니다.</p>
-    <div class="tip"><b>그 전에:</b> 사용 중인 오디오 인터페이스에 "루프백" 기능이 있으면 그것으로 방송 소프트웨어에 소리를 보낼 수 있으므로 방송 미러 출력은 필요 없습니다(미러 출력은 루프백이 없는 기기를 위한 기능입니다).</div>
+    <div class="tip"><b>그 전에</b> 사용 중인 오디오 인터페이스에 "루프백" 기능이 있으면 그것으로 방송 소프트웨어에 소리를 보낼 수 있으므로 방송 미러 출력은 필요 없습니다(미러 출력은 루프백이 없는 기기를 위한 기능입니다).</div>
     <ol class="step">
       <li>도구 모음 오른쪽 위의 <kbd>SETTING</kbd>(환경설정) → "방송" → <b>"방송 미러 출력 사용"</b>을 켭니다.</li>
       <li>미러 출력 장치는 <b>평소에 듣지 않는 장치</b>(PC 내장 스피커 단자, HDMI 모니터 등)를 선택하세요. 메인과 같은 장치를 고르면 소리가 이중으로 들리므로 피하세요. 미러 소리는 방송 소프트웨어가 잡기 위한 것으로, 실제로 들릴 필요는 없습니다.</li>
       <li>방송 소프트웨어에서 "애플리케이션 오디오 캡처" 소스를 추가하고 Utawave를 선택합니다.</li>
     </ol>
-    <div class="tip"><b>미러 장치에서 소리가 날 때:</b> Windows의 "설정 → 시스템 → 소리 → 출력"에서 미러 장치를 열고 음량을 낮추세요. 방송 소프트웨어는 Utawave 소리를 직접 잡으므로 대부분의 환경에서는 스피커만 조용해지고 방송에 실리는 소리는 유지됩니다(혹시 몰라 방송 소프트웨어의 미터가 움직이는지 확인). 아무것도 연결하지 않은 HDMI 포트처럼 소리가 나지 않는 출력을 고르면 이 조작은 필요 없습니다.</div>
-    <div class="tip"><b>영상과 소리가 어긋날 때:</b> 방송 소프트웨어의 오디오 고급 속성에서 Utawave의 동기 오프셋을 조정하세요. 미러의 지연은 일정하므로 한 번만 맞추면 됩니다.</div>
+    <div class="tip"><b>미러 장치에서 소리가 날 때</b> Windows의 "설정 → 시스템 → 소리 → 출력"에서 미러 장치를 열고 음량을 낮추세요. 방송 소프트웨어는 Utawave 소리를 직접 잡으므로 대부분의 환경에서는 스피커만 조용해지고 방송에 실리는 소리는 유지됩니다(혹시 몰라 방송 소프트웨어의 미터가 움직이는지 확인). 아무것도 연결하지 않은 HDMI 포트처럼 소리가 나지 않는 출력을 고르면 이 조작은 필요 없습니다.</div>
+    <div class="tip"><b>영상과 소리가 어긋날 때</b> 방송 소프트웨어의 오디오 고급 속성에서 Utawave의 동기 오프셋을 조정하세요. 미러의 지연은 일정하므로 한 번만 맞추면 됩니다.</div>
     <p>미러는 출력의 복사본이므로 녹음과 내보내기에는 영향이 없습니다. macOS에서는 시스템의 앱 오디오 캡처(macOS 13 이상, 방송 소프트웨어의 지원 필요)로 바로 잡을 수 있어 보통 미러 출력은 필요 없습니다.</p>
   
     <h3>애플리케이션 트랙 (브라우저나 노래방 앱의 소리를 방송에 섞기 — Windows)</h3>
@@ -475,8 +428,8 @@
       <li>트랙의 <b>「앱 선택…」</b> 버튼으로 소리를 재생 중인 앱 (브라우저 등) 을 선택합니다.</li>
       <li>트랙의 음량과 팬으로 노래와의 밸런스를 조절합니다 (M 으로 음소거, INS 슬롯에 이펙트도 넣을 수 있습니다).</li>
     </ol>
-    <div class="tip"><b>준비:</b> Windows 의 기본 출력 장치 (앱이 소리를 내는 곳) 를 <b>메인 오디오 인터페이스 이외</b> (내장 스피커 등) 로 설정하고 음량을 낮춰 두세요. 앱이 어느 장치로든 재생할 수 있으면 그 소리를 가져올 수 있습니다.</div>
-    <div class="tip"><b>본체 스피커에서도 소리가 날 때:</b> 헤드폰이나 오디오 인터페이스로 모니터링한 다음, "설정 → 시스템 → 소리 → 출력"에서 <b>내장 스피커 장치 자체의 음량을 0</b>으로 낮추세요. <b>장치 전체를 음소거해도 캡처는 멈추지 않고</b> 소리는 그대로 방송에 실립니다. 참고: 볼륨 믹서에서 <b>앱만 음소거하면 캡처도 함께 사라지므로</b> 반드시 출력 장치 쪽에서 음소거하세요.</div>
+    <div class="tip"><b>준비</b> Windows 의 기본 출력 장치 (앱이 소리를 내는 곳) 를 <b>메인 오디오 인터페이스 이외</b> (내장 스피커 등) 로 설정하고 음량을 낮춰 두세요. 앱이 어느 장치로든 재생할 수 있으면 그 소리를 가져올 수 있습니다.</div>
+    <div class="tip"><b>본체 스피커에서도 소리가 날 때</b> 헤드폰이나 오디오 인터페이스로 모니터링한 다음, "설정 → 시스템 → 소리 → 출력"에서 <b>내장 스피커 장치 자체의 음량을 0</b>으로 낮추세요. <b>장치 전체를 음소거해도 캡처는 멈추지 않고</b> 소리는 그대로 방송에 실립니다. 참고: 볼륨 믹서에서 <b>앱만 음소거하면 캡처도 함께 사라지므로</b> 반드시 출력 장치 쪽에서 음소거하세요.</div>
     <div class="note">여러 앱을 섞으려면 앱마다 애플리케이션 트랙을 하나씩 추가하세요. 앱을 재시작해도 자동으로 다시 연결됩니다. macOS 에서는 브라우저 소리를 같은 장치로 그대로 들을 수 있으므로 이 기능이 없습니다.</div>
   </section>
 
@@ -495,7 +448,7 @@
       <tr><td><kbd>CLICK</kbd> 버튼</td><td>메트로놈의 음량·음색·악센트 설정</td></tr>
       <tr><td>「TRACKS」「MASTER」 제목</td><td>이펙트용 슬롯(INS)의 표시／숨김을 한꺼번에 전환</td></tr>
     </table>
-    <div class="note"><b>삭제는 되돌릴 수 있습니다：</b>트랙이나 클립을 지워도 <kbd>Ctrl+Z</kbd>(Mac은 <kbd>⌘Z</kbd>)로 되돌릴 수 있습니다. 안심하고 시도해 보세요.</div>
+    <div class="note"><b>삭제는 되돌릴 수 있습니다</b>트랙이나 클립을 지워도 <kbd>Ctrl+Z</kbd>(Mac은 <kbd>⌘Z</kbd>)로 되돌릴 수 있습니다. 안심하고 시도해 보세요.</div>
 
     <h3>더블클릭으로 할 수 있는 것</h3>
     <table>
@@ -572,5 +525,54 @@
   개발 지원: <a href="https://donate.stripe.com/8x29ATdTI6g07vo49S38404">후원 페이지</a><br>
   이 가이드는 앱에 동봉되어 있습니다. 최신 정보는 배포 페이지를 확인하세요.
 </footer>
+<script>
+(() => {
+  const toc = document.querySelector('.guide-layout .toc');
+  const links = Array.from(toc.querySelectorAll('a'));
+  const chapters = links.map(link => document.getElementById(link.hash.slice(1)));
+  const toggle = toc.querySelector('button');
+  const mobile = window.matchMedia('(max-width: 880px)');
+  const expanded = () => toggle.getAttribute('aria-expanded') === 'true';
+  const setOpen = open => toggle.setAttribute('aria-expanded', String(open));
+  toggle.addEventListener('click', () => setOpen(!expanded()));
+  toc.addEventListener('click', e => {
+    if (e.target.closest('a')) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && expanded()) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (!toc.contains(e.target)) setOpen(false);
+  });
+  toc.classList.add('ready');
+
+  let active;
+  function update() {
+    const limit = mobile.matches ? 140 : 104;
+    let index = 0;
+    for (let i = 0; i < chapters.length; i++) {
+      if (chapters[i].getBoundingClientRect().top <= limit) index = i;
+    }
+    if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2) index = links.length - 1;
+    if (active === links[index]) return;
+    if (active) active.removeAttribute('aria-current');
+    active = links[index];
+    active.setAttribute('aria-current', 'location');
+    if (!mobile.matches) {
+      const item = active.getBoundingClientRect();
+      const panel = toc.getBoundingClientRect();
+      if (item.bottom > panel.bottom) toc.scrollTop += item.bottom - panel.bottom;
+      if (item.top < panel.top) toc.scrollTop -= panel.top - item.top;
+    }
+  }
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  window.addEventListener('load', update);
+  update();
+})();
+</script>
 </body>
 </html>

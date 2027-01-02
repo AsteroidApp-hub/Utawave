@@ -5,184 +5,136 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Utawave User Guide</title>
 <style>
-  :root{
-    --accent:#e06422;
-    --accent-ink:#b8480f;
-    --ink:#1b1e23;
-    --ink-2:#3c434c;
-    --ink-3:#697078;
-    --line:#d6dadf;
-    --line-soft:#e7eaee;
-    --bg:#ffffff;
-    --bg-soft:#f6f7f9;
-    --kbd-bg:#23272e;
-    --sidebar-bg:#fbfbfc;
-  }
-  *{box-sizing:border-box;}
-  html{scroll-behavior:smooth;}
-  body{
-    margin:0;
-    font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",
-                "Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;
-    color:var(--ink);
-    background:var(--bg);
-    line-height:1.85;
-    font-size:15.5px;
-    -webkit-font-smoothing:antialiased;
-    text-rendering:optimizeLegibility;
-  }
-
-  /* ── ヘッダ ───────────────────────────── */
-  header.masthead{
-    background:#15171c;
-    color:#fff;
-    border-bottom:2px solid var(--accent);
-  }
-  header.masthead .wrap{
-    max-width:1080px;margin:0 auto;padding:30px 32px 26px;
-  }
-  .eyebrow{
-    font-size:11.5px;letter-spacing:.22em;text-transform:uppercase;
-    color:var(--accent);font-weight:700;margin:0 0 8px;
-  }
-  header.masthead h1{
-    margin:0;font-size:26px;font-weight:700;letter-spacing:.01em;color:#fff;
-  }
-  header.masthead p{margin:9px 0 0;color:#9aa1aa;font-size:14px;max-width:620px;}
-
-  /* ── レイアウト（サイドバー + 本文）──────── */
-  .page{
-    max-width:1080px;margin:0 auto;padding:0 32px;
-    display:grid;grid-template-columns:236px 1fr;gap:48px;
-    align-items:start;
-  }
-  aside.toc{
-    position:sticky;top:0;align-self:start;
-    max-height:100vh;overflow:auto;
-    padding:30px 0 40px;
-  }
-  aside.toc h2{
-    font-size:11px;letter-spacing:.18em;text-transform:uppercase;
-    color:var(--ink-3);margin:0 0 12px;font-weight:700;
-  }
-  aside.toc ol{list-style:none;margin:0;padding:0;counter-reset:s;}
-  aside.toc li{margin:0;}
-  aside.toc a{
-    counter-increment:s;
-    display:block;padding:5px 12px 5px 0;
-    color:var(--ink-2);text-decoration:none;font-size:13.5px;
-    border-left:2px solid transparent;padding-left:14px;
-    transition:color .12s,border-color .12s;
-  }
-  aside.toc a::before{
-    content:counter(s,decimal-leading-zero);
-    color:var(--ink-3);font-variant-numeric:tabular-nums;
-    font-size:11.5px;margin-right:9px;
-  }
-  aside.toc a:hover{color:var(--accent-ink);border-left-color:var(--accent);}
-
-  main{padding:30px 0 80px;min-width:0;}
-
-  /* ── セクション ──────────────────────── */
-  section{margin:0 0 44px;scroll-margin-top:16px;}
-  section h2{
-    font-size:19px;font-weight:700;letter-spacing:.005em;
-    margin:0 0 14px;padding-bottom:11px;
-    border-bottom:1px solid var(--line);
-    display:flex;align-items:baseline;gap:11px;
-  }
-  section h2 .num{
-    color:var(--accent);font-weight:700;font-size:13px;
-    font-variant-numeric:tabular-nums;letter-spacing:.04em;
-    flex:0 0 auto;padding-top:1px;
-  }
-  section h3{
-    font-size:15px;font-weight:700;margin:22px 0 6px;color:var(--ink);
-    padding-left:11px;border-left:3px solid var(--accent);
-  }
-  p{margin:9px 0;}
-  .lead{font-size:15.5px;color:var(--ink-2);}
-  ul,ol{margin:9px 0;padding-left:22px;}
-  li{margin:5px 0;}
-  a{color:var(--accent-ink);}
-  b{font-weight:700;}
-  code{
-    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-    background:var(--bg-soft);border:1px solid var(--line-soft);
-    border-radius:4px;padding:.5px 5px;font-size:13px;color:var(--ink-2);
-  }
-
-  kbd{
-    display:inline-block;background:var(--kbd-bg);color:#f2f3f5;
-    border-radius:5px;padding:1.5px 7px;font-size:12.5px;font-weight:600;
-    font-family:inherit;margin:0 1px;
-    border:1px solid #000;box-shadow:inset 0 -1px 0 rgba(0,0,0,.35);
-    white-space:nowrap;line-height:1.5;
-  }
-
-  /* ── 注記 ───────────────────────────── */
-  .tip,.note,.warn{
-    background:var(--bg-soft);
-    border:1px solid var(--line-soft);border-left-width:3px;
-    border-radius:6px;padding:11px 15px;margin:14px 0;font-size:14.5px;
-    color:var(--ink-2);
-  }
-  .tip{border-left-color:var(--accent);}
-  .note{border-left-color:#3f6fb0;}
-  .warn{border-left-color:#c0392b;}
-  .tip b,.note b,.warn b{color:var(--ink);}
-
-  /* ── 表 ─────────────────────────────── */
-  table{border-collapse:collapse;width:100%;margin:13px 0;font-size:14px;}
-  th,td{border:1px solid var(--line-soft);padding:8px 13px;text-align:left;vertical-align:top;}
-  th{background:var(--bg-soft);font-weight:700;width:44%;color:var(--ink);}
-  tr:nth-child(even) td{background:#fcfcfd;}
-  td kbd{margin-right:2px;}
-
-  /* ── 手順（番号つき）────────────────── */
-  ol.step{counter-reset:step;list-style:none;padding-left:0;margin:12px 0;}
-  ol.step>li{position:relative;padding-left:40px;margin:11px 0;}
-  ol.step>li::before{
-    counter-increment:step;content:counter(step,decimal-leading-zero);
-    position:absolute;left:0;top:1px;
-    width:26px;height:26px;line-height:23px;text-align:center;
-    border:1.5px solid var(--accent);color:var(--accent-ink);background:#fff;
-    border-radius:50%;font-size:11.5px;font-weight:700;
-    font-variant-numeric:tabular-nums;
-  }
-
-  footer{
-    border-top:1px solid var(--line-soft);
-    max-width:1080px;margin:0 auto;padding:22px 32px 56px;
-    color:var(--ink-3);font-size:12.5px;
-  }
-
-  /* ── 狭い画面 ───────────────────────── */
-  @media (max-width:840px){
-    .page{grid-template-columns:1fr;gap:0;}
-    aside.toc{
-      position:static;max-height:none;
-      border-bottom:1px solid var(--line-soft);
-      padding:22px 0 18px;margin-bottom:8px;
-    }
-    aside.toc ol{columns:2;column-gap:24px;}
-    main{padding-top:18px;}
-  }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.9 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; color: #465563; background: white; -webkit-font-smoothing: antialiased; }
+a { color: #155e95; text-underline-offset: 4px; }
+.masthead { position: sticky; top: 0; z-index: 3; background: white; border-bottom: 1px solid #dbe1e7; }
+.wrap, footer { margin: auto; max-width: 1180px; padding-inline: 42px; }
+.wrap h1 { display: flex; align-items: center; gap: 24px; margin: 0; height: 64px; font-size: 15px; font-weight: 500; }
+.wrap b { color: #151f29; font: bold 25px Arial; letter-spacing: -1px; }
+main { min-width: 0; }
+.num { display: none; }
+h3 { font-size: 18px; margin: 28px 0 10px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.4em; }
+li { margin: 9px 0; }
+.step { padding-left: 28px; }
+.step li { padding-left: 8px; margin: 15px 0; }
+.tip, .warn, .note { border-top: 1px solid #dbe1e7; padding-top: 17px; margin-top: 22px; font-size: 14px; }
+.tip > b:first-child, .warn > b:first-child, .note > b:first-child { display: block; margin-bottom: 5px; }
+table { font-size: 14px; width: 100%; border-collapse: collapse; margin: 14px 0; }
+th, td { text-align: left; border-bottom: 1px solid #dbe1e7; vertical-align: top; }
+footer { border-top: 1px solid #dbe1e7; padding-block: 32px; font-size: 13px; }
+@media (max-width: 880px) {
+  .wrap, footer { padding-inline: 5%; }
+  .wrap h1 { font-size: 13px; gap: 12px; }
+  .wrap b { font-size: 21px; }
+}
+@media print { .masthead { position: static; } }
+/* 使い方と同梱マニュアルの目次 */
+.guide-layout {
+  --text: #151f29;
+  --muted: #465563;
+  --border: #dbe1e7;
+  --accent-2: #155e95;
+  --bg: #fff;
+  color: var(--muted);
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 6%;
+  align-items: start;
+  margin: auto;
+  max-width: 1180px;
+  padding: 38px 42px 80px;
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.guide-layout .page { padding: 0; min-width: 0; margin: 0; }
+.guide-layout :is(h1,h2,h3,b,strong,kbd,code,th) { color: var(--text); }
+.guide-layout :is(h1,h2) { font-size: 29px; line-height: 1.4; margin: 0 0 24px; letter-spacing: -.02em; }
+.guide-layout .page h2, .guide-layout section + section { margin-top: 56px; }
+.guide-layout [id] { scroll-margin-top: 96px; }
+.guide-layout .toc {
+  position: sticky;
+  top: 92px;
+  max-height: calc(100vh - 106px);
+  overflow: auto;
+  background: white;
+  z-index: 2;
+}
+.toc h2 { font-size: 14px; margin: 0 0 13px; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: chapter; }
+.toc li { margin: 0; counter-increment: chapter; }
+.toc a {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 7px 6px 7px 0;
+}
+.toc a::before {
+  content: counter(chapter, decimal-leading-zero);
+  flex: none;
+  color: #637385;
+  font: 12px Menlo, monospace;
+}
+.toc a:hover, .toc a[aria-current], .toc a[aria-current]::before { color: var(--accent-2); font-weight: 700; }
+.toc button { display: none; }
+.guide-layout :is(kbd,code) {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: .95em;
+  white-space: normal;
+}
+.guide-layout .table-wrap { border: 0; border-radius: 0; }
+.guide-layout th { white-space: normal; }
+.guide-layout td, .guide-layout th { padding: 10px; }
+.guide-layout .page figure img { border-radius: 3px; }
+.guide-layout .btn-primary { background: #155e95; color: white; }
+.guide-layout .btn-ghost { border-color: var(--border); color: var(--text); }
+.guide-layout .btn:hover { text-decoration: underline; }
+.guide-layout li::marker { color: #637385; }
+.guide-site { background: white; overflow-x: clip; }
+.guide-site .site-footer { margin-top: 0; }
+@media (max-width: 880px) {
+  .guide-layout { display: block; padding: 0 5% 60px; }
+  .guide-layout [id] { scroll-margin-top: 132px; }
+  .guide-layout :is(h1,h2) { font-size: 23px; }
+  .guide-layout .toc { position: static; max-height: none; padding: 12px 0; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
+  .toc h2 { font-size: 14px; margin: 0; }
+  .guide-layout .toc.ready { position: sticky; top: 65px; max-height: calc(100dvh - 70px); }
+  .toc.ready h2, .toc button[aria-expanded="false"] + ol { display: none; }
+  .toc.ready button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; font-size: 14px; font-family: inherit; font-weight: 600; line-height: 1.9; background: none; color: var(--text); border: 0; cursor: pointer; }
+  .toc button::after { content: "▾"; }
+  .toc button[aria-expanded="true"]::after { content: "▴"; }
+  .toc a { padding-block: 10px; }
+  .guide-layout td, .guide-layout th { padding: 8px 4px; font-size: 13px; }
+}
+@media print {
+  .guide-layout { display: block; padding: 0; }
+  .guide-layout .toc { display: none; }
+}
 </style>
 </head>
 <body>
 <header class="masthead">
   <div class="wrap">
-    <p class="eyebrow">User Guide</p>
-    <h1>Utawave User Guide</h1>
-    <p>A recording-focused DAW for cover singers. This guide walks beginners through the basics, from recording all the way to exporting.</p>
+    <h1><b>Utawave</b> User Guide</h1>
   </div>
 </header>
 
-<div class="page">
+<div class="guide-layout">
   <aside class="toc">
     <h2>Contents</h2>
-    <ol>
+    <button type="button" aria-controls="chapters" aria-expanded="false">Contents</button>
+    <ol id="chapters">
       <li><a href="#intro">Getting Started &amp; The Interface</a></li>
       <li><a href="#project">Project Basics</a></li>
       <li><a href="#import">Importing a Backing Track</a></li>
@@ -206,6 +158,7 @@
   <main>
   <section id="intro">
     <h2><span class="num">01</span>Getting Started &amp; The Interface</h2>
+    <p>A recording-focused DAW for cover singers. This guide walks beginners through the basics, from recording all the way to exporting.</p>
     <p class="lead">Utawave is a DAW built specifically for recording vocal covers. It cuts out as much complex setup as possible, so you can get through the core flow as quickly as possible: <b>load a backing track, record, and export</b>.</p>
     <h3>Layout of the Screen</h3>
     <ul>
@@ -214,7 +167,7 @@
       <li><b>Center (Timeline)</b>: Your recorded vocals and imported tracks appear here as "waveforms" laid out left to right. This is where you cut and move things around.</li>
       <li><b>Right (MASTER panel)</b>: The final volume and meters for the whole song. It can be collapsed.</li>
     </ul>
-    <div class="tip"><b>Tip:</b> Most actions can be done with either a button or the keyboard. Start with the buttons, and once you're comfortable, switch to <a href="#shortcuts">shortcuts</a> to work faster.</div>
+    <div class="tip"><b>Tip</b> Most actions can be done with either a button or the keyboard. Start with the buttons, and once you're comfortable, switch to <a href="#shortcuts">shortcuts</a> to work faster.</div>
   </section>
 
   <section id="project">
@@ -228,7 +181,7 @@
     </ul>
     <h3>Auto-Save and Backups</h3>
     <p>Your work is saved automatically at regular intervals, and timestamped <b>generational backups</b> are kept as well. Even if the app closes unexpectedly, you'll be asked <b>whether to recover</b> the next time you open the same project.</p>
-    <div class="note"><b>Audio files live inside the project:</b> Imported and recorded audio is copied into the <code>Audio</code> folder within the project folder. When handing a project off to someone else, share <b>the entire folder</b>.</div>
+    <div class="note"><b>Audio files live inside the project</b> Imported and recorded audio is copied into the <code>Audio</code> folder within the project folder. When handing a project off to someone else, share <b>the entire folder</b>.</div>
     <h3>Cleaning Up Unused Audio Files</h3>
     <p>As you change keys, render ARA clips, or record retakes, audio files that no clip uses pile up in the <code>Audio</code> folder. "File" → "Clean Up Unused Audio Files..." tidies them up in one go.</p>
     <ul>
@@ -236,7 +189,7 @@
       <li>Files used by clips (including takes in take lanes), the originals of key-changed files, and the originals of time-stretched clips are never included.</li>
       <li>Cleaning up clears the undo history (<kbd>Ctrl+Z</kbd> (Mac: <kbd>⌘Z</kbd>)). If you want to bring back deleted clips with undo, do that before cleaning up.</li>
     </ul>
-    <div class="note"><b>Restoring from an older backup:</b> if a clip uses a file you cleaned up, "Audio file not found" is shown. Move the file from the Trash back into the project's <code>Audio</code> folder.</div>
+    <div class="note"><b>Restoring from an older backup</b> if a clip uses a file you cleaned up, "Audio file not found" is shown. Move the file from the Trash back into the project's <code>Audio</code> folder.</div>
   </section>
 
   <section id="import">
@@ -247,7 +200,7 @@
       <li>The imported track is automatically placed at <b>the start of the song (0 seconds)</b>. It goes on the selected track if the start of that track is empty; otherwise, or when you import several files, each file goes on a <b>new track</b>.</li>
     </ol>
     <p><b>Supported formats:</b> WAV / AIFF / MP3 / FLAC / Ogg / Opus and other common formats (on macOS, m4a / aac and more are also supported; the exact set varies slightly by OS). Files with a different sample rate are <b>converted automatically</b> on import.</p>
-    <div class="tip"><b>Volume is matched automatically:</b> On import, the volume (loudness) of a newly created track is automatically adjusted to a target level (you can turn this off in the settings). Importing onto an existing track leaves that track's volume unchanged.</div>
+    <div class="tip"><b>Volume is matched automatically</b> On import, the volume (loudness) of a newly created track is automatically adjusted to a target level (you can turn this off in the settings). Importing onto an existing track leaves that track's volume unchanged.</div>
   </section>
 
   <section id="prepare">
@@ -258,8 +211,8 @@
       <li><b>Record arm</b>: Light up the <kbd>R</kbd> button on the track you want to record to. This puts it in the "record to this track" state.</li>
       <li><b>Check your voice</b>: Turn on <kbd>I</kbd> (input monitor) to hear yourself back and watch the meter move. Sing and confirm the meter responds.</li>
     </ol>
-    <div class="note"><b>Recording multiple tracks at once:</b> Light up <kbd>R</kbd> on several tracks and assign each a different input, and you can record to multiple tracks simultaneously.</div>
-    <div class="warn"><b>If you get no sound or no input:</b> Click the <kbd>AUDIO</kbd> button at the top right of the toolbar and, in the audio settings, make sure your audio device (audio interface) is selected.</div>
+    <div class="note"><b>Recording multiple tracks at once</b> Light up <kbd>R</kbd> on several tracks and assign each a different input, and you can record to multiple tracks simultaneously.</div>
+    <div class="warn"><b>If you get no sound or no input</b> Click the <kbd>AUDIO</kbd> button at the top right of the toolbar and, in the audio settings, make sure your audio device (audio interface) is selected.</div>
   </section>
 
   <section id="tempo">
@@ -287,8 +240,8 @@
       <li>Specify <b>bar 1</b> to change the time signature of the whole song.</li>
       <li>Drag an inserted marker to move it to another bar, or right-click it → "Delete this time-signature change."</li>
     </ul>
-    <div class="note"><b>Using the tempo &amp; time signature from a MIDI file:</b> When importing MIDI, check "Import tempo &amp; time signature" to apply the tempo and time signature recorded in the file (including mid-song changes) to your project.</div>
-    <div class="note"><b>Note:</b> Changing the tempo or time signature updates the bar grid and the metronome, but <b>notes and audio you have already placed do not stretch or move</b>. We recommend deciding on them before you start recording or entering notes.</div>
+    <div class="note"><b>Using the tempo &amp; time signature from a MIDI file</b> When importing MIDI, check "Import tempo &amp; time signature" to apply the tempo and time signature recorded in the file (including mid-song changes) to your project.</div>
+    <div class="note"><b>Note</b> Changing the tempo or time signature updates the bar grid and the metronome, but <b>notes and audio you have already placed do not stretch or move</b>. We recommend deciding on them before you start recording or entering notes.</div>
   </section>
 
   <section id="metronome">
@@ -350,7 +303,7 @@
       <li><b>Per-waveform volume</b>: Use the waveform's fader to raise or lower it. To vary the volume within a single waveform, place points on the volume line (breakpoints) for fine control.</li>
       <li><b>Cut silence</b>: Right-click → "Cut Silence" to automatically remove quiet parts such as breaths.</li>
     </ul>
-    <div class="tip"><b>Zooming in and out:</b> Use <kbd>Ctrl</kbd>+mouse wheel to zoom horizontally, and <kbd>Shift+F</kbd> to fit the whole song on screen.</div>
+    <div class="tip"><b>Zooming in and out</b> Use <kbd>Ctrl</kbd>+mouse wheel to zoom horizontally, and <kbd>Shift+F</kbd> to fit the whole song on screen.</div>
   </section>
 
   <section id="pitch">
@@ -371,7 +324,7 @@
       <li>Click the chip for an added plugin to open its settings window.</li>
       <li><kbd>Ctrl</kbd>+click to temporarily turn it off (bypass). Drag to reorder it or move it to another track (<kbd>Alt</kbd>+drag to copy).</li>
     </ul>
-    <div class="note"><b>If your plugins don't show up:</b> Open "File" → "Manage Plugins..." and run a scan. Your installed plugins will appear in the list.</div>
+    <div class="note"><b>If your plugins don't show up</b> Open "File" → "Manage Plugins..." and run a scan. Your installed plugins will appear in the list.</div>
     <h3>Using ARA plug-ins on clips (pitch correction, etc.)</h3>
     <p>Plug-ins that support ARA (such as pitch-correction plug-ins that fix the pitch and timing of vocals) are used <b>on individual audio clips</b> rather than in an INS slot. The plug-in reads the audio directly, so you don't need to play the song through to transfer it.</p>
     <ol>
@@ -395,7 +348,7 @@
       <li>While ARA is in use, the clip's gain, fades and key change have no effect. The values are kept and work again after you render or remove ARA.</li>
       <li>Exports use the corrected sound. If the plug-in hasn't finished analysing, you'll see a message; wait a moment and export again.</li>
     </ul>
-    <div class="note"><b>If no plug-ins appear in the "ARA" menu:</b> Open "File" → "Manage Plugins..." and run "Rescan All."</div>
+    <div class="note"><b>If no plug-ins appear in the "ARA" menu</b> Open "File" → "Manage Plugins..." and run "Rescan All."</div>
     <h3>Adding Reverb</h3>
     <p>Use each track's <kbd>Rev</kbd> slider to add reverb to that track. You can also apply it only to the live monitor ("foldback") while recording, and even then <b>it is not written into the recorded file</b>.</p>
   </section>
@@ -411,7 +364,7 @@
       <li>Choose the placement: "<b>Place at start</b>" or "<b>Place at current playback position</b>." If needed, check "Import tempo &amp; time signature" and "Import markers."</li>
       <li>Press "<b>Import</b>" and the selected tracks are added as MIDI tracks.</li>
     </ol>
-    <div class="note"><b>To make them sound:</b> Imported MIDI tracks play with a built-in tone. Insert a sound-source plugin of your choice to play them with that tone (add it the same way as in <a href="#fx">Effects (FX)</a>).</div>
+    <div class="note"><b>To make them sound</b> Imported MIDI tracks play with a built-in tone. Insert a sound-source plugin of your choice to play them with that tone (add it the same way as in <a href="#fx">Effects (FX)</a>).</div>
 
     <h3>Entering Notes by Hand (Creating Harmonies &amp; Guides)</h3>
     <p>You can create MIDI from scratch <b>with just a mouse</b> — no MIDI keyboard or other external gear is required.</p>
@@ -434,9 +387,9 @@
       <li>Drag notes to move them, drag their edges to resize, and press <kbd>Delete</kbd> to delete. Use <kbd>↑</kbd> / <kbd>↓</kbd> for semitones and <kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd> for octaves.</li>
       <li>Click the keyboard on the left edge to audition a pitch.</li>
     </ul>
-    <div class="note"><b>If you have a MIDI keyboard:</b> Connect it in Preferences → "MIDI Input" to play and hear notes directly, record in real time, or use step input (everything above works without one, too).</div>
+    <div class="note"><b>If you have a MIDI keyboard</b> Connect it in Preferences → "MIDI Input" to play and hear notes directly, record in real time, or use step input (everything above works without one, too).</div>
 
-    <div class="note"><b>Changing the tempo or time signature:</b> See "<a href="#tempo">Tempo (BPM) &amp; Time Signature</a>" for how to change them (when importing MIDI, "Import tempo &amp; time signature" applies the file's tempo to your project).</div>
+    <div class="note"><b>Changing the tempo or time signature</b> See "<a href="#tempo">Tempo (BPM) &amp; Time Signature</a>" for how to change them (when importing MIDI, "Import tempo &amp; time signature" applies the file's tempo to your project).</div>
   </section>
 
   <section id="export">
@@ -447,7 +400,7 @@
       <li>Choose the format (<b>WAV</b> / <b>AIFF</b> / <b>MP3</b>) and the range ("Whole project" / "Ruler Range" / "Bar Range"). "Ruler Range" is the range you set by dragging horizontally on the ruler (the bar-number strip).</li>
       <li>Choose whether to render the whole mix to one file or split it per track (stems), then export.</li>
     </ol>
-    <div class="tip"><b>Clipping protection:</b> On export, if the audio is too loud, it's automatically turned down a little to prevent clipping (you can turn this off in the settings).</div>
+    <div class="tip"><b>Clipping protection</b> On export, if the audio is too loud, it's automatically turned down a little to prevent clipping (you can turn this off in the settings).</div>
   </section>
 
   <section id="streaming">
@@ -457,14 +410,14 @@
     <p>Just pick Utawave in your streaming software's "Application Audio Capture" source. No extra setup needed.</p>
     <h3>When using ASIO (Stream Mirror Output)</h3>
     <p>ASIO bypasses the OS audio system, so streaming software cannot capture it directly. <b>Stream mirror output</b> also sends what you hear to a second output device so streaming software can pick it up.</p>
-    <div class="tip"><b>Before you start:</b> if your audio interface has a "loopback" feature, you can send audio to streaming software that way, so the stream mirror output is not needed (it is meant for interfaces without loopback).</div>
+    <div class="tip"><b>Before you start</b> if your audio interface has a "loopback" feature, you can send audio to streaming software that way, so the stream mirror output is not needed (it is meant for interfaces without loopback).</div>
     <ol class="step">
       <li>Open <kbd>SETTING</kbd> (Preferences) → "Streaming" → turn on <b>"Use stream mirror output"</b>.</li>
       <li>Choose an output device <b>you are not listening to</b> (the PC's built-in speaker jack, an HDMI monitor, etc.). Avoid the same device as your main output — you would hear the sound doubled. The mirrored audio only needs to exist for the streaming software; nobody has to hear it.</li>
       <li>In your streaming software, add an "Application Audio Capture" source and pick Utawave.</li>
     </ol>
-    <div class="tip"><b>If the mirror device makes sound:</b> in Windows, open "Settings &rarr; System &rarr; Sound &rarr; Output," select the mirror device, and lower its volume. Because streaming software captures Utawave's audio directly, in most setups only the speakers go quiet while the streamed audio stays (check the meter in your streaming software just in case). If you pick an output that produces no sound — an unused HDMI port, for example — this step is unnecessary.</div>
-    <div class="tip"><b>If video and audio drift apart:</b> adjust Utawave's sync offset in the streaming software's advanced audio properties. The mirror's delay is constant, so you only need to set it once.</div>
+    <div class="tip"><b>If the mirror device makes sound</b> in Windows, open "Settings &rarr; System &rarr; Sound &rarr; Output," select the mirror device, and lower its volume. Because streaming software captures Utawave's audio directly, in most setups only the speakers go quiet while the streamed audio stays (check the meter in your streaming software just in case). If you pick an output that produces no sound — an unused HDMI port, for example — this step is unnecessary.</div>
+    <div class="tip"><b>If video and audio drift apart</b> adjust Utawave's sync offset in the streaming software's advanced audio properties. The mirror's delay is constant, so you only need to set it once.</div>
     <p>The mirror is a copy of the output, so recording and export are unaffected. On macOS, the system's app audio capture (macOS 13 or later, with support in your streaming software) works directly, so the mirror output is usually unnecessary.</p>
   
     <h3>Application tracks (mix a browser or karaoke app into your stream — Windows)</h3>
@@ -475,8 +428,8 @@
       <li>Use the track's <b>"Select an app…"</b> button to pick an app that is currently playing audio (e.g. your browser).</li>
       <li>Balance it against your voice with the track's volume and pan (M mutes it; you can also add effects to its INS slots).</li>
     </ol>
-    <div class="tip"><b>Setup:</b> Point the Windows default output device (where apps play their audio) at <b>something other than your main audio interface</b> (e.g. the built-in speakers) and turn its volume down. As long as the app can play to some device, its audio can be captured.</div>
-    <div class="tip"><b>If the built-in speakers also play the sound:</b> use headphones or an audio interface for monitoring, then open "Settings &rarr; System &rarr; Sound &rarr; Output" and set the <b>built-in speaker device's volume to 0</b>. <b>Muting the whole device does not stop the capture</b> &mdash; the audio still reaches your stream. Note: muting <b>just the app in the Volume Mixer also silences the capture</b>, so always mute at the output-device level.</div>
+    <div class="tip"><b>Setup</b> Point the Windows default output device (where apps play their audio) at <b>something other than your main audio interface</b> (e.g. the built-in speakers) and turn its volume down. As long as the app can play to some device, its audio can be captured.</div>
+    <div class="tip"><b>If the built-in speakers also play the sound</b> use headphones or an audio interface for monitoring, then open "Settings &rarr; System &rarr; Sound &rarr; Output" and set the <b>built-in speaker device's volume to 0</b>. <b>Muting the whole device does not stop the capture</b> &mdash; the audio still reaches your stream. Note: muting <b>just the app in the Volume Mixer also silences the capture</b>, so always mute at the output-device level.</div>
     <div class="note">To mix several apps, add one application track per app. If the app restarts, the capture reconnects automatically. On macOS this feature is not needed — browser audio can play through the same device as Utawave.</div>
   </section>
 
@@ -495,7 +448,7 @@
       <tr><td><kbd>CLICK</kbd> button</td><td>Set the metronome's volume, tone, and accent</td></tr>
       <tr><td>The "TRACKS" / "MASTER" headings</td><td>Show / hide the effect slots (INS) for everything at once</td></tr>
     </table>
-    <div class="note"><b>Deletions can be undone:</b> Even if you delete a track or clip, you can undo it with <kbd>Ctrl+Z</kbd> (<kbd>⌘Z</kbd> on Mac). Feel free to experiment.</div>
+    <div class="note"><b>Deletions can be undone</b> Even if you delete a track or clip, you can undo it with <kbd>Ctrl+Z</kbd> (<kbd>⌘Z</kbd> on Mac). Feel free to experiment.</div>
 
     <h3>What You Can Do with a Double-Click</h3>
     <table>
@@ -572,5 +525,54 @@
   Support development: <a href="https://donate.stripe.com/8x29ATdTI6g07vo49S38404">Donation page</a><br>
   This guide is bundled with the app. For the latest information, please check the distribution page.
 </footer>
+<script>
+(() => {
+  const toc = document.querySelector('.guide-layout .toc');
+  const links = Array.from(toc.querySelectorAll('a'));
+  const chapters = links.map(link => document.getElementById(link.hash.slice(1)));
+  const toggle = toc.querySelector('button');
+  const mobile = window.matchMedia('(max-width: 880px)');
+  const expanded = () => toggle.getAttribute('aria-expanded') === 'true';
+  const setOpen = open => toggle.setAttribute('aria-expanded', String(open));
+  toggle.addEventListener('click', () => setOpen(!expanded()));
+  toc.addEventListener('click', e => {
+    if (e.target.closest('a')) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && expanded()) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (!toc.contains(e.target)) setOpen(false);
+  });
+  toc.classList.add('ready');
+
+  let active;
+  function update() {
+    const limit = mobile.matches ? 140 : 104;
+    let index = 0;
+    for (let i = 0; i < chapters.length; i++) {
+      if (chapters[i].getBoundingClientRect().top <= limit) index = i;
+    }
+    if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2) index = links.length - 1;
+    if (active === links[index]) return;
+    if (active) active.removeAttribute('aria-current');
+    active = links[index];
+    active.setAttribute('aria-current', 'location');
+    if (!mobile.matches) {
+      const item = active.getBoundingClientRect();
+      const panel = toc.getBoundingClientRect();
+      if (item.bottom > panel.bottom) toc.scrollTop += item.bottom - panel.bottom;
+      if (item.top < panel.top) toc.scrollTop -= panel.top - item.top;
+    }
+  }
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  window.addEventListener('load', update);
+  update();
+})();
+</script>
 </body>
 </html>

@@ -5,184 +5,136 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Utawave 用户指南</title>
 <style>
-  :root{
-    --accent:#e06422;
-    --accent-ink:#b8480f;
-    --ink:#1b1e23;
-    --ink-2:#3c434c;
-    --ink-3:#697078;
-    --line:#d6dadf;
-    --line-soft:#e7eaee;
-    --bg:#ffffff;
-    --bg-soft:#f6f7f9;
-    --kbd-bg:#23272e;
-    --sidebar-bg:#fbfbfc;
-  }
-  *{box-sizing:border-box;}
-  html{scroll-behavior:smooth;}
-  body{
-    margin:0;
-    font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",
-                "Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;
-    color:var(--ink);
-    background:var(--bg);
-    line-height:1.85;
-    font-size:15.5px;
-    -webkit-font-smoothing:antialiased;
-    text-rendering:optimizeLegibility;
-  }
-
-  /* ── ヘッダ ───────────────────────────── */
-  header.masthead{
-    background:#15171c;
-    color:#fff;
-    border-bottom:2px solid var(--accent);
-  }
-  header.masthead .wrap{
-    max-width:1080px;margin:0 auto;padding:30px 32px 26px;
-  }
-  .eyebrow{
-    font-size:11.5px;letter-spacing:.22em;text-transform:uppercase;
-    color:var(--accent);font-weight:700;margin:0 0 8px;
-  }
-  header.masthead h1{
-    margin:0;font-size:26px;font-weight:700;letter-spacing:.01em;color:#fff;
-  }
-  header.masthead p{margin:9px 0 0;color:#9aa1aa;font-size:14px;max-width:620px;}
-
-  /* ── レイアウト（サイドバー + 本文）──────── */
-  .page{
-    max-width:1080px;margin:0 auto;padding:0 32px;
-    display:grid;grid-template-columns:236px 1fr;gap:48px;
-    align-items:start;
-  }
-  aside.toc{
-    position:sticky;top:0;align-self:start;
-    max-height:100vh;overflow:auto;
-    padding:30px 0 40px;
-  }
-  aside.toc h2{
-    font-size:11px;letter-spacing:.18em;text-transform:uppercase;
-    color:var(--ink-3);margin:0 0 12px;font-weight:700;
-  }
-  aside.toc ol{list-style:none;margin:0;padding:0;counter-reset:s;}
-  aside.toc li{margin:0;}
-  aside.toc a{
-    counter-increment:s;
-    display:block;padding:5px 12px 5px 0;
-    color:var(--ink-2);text-decoration:none;font-size:13.5px;
-    border-left:2px solid transparent;padding-left:14px;
-    transition:color .12s,border-color .12s;
-  }
-  aside.toc a::before{
-    content:counter(s,decimal-leading-zero);
-    color:var(--ink-3);font-variant-numeric:tabular-nums;
-    font-size:11.5px;margin-right:9px;
-  }
-  aside.toc a:hover{color:var(--accent-ink);border-left-color:var(--accent);}
-
-  main{padding:30px 0 80px;min-width:0;}
-
-  /* ── セクション ──────────────────────── */
-  section{margin:0 0 44px;scroll-margin-top:16px;}
-  section h2{
-    font-size:19px;font-weight:700;letter-spacing:.005em;
-    margin:0 0 14px;padding-bottom:11px;
-    border-bottom:1px solid var(--line);
-    display:flex;align-items:baseline;gap:11px;
-  }
-  section h2 .num{
-    color:var(--accent);font-weight:700;font-size:13px;
-    font-variant-numeric:tabular-nums;letter-spacing:.04em;
-    flex:0 0 auto;padding-top:1px;
-  }
-  section h3{
-    font-size:15px;font-weight:700;margin:22px 0 6px;color:var(--ink);
-    padding-left:11px;border-left:3px solid var(--accent);
-  }
-  p{margin:9px 0;}
-  .lead{font-size:15.5px;color:var(--ink-2);}
-  ul,ol{margin:9px 0;padding-left:22px;}
-  li{margin:5px 0;}
-  a{color:var(--accent-ink);}
-  b{font-weight:700;}
-  code{
-    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-    background:var(--bg-soft);border:1px solid var(--line-soft);
-    border-radius:4px;padding:.5px 5px;font-size:13px;color:var(--ink-2);
-  }
-
-  kbd{
-    display:inline-block;background:var(--kbd-bg);color:#f2f3f5;
-    border-radius:5px;padding:1.5px 7px;font-size:12.5px;font-weight:600;
-    font-family:inherit;margin:0 1px;
-    border:1px solid #000;box-shadow:inset 0 -1px 0 rgba(0,0,0,.35);
-    white-space:nowrap;line-height:1.5;
-  }
-
-  /* ── 注記 ───────────────────────────── */
-  .tip,.note,.warn{
-    background:var(--bg-soft);
-    border:1px solid var(--line-soft);border-left-width:3px;
-    border-radius:6px;padding:11px 15px;margin:14px 0;font-size:14.5px;
-    color:var(--ink-2);
-  }
-  .tip{border-left-color:var(--accent);}
-  .note{border-left-color:#3f6fb0;}
-  .warn{border-left-color:#c0392b;}
-  .tip b,.note b,.warn b{color:var(--ink);}
-
-  /* ── 表 ─────────────────────────────── */
-  table{border-collapse:collapse;width:100%;margin:13px 0;font-size:14px;}
-  th,td{border:1px solid var(--line-soft);padding:8px 13px;text-align:left;vertical-align:top;}
-  th{background:var(--bg-soft);font-weight:700;width:44%;color:var(--ink);}
-  tr:nth-child(even) td{background:#fcfcfd;}
-  td kbd{margin-right:2px;}
-
-  /* ── 手順（番号つき）────────────────── */
-  ol.step{counter-reset:step;list-style:none;padding-left:0;margin:12px 0;}
-  ol.step>li{position:relative;padding-left:40px;margin:11px 0;}
-  ol.step>li::before{
-    counter-increment:step;content:counter(step,decimal-leading-zero);
-    position:absolute;left:0;top:1px;
-    width:26px;height:26px;line-height:23px;text-align:center;
-    border:1.5px solid var(--accent);color:var(--accent-ink);background:#fff;
-    border-radius:50%;font-size:11.5px;font-weight:700;
-    font-variant-numeric:tabular-nums;
-  }
-
-  footer{
-    border-top:1px solid var(--line-soft);
-    max-width:1080px;margin:0 auto;padding:22px 32px 56px;
-    color:var(--ink-3);font-size:12.5px;
-  }
-
-  /* ── 狭い画面 ───────────────────────── */
-  @media (max-width:840px){
-    .page{grid-template-columns:1fr;gap:0;}
-    aside.toc{
-      position:static;max-height:none;
-      border-bottom:1px solid var(--line-soft);
-      padding:22px 0 18px;margin-bottom:8px;
-    }
-    aside.toc ol{columns:2;column-gap:24px;}
-    main{padding-top:18px;}
-  }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.9 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; color: #465563; background: white; -webkit-font-smoothing: antialiased; }
+a { color: #155e95; text-underline-offset: 4px; }
+.masthead { position: sticky; top: 0; z-index: 3; background: white; border-bottom: 1px solid #dbe1e7; }
+.wrap, footer { margin: auto; max-width: 1180px; padding-inline: 42px; }
+.wrap h1 { display: flex; align-items: center; gap: 24px; margin: 0; height: 64px; font-size: 15px; font-weight: 500; }
+.wrap b { color: #151f29; font: bold 25px Arial; letter-spacing: -1px; }
+main { min-width: 0; }
+.num { display: none; }
+h3 { font-size: 18px; margin: 28px 0 10px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.4em; }
+li { margin: 9px 0; }
+.step { padding-left: 28px; }
+.step li { padding-left: 8px; margin: 15px 0; }
+.tip, .warn, .note { border-top: 1px solid #dbe1e7; padding-top: 17px; margin-top: 22px; font-size: 14px; }
+.tip > b:first-child, .warn > b:first-child, .note > b:first-child { display: block; margin-bottom: 5px; }
+table { font-size: 14px; width: 100%; border-collapse: collapse; margin: 14px 0; }
+th, td { text-align: left; border-bottom: 1px solid #dbe1e7; vertical-align: top; }
+footer { border-top: 1px solid #dbe1e7; padding-block: 32px; font-size: 13px; }
+@media (max-width: 880px) {
+  .wrap, footer { padding-inline: 5%; }
+  .wrap h1 { font-size: 13px; gap: 12px; }
+  .wrap b { font-size: 21px; }
+}
+@media print { .masthead { position: static; } }
+/* 使い方と同梱マニュアルの目次 */
+.guide-layout {
+  --text: #151f29;
+  --muted: #465563;
+  --border: #dbe1e7;
+  --accent-2: #155e95;
+  --bg: #fff;
+  color: var(--muted);
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 6%;
+  align-items: start;
+  margin: auto;
+  max-width: 1180px;
+  padding: 38px 42px 80px;
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.guide-layout .page { padding: 0; min-width: 0; margin: 0; }
+.guide-layout :is(h1,h2,h3,b,strong,kbd,code,th) { color: var(--text); }
+.guide-layout :is(h1,h2) { font-size: 29px; line-height: 1.4; margin: 0 0 24px; letter-spacing: -.02em; }
+.guide-layout .page h2, .guide-layout section + section { margin-top: 56px; }
+.guide-layout [id] { scroll-margin-top: 96px; }
+.guide-layout .toc {
+  position: sticky;
+  top: 92px;
+  max-height: calc(100vh - 106px);
+  overflow: auto;
+  background: white;
+  z-index: 2;
+}
+.toc h2 { font-size: 14px; margin: 0 0 13px; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: chapter; }
+.toc li { margin: 0; counter-increment: chapter; }
+.toc a {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 7px 6px 7px 0;
+}
+.toc a::before {
+  content: counter(chapter, decimal-leading-zero);
+  flex: none;
+  color: #637385;
+  font: 12px Menlo, monospace;
+}
+.toc a:hover, .toc a[aria-current], .toc a[aria-current]::before { color: var(--accent-2); font-weight: 700; }
+.toc button { display: none; }
+.guide-layout :is(kbd,code) {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: .95em;
+  white-space: normal;
+}
+.guide-layout .table-wrap { border: 0; border-radius: 0; }
+.guide-layout th { white-space: normal; }
+.guide-layout td, .guide-layout th { padding: 10px; }
+.guide-layout .page figure img { border-radius: 3px; }
+.guide-layout .btn-primary { background: #155e95; color: white; }
+.guide-layout .btn-ghost { border-color: var(--border); color: var(--text); }
+.guide-layout .btn:hover { text-decoration: underline; }
+.guide-layout li::marker { color: #637385; }
+.guide-site { background: white; overflow-x: clip; }
+.guide-site .site-footer { margin-top: 0; }
+@media (max-width: 880px) {
+  .guide-layout { display: block; padding: 0 5% 60px; }
+  .guide-layout [id] { scroll-margin-top: 132px; }
+  .guide-layout :is(h1,h2) { font-size: 23px; }
+  .guide-layout .toc { position: static; max-height: none; padding: 12px 0; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
+  .toc h2 { font-size: 14px; margin: 0; }
+  .guide-layout .toc.ready { position: sticky; top: 65px; max-height: calc(100dvh - 70px); }
+  .toc.ready h2, .toc button[aria-expanded="false"] + ol { display: none; }
+  .toc.ready button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; font-size: 14px; font-family: inherit; font-weight: 600; line-height: 1.9; background: none; color: var(--text); border: 0; cursor: pointer; }
+  .toc button::after { content: "▾"; }
+  .toc button[aria-expanded="true"]::after { content: "▴"; }
+  .toc a { padding-block: 10px; }
+  .guide-layout td, .guide-layout th { padding: 8px 4px; font-size: 13px; }
+}
+@media print {
+  .guide-layout { display: block; padding: 0; }
+  .guide-layout .toc { display: none; }
+}
 </style>
 </head>
 <body>
 <header class="masthead">
   <div class="wrap">
-    <p class="eyebrow">User Guide</p>
-    <h1>Utawave 用户指南</h1>
-    <p>为翻唱歌手打造的专注录音的 DAW。本指南面向初次使用的用户，介绍从录音到导出的基本操作。</p>
+    <h1><b>Utawave</b> 用户指南</h1>
   </div>
 </header>
 
-<div class="page">
+<div class="guide-layout">
   <aside class="toc">
-    <h2>Contents</h2>
-    <ol>
+    <h2>目录</h2>
+    <button type="button" aria-controls="chapters" aria-expanded="false">目录</button>
+    <ol id="chapters">
       <li><a href="#intro">开始之前·界面说明</a></li>
       <li><a href="#project">项目基础</a></li>
       <li><a href="#import">导入伴奏音源</a></li>
@@ -206,6 +158,7 @@
   <main>
   <section id="intro">
     <h2><span class="num">01</span>开始之前·界面说明</h2>
+    <p>为翻唱歌手打造的专注录音的 DAW。本指南面向初次使用的用户，介绍从录音到导出的基本操作。</p>
     <p class="lead">Utawave 是一款专注于「录音」、面向翻唱·投稿用途的 DAW。它尽量省去复杂设置，让你以最短的流程完成<b>导入伴奏音源、录音、导出</b>这一套操作。</p>
     <h3>界面构成</h3>
     <ul>
@@ -214,7 +167,7 @@
       <li><b>中央（时间线）</b>：录下的歌声与导入的音源会以「波形」的形式横向排列。可在此进行剪切、移动等操作。</li>
       <li><b>右侧（MASTER 面板）</b>：整首曲子的最终音量与电平表。可折叠收起。</li>
     </ul>
-    <div class="tip"><b>提示：</b>大多数操作既可用按钮也可用键盘完成。建议先用按钮熟悉操作，熟练后再使用<a href="#shortcuts">快捷键</a>会让工作更快。</div>
+    <div class="tip"><b>提示</b>大多数操作既可用按钮也可用键盘完成。建议先用按钮熟悉操作，熟练后再使用<a href="#shortcuts">快捷键</a>会让工作更快。</div>
   </section>
 
   <section id="project">
@@ -228,7 +181,7 @@
     </ul>
     <h3>自动保存与备份</h3>
     <p>程序会每隔一段时间自动保存，并额外保留带日期时间的<b>多代备份</b>。万一程序意外退出，下次打开同一项目时会询问你<b>是否恢复</b>。</p>
-    <div class="note"><b>音源文件会保存在项目内部：</b>导入的音频与录音会复制到项目文件夹内的 <code>Audio</code> 文件夹中。把项目交给他人时，请<b>连同整个文件夹</b>一起转交。</div>
+    <div class="note"><b>音源文件会保存在项目内部</b>导入的音频与录音会复制到项目文件夹内的 <code>Audio</code> 文件夹中。把项目交给他人时，请<b>连同整个文件夹</b>一起转交。</div>
     <h3>整理未使用的音频文件</h3>
     <p>反复变调、渲染 ARA 片段或重录后，<code>Audio</code> 文件夹中会留下没有任何片段使用的音频文件。可通过「文件」→「整理未使用的音频文件...」一次性整理。</p>
     <ul>
@@ -236,7 +189,7 @@
       <li>片段正在使用的文件（包括 take 列表中的 take）、变调文件的原始音频、时间伸缩的原始音频不会被整理。</li>
       <li>整理后，「撤销」（<kbd>Ctrl+Z</kbd>（Mac 为 <kbd>⌘Z</kbd>））的历史会被清除。如需用撤销恢复已删除的片段，请在整理前完成。</li>
     </ul>
-    <div class="note"><b>从旧备份恢复时：</b>如果有片段使用了已整理的文件，会显示「找不到音频文件」。请将文件从废纸篓移回项目的 <code>Audio</code> 文件夹。</div>
+    <div class="note"><b>从旧备份恢复时</b>如果有片段使用了已整理的文件，会显示「找不到音频文件」。请将文件从废纸篓移回项目的 <code>Audio</code> 文件夹。</div>
   </section>
 
   <section id="import">
@@ -247,7 +200,7 @@
       <li>导入的音源会自动放置到<b>曲子开头（0 秒）</b>处。如果所选轨道的开头是空的就放到该轨道；开头已有音频或一次导入多个文件时，每个文件会放到<b>新轨道</b>。</li>
     </ol>
     <p><b>支持的格式：</b>支持 WAV / AIFF / MP3 / FLAC / Ogg / Opus 等常见格式（macOS 上还可使用 m4a / aac 等。支持的格式因操作系统略有不同）。采样率不同的文件会<b>自动转换</b>后导入。</p>
-    <div class="tip"><b>音量也会自动统一：</b>导入时会把新建轨道的音量（响度）自动调整到一个合适的目标大小（可在设置中关闭）。导入到已有轨道时，不会改变该轨道的音量。</div>
+    <div class="tip"><b>音量也会自动统一</b>导入时会把新建轨道的音量（响度）自动调整到一个合适的目标大小（可在设置中关闭）。导入到已有轨道时，不会改变该轨道的音量。</div>
   </section>
 
   <section id="prepare">
@@ -258,8 +211,8 @@
       <li><b>录音预备</b>：点亮要录音的轨道上的 <kbd>R</kbd> 按钮。这样就进入了「录到该轨道」的状态。</li>
       <li><b>检查声音</b>：点亮 <kbd>I</kbd>（输入监听）后，会听到自己的声音返回，电平表也会跟着动。出声确认电平表会摆动即可。</li>
     </ol>
-    <div class="note"><b>多轨同时录音：</b>在多条轨道上点亮 <kbd>R</kbd>，并分别选择不同的输入，就能同时录到多条轨道。</div>
-    <div class="warn"><b>没有声音、或找不到输入时：</b>请点击工具栏右上角的 <kbd>AUDIO</kbd> 按钮，在音频设置中确认是否已选择要使用的音频设备（音频接口）。</div>
+    <div class="note"><b>多轨同时录音</b>在多条轨道上点亮 <kbd>R</kbd>，并分别选择不同的输入，就能同时录到多条轨道。</div>
+    <div class="warn"><b>没有声音、或找不到输入时</b>请点击工具栏右上角的 <kbd>AUDIO</kbd> 按钮，在音频设置中确认是否已选择要使用的音频设备（音频接口）。</div>
   </section>
 
   <section id="tempo">
@@ -287,8 +240,8 @@
       <li>指定<b>小节 1</b> 即可更改整首曲子的拍号。</li>
       <li>插入的拍号变化标记可拖动移到其他小节，右键点击 →「删除此拍号变化」即可删除。</li>
     </ul>
-    <div class="note"><b>要使用 MIDI 文件的速度·拍号：</b>导入 MIDI 时勾选「同时导入速度·拍号」，文件中记录的速度·拍号（包括中途的变化）就会反映到项目里。</div>
-    <div class="note"><b>注意：</b>更改速度或拍号后，小节刻度（网格）和节拍器会变为新设置，但<b>已放置的音符和波形的位置·长度不会改变</b>。建议在开始输入或录音前先定好。</div>
+    <div class="note"><b>要使用 MIDI 文件的速度·拍号</b>导入 MIDI 时勾选「同时导入速度·拍号」，文件中记录的速度·拍号（包括中途的变化）就会反映到项目里。</div>
+    <div class="note"><b>注意</b>更改速度或拍号后，小节刻度（网格）和节拍器会变为新设置，但<b>已放置的音符和波形的位置·长度不会改变</b>。建议在开始输入或录音前先定好。</div>
   </section>
 
   <section id="metronome">
@@ -350,7 +303,7 @@
       <li><b>各段波形的音量</b>：用波形的推子升降音量。若想在波形内部局部改变音量，可在音量线上添加点（断点）来精细调整。</li>
       <li><b>剪除静音</b>：右键 →「剪除静音」，可自动去除换气等安静的部分。</li>
     </ul>
-    <div class="tip"><b>放大·缩小显示：</b>用 <kbd>Ctrl</kbd>＋鼠标滚轮可横向缩放，<kbd>Shift+F</kbd> 可让整首曲子刚好显示在画面内。</div>
+    <div class="tip"><b>放大·缩小显示</b>用 <kbd>Ctrl</kbd>＋鼠标滚轮可横向缩放，<kbd>Shift+F</kbd> 可让整首曲子刚好显示在画面内。</div>
   </section>
 
   <section id="pitch">
@@ -371,7 +324,7 @@
       <li>点击已添加插件的标签，即可打开其设置界面。</li>
       <li><kbd>Ctrl</kbd>＋点击可临时关闭（旁通 bypass）。拖动可重新排序或移到其他轨道（<kbd>Alt</kbd>＋拖动为复制）。</li>
     </ul>
-    <div class="note"><b>插件没有出现时：</b>打开「文件」→「管理插件...」，执行扫描。已安装的插件就会显示在列表中。</div>
+    <div class="note"><b>插件没有出现时</b>打开「文件」→「管理插件...」，执行扫描。已安装的插件就会显示在列表中。</div>
     <h3>在音频片段上使用 ARA 插件（音高修正等）</h3>
     <p>支持 ARA 的插件（例如修正人声音高和节奏的音高修正插件）不放在 INS 插槽中，而是<b>按每个音频片段</b>使用。插件会直接读取音频，因此无需为导入而从头播放。</p>
     <ol>
@@ -395,7 +348,7 @@
       <li>使用 ARA 期间，片段的增益、淡入淡出和变调不起作用。数值会保留，渲染或解除后恢复生效。</li>
       <li>导出时使用修改后的声音。如果插件尚未完成分析，会出现提示，请稍候再导出。</li>
     </ul>
-    <div class="note"><b>「ARA」菜单中没有出现插件时：</b>请在「文件」→「管理插件...」中执行「全部重新扫描」。</div>
+    <div class="note"><b>「ARA」菜单中没有出现插件时</b>请在「文件」→「管理插件...」中执行「全部重新扫描」。</div>
     <h3>添加混响（残响）</h3>
     <p>用每条轨道的 <kbd>Rev</kbd> 滑块，可为该轨道添加混响（残响）。也可只对录音时的「返送（监听）」生效，即便如此也<b>不会写入录音文件</b>。</p>
   </section>
@@ -411,7 +364,7 @@
       <li>放置方式可从「<b>放置到开头</b>」或「<b>放置到当前播放位置</b>」中选择。需要时可勾选「同时导入速度·拍号」「同时导入标记」。</li>
       <li>按下「<b>导入</b>」，所选轨道便会作为 MIDI 轨道添加进来。</li>
     </ol>
-    <div class="note"><b>要发出声音的话：</b>导入的 MIDI 轨道会以内置音色播放。若插入你喜欢的音源插件，就能用该音色发声（添加方式与<a href="#fx">效果器（FX）</a>相同）。</div>
+    <div class="note"><b>要发出声音的话</b>导入的 MIDI 轨道会以内置音色播放。若插入你喜欢的音源插件，就能用该音色发声（添加方式与<a href="#fx">效果器（FX）</a>相同）。</div>
 
     <h3>手动输入（制作和声·引导）</h3>
     <p>MIDI 可以<b>仅用鼠标从零开始制作</b>，没有 MIDI 键盘等外部设备也没问题。</p>
@@ -434,9 +387,9 @@
       <li>音符可拖动移动、拖动左右端改变长度、按 <kbd>Delete</kbd> 删除。用 <kbd>↑</kbd> / <kbd>↓</kbd> 升降半音，<kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd> 升降八度。</li>
       <li>点击左侧的键盘，可以试听该音高。</li>
     </ul>
-    <div class="note"><b>如果你有 MIDI 键盘：</b>在偏好设置的「MIDI 输入」中连接键盘后，可以直接弹奏确认声音，也可以进行实时录音或步进输入（没有键盘也能按上述步骤完成全部输入）。</div>
+    <div class="note"><b>如果你有 MIDI 键盘</b>在偏好设置的「MIDI 输入」中连接键盘后，可以直接弹奏确认声音，也可以进行实时录音或步进输入（没有键盘也能按上述步骤完成全部输入）。</div>
 
-    <div class="note"><b>要更改速度·拍号：</b>速度（BPM）和拍号的更改方法汇总在「<a href="#tempo">速度（BPM）与拍号</a>」一章（导入 MIDI 时也可用「同时导入速度·拍号」反映文件的速度）。</div>
+    <div class="note"><b>要更改速度·拍号</b>速度（BPM）和拍号的更改方法汇总在「<a href="#tempo">速度（BPM）与拍号</a>」一章（导入 MIDI 时也可用「同时导入速度·拍号」反映文件的速度）。</div>
   </section>
 
   <section id="export">
@@ -447,7 +400,7 @@
       <li>选择格式（<b>WAV</b> / <b>AIFF</b> / <b>MP3</b>）与范围（「整个项目」「标尺范围」「小节范围」）。「标尺范围」是在标尺（小节编号栏）上横向拖动指定的范围。</li>
       <li>选择把整个混音导出为 1 个文件，还是按轨道（分轨 stem）分别导出。</li>
     </ol>
-    <div class="tip"><b>防止破音：</b>导出时若声音过大，会自动稍微降低以防破音（可在设置中关闭）。</div>
+    <div class="tip"><b>防止破音</b>导出时若声音过大，会自动稍微降低以防破音（可在设置中关闭）。</div>
   </section>
 
   <section id="streaming">
@@ -457,14 +410,14 @@
     <p>在直播软件的“应用程序音频采集”中选择 Utawave 即可拾取声音，无需额外设置。</p>
     <h3>使用 ASIO 时（直播镜像输出）</h3>
     <p>ASIO 的声音不经过操作系统，直播软件无法直接采集。开启<b>直播镜像输出</b>后，当前听到的声音会同时送往另一个输出设备，直播软件即可拾取。</p>
-    <div class="tip"><b>在此之前：</b>如果你的音频接口带有“环回（Loopback）”功能，可用它把声音送给直播软件，因此无需直播镜像输出（镜像输出是为没有环回功能的设备准备的）。</div>
+    <div class="tip"><b>在此之前</b>如果你的音频接口带有“环回（Loopback）”功能，可用它把声音送给直播软件，因此无需直播镜像输出（镜像输出是为没有环回功能的设备准备的）。</div>
     <ol class="step">
       <li>点击工具栏右上的 <kbd>SETTING</kbd>（偏好设置）→“直播”→ 打开<b>“使用直播镜像输出”</b>。</li>
       <li>镜像输出设备请选择<b>平时不在听的设备</b>（电脑自带的扬声器接口、HDMI 显示器等）。不要选与主输出相同的设备，否则会听到重复的声音。镜像的声音只是给直播软件拾取用的，不需要真的被听到。</li>
       <li>在直播软件中添加“应用程序音频采集”源，选择 Utawave。</li>
     </ol>
-    <div class="tip"><b>镜像设备发出声音时：</b>在 Windows 中打开“设置 → 系统 → 声音 → 输出”，选择镜像设备并调低音量。由于直播软件直接拾取 Utawave 的声音，多数情况下只有扬声器变安静，送往直播的声音保持不变（保险起见请确认直播软件的电平表在动）。若选择本身不出声的输出（例如未连接的 HDMI 端口），则无需此操作。</div>
-    <div class="tip"><b>画面与声音不同步时：</b>请在直播软件的音频高级属性中调整 Utawave 的同步偏移。镜像的延迟是恒定的，调整一次即可。</div>
+    <div class="tip"><b>镜像设备发出声音时</b>在 Windows 中打开“设置 → 系统 → 声音 → 输出”，选择镜像设备并调低音量。由于直播软件直接拾取 Utawave 的声音，多数情况下只有扬声器变安静，送往直播的声音保持不变（保险起见请确认直播软件的电平表在动）。若选择本身不出声的输出（例如未连接的 HDMI 端口），则无需此操作。</div>
+    <div class="tip"><b>画面与声音不同步时</b>请在直播软件的音频高级属性中调整 Utawave 的同步偏移。镜像的延迟是恒定的，调整一次即可。</div>
     <p>镜像只是输出的副本，不影响录音和导出。macOS 可直接使用系统的应用音频采集（需 macOS 13 及以上、直播软件支持），通常不需要镜像输出。</p>
   
     <h3>应用轨道（将浏览器或卡拉OK应用的声音混入直播 — Windows）</h3>
@@ -475,8 +428,8 @@
       <li>用轨道上的<b>「选择应用…」</b>按钮选择正在播放声音的应用（例如浏览器）。</li>
       <li>用轨道的音量和声像调整与歌声的平衡（M 静音，也可以在 INS 插槽中加效果）。</li>
     </ol>
-    <div class="tip"><b>准备：</b>请将 Windows 的默认输出设备（应用发声的目标）设为<b>主音频接口以外的设备</b>（例如内置扬声器）并调低音量。只要应用能在某个设备上播放，就能采集它的声音。</div>
-    <div class="tip"><b>本机扬声器也发出声音时：</b>请用耳机或音频接口来监听，然后打开“设置 → 系统 → 声音 → 输出”，把<b>内置扬声器设备本身的音量设为 0</b>。<b>将整个设备静音不会中断采集</b>，声音仍会送往直播。注意：在音量合成器里<b>仅将该应用静音会同时切断采集</b>，因此请务必在输出设备一侧静音。</div>
+    <div class="tip"><b>准备</b>请将 Windows 的默认输出设备（应用发声的目标）设为<b>主音频接口以外的设备</b>（例如内置扬声器）并调低音量。只要应用能在某个设备上播放，就能采集它的声音。</div>
+    <div class="tip"><b>本机扬声器也发出声音时</b>请用耳机或音频接口来监听，然后打开“设置 → 系统 → 声音 → 输出”，把<b>内置扬声器设备本身的音量设为 0</b>。<b>将整个设备静音不会中断采集</b>，声音仍会送往直播。注意：在音量合成器里<b>仅将该应用静音会同时切断采集</b>，因此请务必在输出设备一侧静音。</div>
     <div class="note">要混合多个应用，请为每个应用添加一条应用轨道。应用重启后会自动重新连接。macOS 上浏览器的声音可以直接与 Utawave 使用同一设备播放，因此没有此功能。</div>
   </section>
 
@@ -495,7 +448,7 @@
       <tr><td><kbd>CLICK</kbd> 按钮</td><td>设置节拍器的音量·音色·重音</td></tr>
       <tr><td>「TRACKS」「MASTER」标题</td><td>统一切换效果器插槽（INS）的显示／隐藏</td></tr>
     </table>
-    <div class="note"><b>删除可以撤销：</b>即使删除了轨道或片段，也可用 <kbd>Ctrl+Z</kbd>（Mac 为 <kbd>⌘Z</kbd>）撤销。请放心尝试。</div>
+    <div class="note"><b>删除可以撤销</b>即使删除了轨道或片段，也可用 <kbd>Ctrl+Z</kbd>（Mac 为 <kbd>⌘Z</kbd>）撤销。请放心尝试。</div>
 
     <h3>双击能做的事</h3>
     <table>
@@ -572,5 +525,54 @@
   支持开发: <a href="https://donate.stripe.com/8x29ATdTI6g07vo49S38404">捐赠页面</a><br>
   本指南随程序一同附带。最新信息请查看发布页面。
 </footer>
+<script>
+(() => {
+  const toc = document.querySelector('.guide-layout .toc');
+  const links = Array.from(toc.querySelectorAll('a'));
+  const chapters = links.map(link => document.getElementById(link.hash.slice(1)));
+  const toggle = toc.querySelector('button');
+  const mobile = window.matchMedia('(max-width: 880px)');
+  const expanded = () => toggle.getAttribute('aria-expanded') === 'true';
+  const setOpen = open => toggle.setAttribute('aria-expanded', String(open));
+  toggle.addEventListener('click', () => setOpen(!expanded()));
+  toc.addEventListener('click', e => {
+    if (e.target.closest('a')) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && expanded()) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (!toc.contains(e.target)) setOpen(false);
+  });
+  toc.classList.add('ready');
+
+  let active;
+  function update() {
+    const limit = mobile.matches ? 140 : 104;
+    let index = 0;
+    for (let i = 0; i < chapters.length; i++) {
+      if (chapters[i].getBoundingClientRect().top <= limit) index = i;
+    }
+    if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2) index = links.length - 1;
+    if (active === links[index]) return;
+    if (active) active.removeAttribute('aria-current');
+    active = links[index];
+    active.setAttribute('aria-current', 'location');
+    if (!mobile.matches) {
+      const item = active.getBoundingClientRect();
+      const panel = toc.getBoundingClientRect();
+      if (item.bottom > panel.bottom) toc.scrollTop += item.bottom - panel.bottom;
+      if (item.top < panel.top) toc.scrollTop -= panel.top - item.top;
+    }
+  }
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  window.addEventListener('load', update);
+  update();
+})();
+</script>
 </body>
 </html>

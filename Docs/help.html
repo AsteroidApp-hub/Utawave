@@ -5,184 +5,136 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Utawave ユーザーガイド</title>
 <style>
-  :root{
-    --accent:#e06422;
-    --accent-ink:#b8480f;
-    --ink:#1b1e23;
-    --ink-2:#3c434c;
-    --ink-3:#697078;
-    --line:#d6dadf;
-    --line-soft:#e7eaee;
-    --bg:#ffffff;
-    --bg-soft:#f6f7f9;
-    --kbd-bg:#23272e;
-    --sidebar-bg:#fbfbfc;
-  }
-  *{box-sizing:border-box;}
-  html{scroll-behavior:smooth;}
-  body{
-    margin:0;
-    font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",
-                "Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;
-    color:var(--ink);
-    background:var(--bg);
-    line-height:1.85;
-    font-size:15.5px;
-    -webkit-font-smoothing:antialiased;
-    text-rendering:optimizeLegibility;
-  }
-
-  /* ── ヘッダ ───────────────────────────── */
-  header.masthead{
-    background:#15171c;
-    color:#fff;
-    border-bottom:2px solid var(--accent);
-  }
-  header.masthead .wrap{
-    max-width:1080px;margin:0 auto;padding:30px 32px 26px;
-  }
-  .eyebrow{
-    font-size:11.5px;letter-spacing:.22em;text-transform:uppercase;
-    color:var(--accent);font-weight:700;margin:0 0 8px;
-  }
-  header.masthead h1{
-    margin:0;font-size:26px;font-weight:700;letter-spacing:.01em;color:#fff;
-  }
-  header.masthead p{margin:9px 0 0;color:#9aa1aa;font-size:14px;max-width:620px;}
-
-  /* ── レイアウト（サイドバー + 本文）──────── */
-  .page{
-    max-width:1080px;margin:0 auto;padding:0 32px;
-    display:grid;grid-template-columns:236px 1fr;gap:48px;
-    align-items:start;
-  }
-  aside.toc{
-    position:sticky;top:0;align-self:start;
-    max-height:100vh;overflow:auto;
-    padding:30px 0 40px;
-  }
-  aside.toc h2{
-    font-size:11px;letter-spacing:.18em;text-transform:uppercase;
-    color:var(--ink-3);margin:0 0 12px;font-weight:700;
-  }
-  aside.toc ol{list-style:none;margin:0;padding:0;counter-reset:s;}
-  aside.toc li{margin:0;}
-  aside.toc a{
-    counter-increment:s;
-    display:block;padding:5px 12px 5px 0;
-    color:var(--ink-2);text-decoration:none;font-size:13.5px;
-    border-left:2px solid transparent;padding-left:14px;
-    transition:color .12s,border-color .12s;
-  }
-  aside.toc a::before{
-    content:counter(s,decimal-leading-zero);
-    color:var(--ink-3);font-variant-numeric:tabular-nums;
-    font-size:11.5px;margin-right:9px;
-  }
-  aside.toc a:hover{color:var(--accent-ink);border-left-color:var(--accent);}
-
-  main{padding:30px 0 80px;min-width:0;}
-
-  /* ── セクション ──────────────────────── */
-  section{margin:0 0 44px;scroll-margin-top:16px;}
-  section h2{
-    font-size:19px;font-weight:700;letter-spacing:.005em;
-    margin:0 0 14px;padding-bottom:11px;
-    border-bottom:1px solid var(--line);
-    display:flex;align-items:baseline;gap:11px;
-  }
-  section h2 .num{
-    color:var(--accent);font-weight:700;font-size:13px;
-    font-variant-numeric:tabular-nums;letter-spacing:.04em;
-    flex:0 0 auto;padding-top:1px;
-  }
-  section h3{
-    font-size:15px;font-weight:700;margin:22px 0 6px;color:var(--ink);
-    padding-left:11px;border-left:3px solid var(--accent);
-  }
-  p{margin:9px 0;}
-  .lead{font-size:15.5px;color:var(--ink-2);}
-  ul,ol{margin:9px 0;padding-left:22px;}
-  li{margin:5px 0;}
-  a{color:var(--accent-ink);}
-  b{font-weight:700;}
-  code{
-    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-    background:var(--bg-soft);border:1px solid var(--line-soft);
-    border-radius:4px;padding:.5px 5px;font-size:13px;color:var(--ink-2);
-  }
-
-  kbd{
-    display:inline-block;background:var(--kbd-bg);color:#f2f3f5;
-    border-radius:5px;padding:1.5px 7px;font-size:12.5px;font-weight:600;
-    font-family:inherit;margin:0 1px;
-    border:1px solid #000;box-shadow:inset 0 -1px 0 rgba(0,0,0,.35);
-    white-space:nowrap;line-height:1.5;
-  }
-
-  /* ── 注記 ───────────────────────────── */
-  .tip,.note,.warn{
-    background:var(--bg-soft);
-    border:1px solid var(--line-soft);border-left-width:3px;
-    border-radius:6px;padding:11px 15px;margin:14px 0;font-size:14.5px;
-    color:var(--ink-2);
-  }
-  .tip{border-left-color:var(--accent);}
-  .note{border-left-color:#3f6fb0;}
-  .warn{border-left-color:#c0392b;}
-  .tip b,.note b,.warn b{color:var(--ink);}
-
-  /* ── 表 ─────────────────────────────── */
-  table{border-collapse:collapse;width:100%;margin:13px 0;font-size:14px;}
-  th,td{border:1px solid var(--line-soft);padding:8px 13px;text-align:left;vertical-align:top;}
-  th{background:var(--bg-soft);font-weight:700;width:44%;color:var(--ink);}
-  tr:nth-child(even) td{background:#fcfcfd;}
-  td kbd{margin-right:2px;}
-
-  /* ── 手順（番号つき）────────────────── */
-  ol.step{counter-reset:step;list-style:none;padding-left:0;margin:12px 0;}
-  ol.step>li{position:relative;padding-left:40px;margin:11px 0;}
-  ol.step>li::before{
-    counter-increment:step;content:counter(step,decimal-leading-zero);
-    position:absolute;left:0;top:1px;
-    width:26px;height:26px;line-height:23px;text-align:center;
-    border:1.5px solid var(--accent);color:var(--accent-ink);background:#fff;
-    border-radius:50%;font-size:11.5px;font-weight:700;
-    font-variant-numeric:tabular-nums;
-  }
-
-  footer{
-    border-top:1px solid var(--line-soft);
-    max-width:1080px;margin:0 auto;padding:22px 32px 56px;
-    color:var(--ink-3);font-size:12.5px;
-  }
-
-  /* ── 狭い画面 ───────────────────────── */
-  @media (max-width:840px){
-    .page{grid-template-columns:1fr;gap:0;}
-    aside.toc{
-      position:static;max-height:none;
-      border-bottom:1px solid var(--line-soft);
-      padding:22px 0 18px;margin-bottom:8px;
-    }
-    aside.toc ol{columns:2;column-gap:24px;}
-    main{padding-top:18px;}
-  }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.9 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; color: #465563; background: white; -webkit-font-smoothing: antialiased; }
+a { color: #155e95; text-underline-offset: 4px; }
+.masthead { position: sticky; top: 0; z-index: 3; background: white; border-bottom: 1px solid #dbe1e7; }
+.wrap, footer { margin: auto; max-width: 1180px; padding-inline: 42px; }
+.wrap h1 { display: flex; align-items: center; gap: 24px; margin: 0; height: 64px; font-size: 15px; font-weight: 500; }
+.wrap b { color: #151f29; font: bold 25px Arial; letter-spacing: -1px; }
+main { min-width: 0; }
+.num { display: none; }
+h3 { font-size: 18px; margin: 28px 0 10px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.4em; }
+li { margin: 9px 0; }
+.step { padding-left: 28px; }
+.step li { padding-left: 8px; margin: 15px 0; }
+.tip, .warn, .note { border-top: 1px solid #dbe1e7; padding-top: 17px; margin-top: 22px; font-size: 14px; }
+.tip > b:first-child, .warn > b:first-child, .note > b:first-child { display: block; margin-bottom: 5px; }
+table { font-size: 14px; width: 100%; border-collapse: collapse; margin: 14px 0; }
+th, td { text-align: left; border-bottom: 1px solid #dbe1e7; vertical-align: top; }
+footer { border-top: 1px solid #dbe1e7; padding-block: 32px; font-size: 13px; }
+@media (max-width: 880px) {
+  .wrap, footer { padding-inline: 5%; }
+  .wrap h1 { font-size: 13px; gap: 12px; }
+  .wrap b { font-size: 21px; }
+}
+@media print { .masthead { position: static; } }
+/* 使い方と同梱マニュアルの目次 */
+.guide-layout {
+  --text: #151f29;
+  --muted: #465563;
+  --border: #dbe1e7;
+  --accent-2: #155e95;
+  --bg: #fff;
+  color: var(--muted);
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 6%;
+  align-items: start;
+  margin: auto;
+  max-width: 1180px;
+  padding: 38px 42px 80px;
+  font-size: 15px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.guide-layout .page { padding: 0; min-width: 0; margin: 0; }
+.guide-layout :is(h1,h2,h3,b,strong,kbd,code,th) { color: var(--text); }
+.guide-layout :is(h1,h2) { font-size: 29px; line-height: 1.4; margin: 0 0 24px; letter-spacing: -.02em; }
+.guide-layout .page h2, .guide-layout section + section { margin-top: 56px; }
+.guide-layout [id] { scroll-margin-top: 96px; }
+.guide-layout .toc {
+  position: sticky;
+  top: 92px;
+  max-height: calc(100vh - 106px);
+  overflow: auto;
+  background: white;
+  z-index: 2;
+}
+.toc h2 { font-size: 14px; margin: 0 0 13px; }
+.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: chapter; }
+.toc li { margin: 0; counter-increment: chapter; }
+.toc a {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 7px 6px 7px 0;
+}
+.toc a::before {
+  content: counter(chapter, decimal-leading-zero);
+  flex: none;
+  color: #637385;
+  font: 12px Menlo, monospace;
+}
+.toc a:hover, .toc a[aria-current], .toc a[aria-current]::before { color: var(--accent-2); font-weight: 700; }
+.toc button { display: none; }
+.guide-layout :is(kbd,code) {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: .95em;
+  white-space: normal;
+}
+.guide-layout .table-wrap { border: 0; border-radius: 0; }
+.guide-layout th { white-space: normal; }
+.guide-layout td, .guide-layout th { padding: 10px; }
+.guide-layout .page figure img { border-radius: 3px; }
+.guide-layout .btn-primary { background: #155e95; color: white; }
+.guide-layout .btn-ghost { border-color: var(--border); color: var(--text); }
+.guide-layout .btn:hover { text-decoration: underline; }
+.guide-layout li::marker { color: #637385; }
+.guide-site { background: white; overflow-x: clip; }
+.guide-site .site-footer { margin-top: 0; }
+@media (max-width: 880px) {
+  .guide-layout { display: block; padding: 0 5% 60px; }
+  .guide-layout [id] { scroll-margin-top: 132px; }
+  .guide-layout :is(h1,h2) { font-size: 23px; }
+  .guide-layout .toc { position: static; max-height: none; padding: 12px 0; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
+  .toc h2 { font-size: 14px; margin: 0; }
+  .guide-layout .toc.ready { position: sticky; top: 65px; max-height: calc(100dvh - 70px); }
+  .toc.ready h2, .toc button[aria-expanded="false"] + ol { display: none; }
+  .toc.ready button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; font-size: 14px; font-family: inherit; font-weight: 600; line-height: 1.9; background: none; color: var(--text); border: 0; cursor: pointer; }
+  .toc button::after { content: "▾"; }
+  .toc button[aria-expanded="true"]::after { content: "▴"; }
+  .toc a { padding-block: 10px; }
+  .guide-layout td, .guide-layout th { padding: 8px 4px; font-size: 13px; }
+}
+@media print {
+  .guide-layout { display: block; padding: 0; }
+  .guide-layout .toc { display: none; }
+}
 </style>
 </head>
 <body>
 <header class="masthead">
   <div class="wrap">
-    <p class="eyebrow">User Guide</p>
-    <h1>Utawave ユーザーガイド</h1>
-    <p>歌い手のための録音特化 DAW。録音から書き出しまでの基本操作を、はじめての方向けにまとめています。</p>
+    <h1><b>Utawave</b> ユーザーガイド</h1>
   </div>
 </header>
 
-<div class="page">
+<div class="guide-layout">
   <aside class="toc">
-    <h2>Contents</h2>
-    <ol>
+    <h2>目次</h2>
+    <button type="button" aria-controls="chapters" aria-expanded="false">目次</button>
+    <ol id="chapters">
       <li><a href="#intro">はじめに・画面の見方</a></li>
       <li><a href="#project">プロジェクトの基本</a></li>
       <li><a href="#import">インスト音源を取り込む</a></li>
@@ -206,6 +158,7 @@
   <main>
   <section id="intro">
     <h2><span class="num">01</span>はじめに・画面の見方</h2>
+    <p>歌い手のための録音特化 DAW。録音から書き出しまでの基本操作を、はじめての方向けにまとめています。</p>
     <p class="lead">Utawave は歌ってみた・カバー投稿のための「録音」に特化した DAW です。むずかしい設定をなるべく省き、<b>インスト音源を入れて、録音して、書き出す</b>までを最短の手順で進められるように設計しています。</p>
     <h3>画面の構成</h3>
     <ul>
@@ -214,7 +167,7 @@
       <li><b>中央（タイムライン）</b>：録音した声や取り込んだ音源が「波形」として横に並びます。ここで切ったり動かしたりします。</li>
       <li><b>右（MASTER パネル）</b>：曲全体の最終音量とメーター。折りたたみできます。</li>
     </ul>
-    <div class="tip"><b>ヒント：</b>多くの操作はボタンとキーボードの両方から行えます。まずはボタンで操作し、慣れてきたら<a href="#shortcuts">ショートカット</a>を使うと作業が速くなります。</div>
+    <div class="tip"><b>ヒント</b>多くの操作はボタンとキーボードの両方から行えます。まずはボタンで操作し、慣れてきたら<a href="#shortcuts">ショートカット</a>を使うと作業が速くなります。</div>
   </section>
 
   <section id="project">
@@ -228,7 +181,7 @@
     </ul>
     <h3>自動保存とバックアップ</h3>
     <p>一定時間ごとに自動で保存され、さらに日時つきの<b>世代バックアップ</b>が残ります。万一アプリが終了しても、次に同じプロジェクトを開いたときに<b>復旧するか</b>たずねられます。</p>
-    <div class="note"><b>音源ファイルはプロジェクトの中に入ります：</b>取り込んだ音や録音は、プロジェクトフォルダ内の <code>Audio</code> フォルダにコピーされます。プロジェクトをほかの人へ渡すときは<b>フォルダごと</b>渡してください。</div>
+    <div class="note"><b>音源ファイルはプロジェクトの中に入ります</b>取り込んだ音や録音は、プロジェクトフォルダ内の <code>Audio</code> フォルダにコピーされます。プロジェクトをほかの人へ渡すときは<b>フォルダごと</b>渡してください。</div>
     <h3>使われていない音声ファイルを整理する</h3>
     <p>キー変更・ARA のレンダー・録り直しなどを続けると、どのクリップも使っていない音声ファイルが <code>Audio</code> フォルダに残っていきます。「ファイル」→「使われていない音声ファイルを整理...」で、まとめて片付けられます。</p>
     <ul>
@@ -236,7 +189,7 @@
       <li>クリップが使っているファイル（テイクレーンのテイクも含む）、キーを変えたファイルの元の音声、タイムストレッチの元の音声は対象になりません。</li>
       <li>整理すると「元に戻す」（<kbd>Ctrl+Z</kbd>（Mac は <kbd>⌘Z</kbd>））の履歴は消えます。消したクリップを元に戻したいときは、整理する前に済ませてください。</li>
     </ul>
-    <div class="note"><b>古いバックアップから復旧するとき：</b>整理したファイルを使うクリップがあると「音声ファイルが見つかりません」と表示されます。その場合はゴミ箱からプロジェクトの <code>Audio</code> フォルダへ戻してください。</div>
+    <div class="note"><b>古いバックアップから復旧するとき</b>整理したファイルを使うクリップがあると「音声ファイルが見つかりません」と表示されます。その場合はゴミ箱からプロジェクトの <code>Audio</code> フォルダへ戻してください。</div>
   </section>
 
   <section id="import">
@@ -247,7 +200,7 @@
       <li>取り込んだ音源は自動的に<b>曲の先頭（0 秒）</b>へ配置されます。選んでいるトラックの先頭が空いていればそこへ、埋まっているときや複数のファイルを読み込んだときは、1 ファイルずつ<b>新しいトラック</b>に置かれます。</li>
     </ol>
     <p><b>対応形式：</b>WAV / AIFF / MP3 / FLAC / Ogg / Opus など一般的な形式に対応しています（macOS では m4a / aac なども可。対応形式は OS によって一部異なります）。サンプルレートが異なるファイルは<b>自動で変換</b>して読み込みます。</p>
-    <div class="tip"><b>音量も自動でそろえます：</b>取り込み時に、新しく作ったトラックの音量（ラウドネス）を目安の大きさへ自動調整します（設定でオフにできます）。既存のトラックへ取り込んだときは、そのトラックの音量は変えません。</div>
+    <div class="tip"><b>音量も自動でそろえます</b>取り込み時に、新しく作ったトラックの音量（ラウドネス）を目安の大きさへ自動調整します（設定でオフにできます）。既存のトラックへ取り込んだときは、そのトラックの音量は変えません。</div>
   </section>
 
   <section id="prepare">
@@ -258,8 +211,8 @@
       <li><b>録音アーム</b>：録音したいトラックの <kbd>R</kbd> ボタンを点灯させます。これで「このトラックに録る」状態になります。</li>
       <li><b>声を確認</b>：<kbd>I</kbd>（入力モニター）を点灯させると、自分の声が返ってきて、メーターも動きます。声を出してメーターが振れることを確認しましょう。</li>
     </ol>
-    <div class="note"><b>複数同時録音：</b><kbd>R</kbd> を複数のトラックで点灯させ、それぞれ別の入力を選べば、同時に複数トラックへ録音できます。</div>
-    <div class="warn"><b>音が出ない・入力が出てこないときは：</b>ツールバー右上の <kbd>AUDIO</kbd> ボタンを押し、オーディオ設定で使用するオーディオ機器（オーディオインターフェース）が選ばれているか確認してください。</div>
+    <div class="note"><b>複数同時録音</b><kbd>R</kbd> を複数のトラックで点灯させ、それぞれ別の入力を選べば、同時に複数トラックへ録音できます。</div>
+    <div class="warn"><b>音が出ない・入力が出てこないときは</b>ツールバー右上の <kbd>AUDIO</kbd> ボタンを押し、オーディオ設定で使用するオーディオ機器（オーディオインターフェイス）が選ばれているか確認してください。</div>
   </section>
 
   <section id="tempo">
@@ -287,8 +240,8 @@
       <li><b>小節 1</b> を指定すると、曲全体の拍子を変更できます。</li>
       <li>挿入した拍子変更のマーカーは、ドラッグで別の小節へ移動でき、右クリック →「この拍子変更を削除」で削除できます。</li>
     </ul>
-    <div class="note"><b>MIDI ファイルのテンポ・拍子を使うには：</b>MIDI を読み込むときに「テンポ・拍子も取り込む」にチェックすると、ファイルに記録されたテンポ・拍子（途中の変化も含む）がプロジェクトに反映されます。</div>
-    <div class="note"><b>ご注意：</b>テンポや拍子を変えると、小節の目盛り（グリッド）とメトロノームは新しい設定に合わせて変わりますが、<b>すでに置いてある音符や波形の位置・長さは変わりません</b>。打ち込みや録音を始める前に決めておくのがおすすめです。</div>
+    <div class="note"><b>MIDI ファイルのテンポ・拍子を使うには</b>MIDI を読み込むときに「テンポ・拍子も取り込む」にチェックすると、ファイルに記録されたテンポ・拍子（途中の変化も含む）がプロジェクトに反映されます。</div>
+    <div class="note"><b>ご注意</b>テンポや拍子を変えると、小節の目盛り（グリッド）とメトロノームは新しい設定に合わせて変わりますが、<b>すでに置いてある音符や波形の位置・長さは変わりません</b>。打ち込みや録音を始める前に決めておくのがおすすめです。</div>
   </section>
 
   <section id="metronome">
@@ -350,7 +303,7 @@
       <li><b>波形ごとの音量</b>：波形のフェーダーで上げ下げ。波形の中で部分的に音量を変えたいときは、音量ラインに点を打って（ブレークポイント）細かく調整できます。</li>
       <li><b>無音をカット</b>：右クリック →「無音区間をカット...」で、息継ぎなどの静かな部分を自動的に取り除けます。</li>
     </ul>
-    <div class="tip"><b>表示の拡大・縮小：</b><kbd>Ctrl</kbd>＋マウスホイールで横方向にズーム、<kbd>Shift+F</kbd> で曲全体が画面に収まります。</div>
+    <div class="tip"><b>表示の拡大・縮小</b><kbd>Ctrl</kbd>＋マウスホイールで横方向にズーム、<kbd>Shift+F</kbd> で曲全体が画面に収まります。</div>
   </section>
 
   <section id="pitch">
@@ -371,7 +324,7 @@
       <li>追加したプラグインのチップをクリックすると設定画面が開きます。</li>
       <li><kbd>Ctrl</kbd>＋クリックで一時的にオフ（バイパス）。ドラッグで並べ替えや別トラックへ移動（<kbd>Alt</kbd>＋ドラッグでコピー）。</li>
     </ul>
-    <div class="note"><b>プラグインが出てこないときは：</b>「ファイル」→「プラグインを管理...」を開き、スキャンを実行してください。インストール済みのプラグインが一覧に表示されます。</div>
+    <div class="note"><b>プラグインが出てこないときは</b>「ファイル」→「プラグインを管理...」を開き、スキャンを実行してください。インストール済みのプラグインが一覧に表示されます。</div>
     <h3>ARA プラグインをクリップに使う（ピッチ補正など）</h3>
     <p>ARA に対応したプラグイン（歌の音程やタイミングを直すピッチ補正プラグインなど）は、INS スロットではなく<b>波形クリップごと</b>に使えます。プラグインが音声を直接読み込むので、取り込みのための再生は要りません。</p>
     <ol>
@@ -395,7 +348,7 @@
       <li>ARA を使っている間は、クリップのゲイン・フェード・キー変更は効きません。値は残っていて、レンダーか解除をすると元どおり効きます。</li>
       <li>書き出しには直した音が使われます。プラグインの解析が終わっていないときは案内が出るので、少し待ってから書き出してください。</li>
     </ul>
-    <div class="note"><b>「ARA」メニューにプラグインが出ないときは：</b>「ファイル」→「プラグインを管理...」で「全て再スキャン」を実行してください。</div>
+    <div class="note"><b>「ARA」メニューにプラグインが出ないときは</b>「ファイル」→「プラグインを管理...」で「全て再スキャン」を実行してください。</div>
     <h3>リバーブ（残響）を加える</h3>
     <p>各トラックの <kbd>Rev</kbd> スライダーで、そのトラックに残響（リバーブ）を加えられます。録音中の「返し（モニター）」にのみ適用することもでき、その場合でも<b>録音ファイルには書き込まれません</b>。</p>
   </section>
@@ -411,7 +364,7 @@
       <li>配置を「<b>先頭に配置</b>」または「<b>現在の再生位置に配置</b>」から選びます。必要に応じて「テンポ・拍子も取り込む」「マーカーも取り込む」にチェックします。</li>
       <li>「<b>読み込み</b>」を押すと、選んだトラックが MIDI トラックとして追加されます。</li>
     </ol>
-    <div class="note"><b>音を鳴らすには：</b>読み込んだ MIDI トラックは内蔵の音色で再生されます。お好みの音源プラグインを挿せば、その音色で鳴らせます（<a href="#fx">エフェクト（FX）</a>と同じ要領で追加します）。</div>
+    <div class="note"><b>音を鳴らすには</b>読み込んだ MIDI トラックは内蔵の音色で再生されます。お好みの音源プラグインを挿せば、その音色で鳴らせます（<a href="#fx">エフェクト（FX）</a>と同じ要領で追加します）。</div>
 
     <h3>手で打ち込む（ハモリ・ガイド作成）</h3>
     <p>MIDI は<b>マウスだけで一から作成</b>できます。MIDI キーボードなどの外部機材は無くても大丈夫です。</p>
@@ -434,9 +387,9 @@
       <li>音符はドラッグで移動、左右端のドラッグで長さ変更、<kbd>Delete</kbd> で削除。<kbd>↑</kbd> / <kbd>↓</kbd> で半音、<kbd>Shift+↑</kbd> / <kbd>Shift+↓</kbd> でオクターブ移動します。</li>
       <li>左端の鍵盤をクリックすると、その高さの音を確認（試聴）できます。</li>
     </ul>
-    <div class="note"><b>MIDI キーボードをお持ちなら：</b>MIDI キーボードをつないで環境設定の「MIDI 入力」で使えるようにすると、鍵盤を弾いてそのまま音を確かめたり、リアルタイム録音やステップ入力で打ち込んだりもできます（無くても上記の手順ですべて入力できます）。</div>
+    <div class="note"><b>MIDI キーボードをお持ちなら</b>MIDI キーボードをつないで環境設定の「MIDI 入力」で使えるようにすると、鍵盤を弾いてそのまま音を確かめたり、リアルタイム録音やステップ入力で打ち込んだりもできます（無くても上記の手順ですべて入力できます）。</div>
 
-    <div class="note"><b>テンポ・拍子を変えるには：</b>テンポ（BPM）や拍子の変更方法は「<a href="#tempo">テンポ（BPM）と拍子</a>」の章にまとめています（MIDI 読み込み時に「テンポ・拍子も取り込む」でファイルのテンポを反映することもできます）。</div>
+    <div class="note"><b>テンポ・拍子を変えるには</b>テンポ（BPM）や拍子の変更方法は「<a href="#tempo">テンポ（BPM）と拍子</a>」の章にまとめています（MIDI 読み込み時に「テンポ・拍子も取り込む」でファイルのテンポを反映することもできます）。</div>
   </section>
 
   <section id="export">
@@ -447,7 +400,7 @@
       <li>形式（<b>WAV</b> / <b>AIFF</b> / <b>MP3</b>）と範囲（「プロジェクト全体」「ルーラー範囲」「小節範囲」）を選ぶ。「ルーラー範囲」は、ルーラー（小節番号のバー）を横にドラッグして指定した範囲です。</li>
       <li>ミックス全体を 1 ファイルにするか、トラックごと（ステム）に分けるかを選んで書き出します。</li>
     </ol>
-    <div class="tip"><b>音割れ防止：</b>書き出し時、音が大きすぎる場合は自動で少し下げて割れを防ぎます（設定でオフにできます）。</div>
+    <div class="tip"><b>音割れ防止</b>書き出し時、音が大きすぎる場合は自動で少し下げて割れを防ぎます（設定でオフにできます）。</div>
   </section>
 
   <section id="streaming">
@@ -457,14 +410,14 @@
     <p>配信ソフトの「アプリケーション音声キャプチャ」で Utawave を選ぶだけで音を拾えます。特別な設定は不要です。</p>
     <h3>ASIO をお使いの場合（配信ミラー出力）</h3>
     <p>ASIO は音が OS を経由しない仕組みのため、配信ソフトからそのままではキャプチャできません。<b>配信ミラー出力</b>を使うと、いま聞こえている音をもう 1 つの出力デバイスへも同時に流し、配信ソフトで拾えるようになります。</p>
-    <div class="tip"><b>その前に：</b>お使いのオーディオインターフェイスに「ループバック」機能があれば、そちらで配信ソフトに音を渡せるため、配信ミラー出力は不要です（配信ミラー出力はループバックを持たない機種のための機能です）。</div>
+    <div class="tip"><b>その前に</b>お使いのオーディオインターフェイスに「ループバック」機能があれば、そちらで配信ソフトに音を渡せるため、配信ミラー出力は不要です（配信ミラー出力はループバックを持たない機種のための機能です）。</div>
     <ol class="step">
       <li>ツールバー右上の <kbd>SETTING</kbd> ボタン（環境設定）→「配信」→<b>「配信ミラー出力を使う」</b>をオンにする。</li>
       <li>ミラーの出力先に<b>普段聞いていないデバイス</b>（PC 内蔵のスピーカー端子や HDMI モニタなど）を選ぶ。メインと同じデバイスを選ぶと二重に聞こえるので避けてください。ミラーの音は配信ソフトが拾うためのもので、実際に耳で聞こえている必要はありません。</li>
       <li>配信ソフト側で「アプリケーション音声キャプチャ」ソースを追加し、Utawave を選ぶ。</li>
     </ol>
-    <div class="tip"><b>ミラー先から音が出てしまうとき：</b>Windows の「設定 → システム → サウンド → 出力」でミラー先のデバイスを開き、音量を下げてください。配信ソフトは Utawave の音を直接拾うため、多くの環境ではスピーカーだけが静かになり、配信に乗る音は保たれます（念のため配信ソフト側のメーターが動いているか確認してください）。何も繋いでいない HDMI ポートなど音の出ない出力を選べば、この操作は不要です。</div>
-    <div class="tip"><b>映像と音がずれるとき：</b>配信ソフトの「オーディオの詳細プロパティ」で Utawave の同期オフセットを調整してください。ミラーの遅れは一定なので、一度合わせればずれ続けることはありません。</div>
+    <div class="tip"><b>ミラー先から音が出てしまうとき</b>Windows の「設定 → システム → サウンド → 出力」でミラー先のデバイスを開き、音量を下げてください。配信ソフトは Utawave の音を直接拾うため、多くの環境ではスピーカーだけが静かになり、配信に乗る音は保たれます（念のため配信ソフト側のメーターが動いているか確認してください）。何も繋いでいない HDMI ポートなど音の出ない出力を選べば、この操作は不要です。</div>
+    <div class="tip"><b>映像と音がずれるとき</b>配信ソフトの「オーディオの詳細プロパティ」で Utawave の同期オフセットを調整してください。ミラーの遅れは一定なので、一度合わせればずれ続けることはありません。</div>
     <p>ミラーは出力のコピーなので、録音や書き出しには影響しません。macOS では OS 標準のアプリ音声キャプチャ（macOS 13 以降・配信ソフト側の対応が必要）でそのまま拾えるため、通常はミラー出力は不要です。</p>
   
     <h3>アプリケーショントラック（ブラウザやカラオケアプリの音を混ぜる・Windows）</h3>
@@ -475,8 +428,8 @@
       <li>トラックの<b>「アプリを選択…」</b>ボタンで、音を再生中のアプリ（ブラウザなど）を選ぶ。</li>
       <li>トラックの音量・Pan で歌とのバランスを調整する（M でミュート、INS にエフェクトも挿せます）。</li>
     </ol>
-    <div class="tip"><b>準備：</b>Windows の既定の出力デバイス（アプリが音を出す先）を<b>メインのオーディオインターフェイス以外</b>（PC 内蔵スピーカーなど）にして、音量を下げておいてください。アプリがどこかのデバイスで再生できていれば、その音を取り込めます。</div>
-    <div class="tip"><b>本体スピーカーから音が鳴ってしまうとき：</b>モニターをヘッドホンやオーディオインターフェイスにしたうえで、「設定 → システム → サウンド → 出力」で<b>本体スピーカーのデバイス自体の音量を 0</b> にしてください。<b>デバイスごとミュートしても取り込みは止まらず</b>、配信にはそのまま乗ります。※音量ミキサーで<b>アプリ単体をミュートすると取り込みも消えてしまう</b>ので、ミュートは必ず出力デバイス側で行ってください。</div>
+    <div class="tip"><b>準備</b>Windows の既定の出力デバイス（アプリが音を出す先）を<b>メインのオーディオインターフェイス以外</b>（PC 内蔵スピーカーなど）にして、音量を下げておいてください。アプリがどこかのデバイスで再生できていれば、その音を取り込めます。</div>
+    <div class="tip"><b>本体スピーカーから音が鳴ってしまうとき</b>モニターをヘッドホンやオーディオインターフェイスにしたうえで、「設定 → システム → サウンド → 出力」で<b>本体スピーカーのデバイス自体の音量を 0</b> にしてください。<b>デバイスごとミュートしても取り込みは止まらず</b>、配信にはそのまま乗ります。※音量ミキサーで<b>アプリ単体をミュートすると取り込みも消えてしまう</b>ので、ミュートは必ず出力デバイス側で行ってください。</div>
     <div class="note">複数のアプリを混ぜたい時は、トラックを追加して 1 トラックに 1 アプリずつ割り当ててください。アプリを再起動しても自動でつながり直します。macOS ではブラウザの音をそのまま同じデバイスで聞けるため、この機能はありません。</div>
   </section>
 
@@ -495,7 +448,7 @@
       <tr><td><kbd>CLICK</kbd> ボタン</td><td>メトロノームの音量・音色・アクセントを設定</td></tr>
       <tr><td>「TRACKS」「MASTER」の見出し</td><td>エフェクト用スロット（INS）の表示／非表示をまとめて切り替え</td></tr>
     </table>
-    <div class="note"><b>削除は元に戻せます：</b>トラックやクリップを消しても <kbd>Ctrl+Z</kbd>（Mac は <kbd>⌘Z</kbd>）で元に戻せます。安心して試してください。</div>
+    <div class="note"><b>削除は元に戻せます</b>トラックやクリップを消しても <kbd>Ctrl+Z</kbd>（Mac は <kbd>⌘Z</kbd>）で元に戻せます。安心して試してください。</div>
 
     <h3>ダブルクリックでできること</h3>
     <table>
@@ -572,5 +525,54 @@
   開発の支援: <a href="https://donate.stripe.com/8x29ATdTI6g07vo49S38404">寄付ページ</a><br>
   このガイドはアプリに同梱されています。最新情報は配布ページをご確認ください。
 </footer>
+<script>
+(() => {
+  const toc = document.querySelector('.guide-layout .toc');
+  const links = Array.from(toc.querySelectorAll('a'));
+  const chapters = links.map(link => document.getElementById(link.hash.slice(1)));
+  const toggle = toc.querySelector('button');
+  const mobile = window.matchMedia('(max-width: 880px)');
+  const expanded = () => toggle.getAttribute('aria-expanded') === 'true';
+  const setOpen = open => toggle.setAttribute('aria-expanded', String(open));
+  toggle.addEventListener('click', () => setOpen(!expanded()));
+  toc.addEventListener('click', e => {
+    if (e.target.closest('a')) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && expanded()) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (!toc.contains(e.target)) setOpen(false);
+  });
+  toc.classList.add('ready');
+
+  let active;
+  function update() {
+    const limit = mobile.matches ? 140 : 104;
+    let index = 0;
+    for (let i = 0; i < chapters.length; i++) {
+      if (chapters[i].getBoundingClientRect().top <= limit) index = i;
+    }
+    if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2) index = links.length - 1;
+    if (active === links[index]) return;
+    if (active) active.removeAttribute('aria-current');
+    active = links[index];
+    active.setAttribute('aria-current', 'location');
+    if (!mobile.matches) {
+      const item = active.getBoundingClientRect();
+      const panel = toc.getBoundingClientRect();
+      if (item.bottom > panel.bottom) toc.scrollTop += item.bottom - panel.bottom;
+      if (item.top < panel.top) toc.scrollTop -= panel.top - item.top;
+    }
+  }
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  window.addEventListener('load', update);
+  update();
+})();
+</script>
 </body>
 </html>
