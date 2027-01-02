@@ -145,6 +145,7 @@ utawave_console(UtawaveFlowTests
         Tests/Flow/SmallWindowTests.cpp
         Tests/Flow/SoakTests.cpp
         Tests/Flow/StartupTests.cpp
+        Tests/Flow/StoreShots.cpp
         Tests/Flow/TempoDialogTests.cpp
         $<$<PLATFORM_ID:Darwin>:Tests/TestWindows.mm>
         $<$<PLATFORM_ID:Windows>:Tests/TestWindows_win.cpp>

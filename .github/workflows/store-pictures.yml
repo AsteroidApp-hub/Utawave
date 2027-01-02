@@ -1,0 +1,107 @@
+name: Store Pictures (Windows)
+
+# Microsoft Store などの掲載に使う画面写真を、本物の Windows の画面で撮る (5 言語)。
+# 作業用のブランチ store-pictures へのプッシュか、手動で動く。できた PNG は Artifacts の store-pictures-言語 に入る。
+# 撮る中身は Tests/Flow/StoreShots.cpp。
+on:
+  push:
+    branches: [ store-pictures ]
+  workflow_dispatch:
+
+concurrency:
+  group: store-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022   # release-build.yml と同じ理由で VS 2022 に固定
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache JUCE (FetchContent)
+        uses: actions/cache@v6
+        with:
+          path: build/_deps
+          key: juce-9.0.7-${{ runner.os }}-tests
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      # 文字の書体は Windows の表示言語で決まるが、撮影用の Windows は英語から変えられない。
+      # ここで作る撮影用のプログラムだけ、環境変数で表示言語を指定できるようにする
+      - name: Let the display language be chosen
+        shell: pwsh
+        run: |
+          $file = 'build\_deps\juce-src\modules\juce_core\native\juce_SystemStats_windows.cpp'
+          $text = [IO.File]::ReadAllText($file)
+          $head = "String SystemStats::getDisplayLanguage()"
+          $at = $text.IndexOf('{', $text.IndexOf($head))
+          if ($text.IndexOf($head) -lt 0) { Write-Host '::error::書き換える所が見つかりません'; exit 1 }
+          [IO.File]::WriteAllText($file, $text.Insert($at + 1, "`n    if (const auto chosen = getEnvironmentVariable (`"UTAWAVE_UI_LANGUAGE`", {}); chosen.isNotEmpty()) return chosen;"))
+
+      - name: Build UtawaveFlowTests (Release)
+        run: cmake --build build --target UtawaveFlowTests --config Release -- /m
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: store-pictures-tool
+          path: build/UtawaveFlowTests_artefacts/Release/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  pictures:
+    needs: build
+    runs-on: windows-2025   # 窓の見た目が Windows 11 と同じ
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lang: ja,      locale: ja-JP }
+          - { lang: en,      locale: en-US }
+          - { lang: zh-Hans, locale: zh-CN }
+          - { lang: zh-Hant, locale: zh-TW }
+          - { lang: ko,      locale: ko-KR }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: store-pictures-tool
+          path: tool
+
+      - name: Use a 1920 x 1080 screen
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep -Seconds 3
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen
+          "screen $($screen.Bounds) / work area $($screen.WorkingArea)"
+          if ($screen.Bounds.Width -ne 1920) { Write-Host '::error::画面の大きさを変えられません'; exit 1 }
+
+      # 設定と書類のフォルダを差し替えられない OS なので、使い捨てのこの環境でだけ許可する
+      - name: Take pictures
+        shell: pwsh
+        env:
+          UTAWAVE_FLOW_REAL_HOME: "1"
+          UTAWAVE_STORE_IMAGE: ${{ github.workspace }}\pictures
+          UTAWAVE_STORE_LANGS: ${{ matrix.lang }}
+          UTAWAVE_STORE_ICON: ${{ github.workspace }}\Icon\icon_256.png
+          UTAWAVE_UI_LANGUAGE: ${{ matrix.locale }}
+          UTAWAVE_TEST_FILTER: store pictures
+        run: |
+          (New-Object -ComObject Shell.Application).MinimizeAll()   # GitHub の黒い窓が写らないように
+          Start-Sleep -Seconds 1
+          & "tool\UtawaveFlowTests.exe"
+          exit $LASTEXITCODE
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: store-pictures-${{ matrix.lang }}
+          path: pictures/

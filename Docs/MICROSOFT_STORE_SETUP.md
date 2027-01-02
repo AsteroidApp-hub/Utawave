@@ -112,7 +112,7 @@ Store を通して確かめたい時は、Partner Center の**パッケージ �
 | Web サイト / サポート | `https://utawave.com/` / 公式サイトの問い合わせ用アドレス |
 | ライセンス条項 | `GNU Affero General Public License v3.0 or later. https://github.com/AsteroidApp-hub/Utawave/blob/main/LICENSE` (空欄だと Microsoft の標準条項になり、AGPL と食い違う) |
 | 年齢区分 | 質問票に答える (暴力・課金・利用者同士のやり取り等はなし) |
-| スクリーンショット | PNG・1366×768 以上を 1 枚以上 (4 枚以上を推奨)。Windows 版の画面を使う |
+| スクリーンショット | PNG・1366×768 以上を 1 枚以上 (4 枚以上を推奨)。Windows 版の画面を使う。5 言語 × 5 枚を GitHub の `store-pictures.yml` (手動) で撮れる |
 | ロゴ | 300×300 の PNG (1:1 アプリ タイル アイコン)。`installer/msix/store-listing/icon_300.png` |
 | システム要件 | メモリ 4GB (推奨 8GB)・マイク |
 
